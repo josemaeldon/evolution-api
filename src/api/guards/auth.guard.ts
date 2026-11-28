@@ -52,11 +52,12 @@ async function apikey(req: Request, _: Response, next: NextFunction) {
     }
     if (principal.role === 'user') {
       const [, area, action] = path.split('/');
+      const canConnectInstance = area === 'instance' && action === 'connect' && req.method === 'GET';
       if (
         (area === 'chat' && !USER_CHAT_ACTIONS.has(action)) ||
         (area === 'group' && (action !== 'participants' || req.method !== 'GET')) ||
         (area === 'pix' && action !== 'create' && action !== 'create-sicoob') ||
-        !['chat', 'message', 'pix', 'forms', 'group'].includes(area)
+        (!canConnectInstance && !['chat', 'message', 'pix', 'forms', 'group'].includes(area))
       ) {
         throw new ForbiddenException('Acesso restrito ao chat');
       }
