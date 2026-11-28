@@ -3,7 +3,7 @@ import { Alert, AlertTitle } from "@evoapi/design-system/alert";
 import { Avatar, AvatarImage } from "@evoapi/design-system/avatar";
 import { Button } from "@evoapi/design-system/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@evoapi/design-system/card";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { CircleUser, LogOut, MessageCircle, Power, QrCode, RefreshCw, Send, UsersRound } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -18,7 +18,7 @@ import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useInstance } from "@/contexts/InstanceContext";
 
 import { useManageInstance } from "@/lib/queries/instance/manageInstance";
-import { getProvider, getToken, TOKEN_ID } from "@/lib/queries/token";
+import { getProvider, TOKEN_ID } from "@/lib/queries/token";
 
 import { GoQrCodeModal } from "./GoQrCodeModal";
 import { GoSendMessageModal } from "./GoSendMessageModal";
@@ -28,9 +28,9 @@ function DashboardInstance() {
   const numberFormatter = new Intl.NumberFormat(i18n.language);
   const [qrCode, setQRCode] = useState<string | null>(null);
   const [pairingCode, setPairingCode] = useState("");
+  const [connectError, setConnectError] = useState(false);
   const [goQrOpen, setGoQrOpen] = useState(false);
   const [goSendOpen, setGoSendOpen] = useState(false);
-  const token = getToken(TOKEN_ID.TOKEN);
   const isGo = getProvider() === "go";
   const { theme } = useTheme();
 
@@ -70,23 +70,29 @@ function DashboardInstance() {
   const handleConnect = async (instanceName: string, wantPairing: boolean) => {
     try {
       setQRCode(null);
-      if (!token) return console.error("Token not found.");
+      setPairingCode("");
+      setConnectError(false);
+      if (!instance?.token) throw new Error("Instance token not found.");
 
       if (wantPairing) {
-        const data = await connect({ instanceName, token, number: instance?.number });
+        const data = await connect({ instanceName, token: instance.token, number: instance.number });
         setPairingCode(data.pairingCode);
+        if (!data.pairingCode) setConnectError(true);
       } else {
-        const data = await connect({ instanceName, token });
-        setQRCode(data.code);
+        const data = await connect({ instanceName, token: instance.token });
+        setQRCode(data.base64 || data.code);
+        if (!data.base64 && !data.code) setConnectError(true);
       }
     } catch (error) {
       console.error("Error:", error);
+      setConnectError(true);
     }
   };
 
   const closeQRCodePopup = async () => {
     setQRCode(null);
     setPairingCode("");
+    setConnectError(false);
     await reloadInstance();
   };
 
@@ -186,17 +192,27 @@ function DashboardInstance() {
                 ) : (
                   <div className="flex flex-wrap gap-2">
                     <Dialog>
-                      <DialogTrigger onClick={() => handleConnect(instance.name, false)} asChild>
-                        <Button>
+                      <DialogTrigger asChild>
+                        <Button onClick={() => handleConnect(instance.name, false)}>
                           <QrCode className="mr-2 h-4 w-4" />
                           {t("instance.dashboard.button.qrcode.label")}
                         </Button>
                       </DialogTrigger>
                       <DialogContent onCloseAutoFocus={closeQRCodePopup}>
-                        <DialogHeader>{t("instance.dashboard.button.qrcode.title")}</DialogHeader>
+                        <DialogHeader>
+                          <DialogTitle>{t("instance.dashboard.button.qrcode.title")}</DialogTitle>
+                        </DialogHeader>
                         <div className="flex items-center justify-center py-4">
                           {qrCode ? (
-                            <QRCode value={qrCode} size={256} bgColor="transparent" fgColor={qrCodeColor} className="rounded-sm" />
+                            qrCode.startsWith("data:image/") ? (
+                              <img src={qrCode} alt="QR Code para conectar ao WhatsApp" className="h-64 w-64" />
+                            ) : (
+                              <QRCode value={qrCode} size={256} bgColor="transparent" fgColor={qrCodeColor} className="rounded-sm" />
+                            )
+                          ) : connectError ? (
+                            <p className="text-center text-sm text-muted-foreground">
+                              {t("qrCode.error", { defaultValue: "Não foi possível gerar o QR Code. Feche e tente novamente." })}
+                            </p>
                           ) : (
                             <LoadingSpinner />
                           )}
@@ -213,6 +229,7 @@ function DashboardInstance() {
                         </DialogTrigger>
                         <DialogContent onCloseAutoFocus={closeQRCodePopup}>
                           <DialogHeader>
+                            <DialogTitle>{t("instance.dashboard.button.pairingCode.title")}</DialogTitle>
                             <DialogDescription>
                               {pairingCode ? (
                                 <div className="py-3">
@@ -222,7 +239,9 @@ function DashboardInstance() {
                                   </p>
                                 </div>
                               ) : (
-                                <LoadingSpinner />
+                                connectError
+                                  ? t("qrCode.pairingError", { defaultValue: "Não foi possível gerar o código. Feche e tente novamente." })
+                                  : <LoadingSpinner />
                               )}
                             </DialogDescription>
                           </DialogHeader>

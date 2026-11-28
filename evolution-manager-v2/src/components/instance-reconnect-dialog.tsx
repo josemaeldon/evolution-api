@@ -1,7 +1,7 @@
 import { Button } from "@evoapi/design-system/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { LoaderCircle, QrCode } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import QRCode from "react-qr-code";
 import { useTranslation } from "react-i18next";
 
@@ -15,18 +15,20 @@ interface InstanceReconnectDialogProps {
 export function InstanceReconnectDialog({ instance }: InstanceReconnectDialogProps) {
   const { t } = useTranslation();
   const { connect } = useManageInstance();
+  const connectRef = useRef(connect);
+  connectRef.current = connect;
   const [open, setOpen] = useState(false);
   const [qrCode, setQrCode] = useState("");
   const [loading, setLoading] = useState(false);
   const isGo = instance.integration === "EVOLUTION_GO";
 
   useEffect(() => {
-    if (!open || instance.connectionStatus !== "close") return;
+    if (!open) return;
 
     let cancelled = false;
     setLoading(true);
     setQrCode("");
-    connect({ instanceName: instance.name, token: instance.token })
+    connectRef.current({ instanceName: instance.name, token: instance.token })
       .then((result) => {
         if (cancelled) return;
         const data = result?.data ?? result;
@@ -47,14 +49,14 @@ export function InstanceReconnectDialog({ instance }: InstanceReconnectDialogPro
     return () => {
       cancelled = true;
     };
-  }, [connect, instance.connectionStatus, instance.name, instance.token, isGo, open]);
+  }, [instance.name, instance.token, isGo, open]);
 
   const qrImage = qrCode.startsWith("data:image/");
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button variant="outline" size="sm" className="w-full" disabled={instance.connectionStatus !== "close"}>
+        <Button variant="outline" size="sm" className="w-full">
           <QrCode className="mr-2 h-4 w-4" />
           {t("instance.dashboard.button.qrcode.label", { defaultValue: "Gerar QR Code e reconectar" })}
         </Button>
@@ -75,7 +77,7 @@ export function InstanceReconnectDialog({ instance }: InstanceReconnectDialogPro
               <QRCode value={qrCode} size={256} />
           ) : (
             <p className="text-center text-sm text-muted-foreground">
-              {t("qrCode.description", { defaultValue: "Não foi possível gerar o QR Code. Feche e tente novamente." })}
+              {t("qrCode.error", { defaultValue: "Não foi possível gerar o QR Code. Feche e tente novamente." })}
             </p>
           )}
         </div>

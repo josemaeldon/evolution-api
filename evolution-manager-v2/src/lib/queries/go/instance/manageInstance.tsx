@@ -102,8 +102,12 @@ export const buildGoInstanceMutations = (qc: QueryClient) => {
       return { ...qr, pairingCode };
     }
 
-    const qr = await tryGetQr();
-    return { ...qr, pairingCode: "" };
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const qr = await tryGetQr();
+      if (qr.base64 || qr.code) return { ...qr, pairingCode: "" };
+      if (attempt < 4) await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+    throw new Error("QR Code was not generated in time");
   };
 
   const updateSettings = async ({ instanceName, token, data }: { instanceName: string; token: string; data: Settings }) => {

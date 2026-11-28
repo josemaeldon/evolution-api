@@ -33,11 +33,17 @@ interface ConnectParams {
   number?: string;
 }
 const connect = async ({ instanceName, token, number }: ConnectParams) => {
-  const response = await api.get(`/instance/connect/${instanceName}`, {
-    headers: { apikey: token },
-    params: { number },
-  });
-  return response.data;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const response = await api.get(`/instance/connect/${instanceName}`, {
+      headers: { apikey: token },
+      params: { number },
+    });
+    const data = response.data;
+    if (data?.error) throw new Error(data.message || "Could not connect instance");
+    if (data?.code || data?.base64 || data?.pairingCode || data?.instance?.status === "open") return data;
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+  }
+  throw new Error("QR Code was not generated in time");
 };
 
 interface UpdateSettingsParams {

@@ -89,7 +89,7 @@ export function InstanceCard({ instance, isDeleting, onDelete }: InstanceCardPro
           </div>
         </div>
 
-        {instance.connectionStatus === "close" && (
+        {instance.connectionStatus !== "open" && (
           <div className="border-t border-sidebar-border px-4 py-3">
             <InstanceReconnectDialog instance={instance} />
           </div>
