@@ -769,6 +769,8 @@ function Messages({ contacts = [], contactVariables, headerNameOverride, headerA
   }, [groupParticipants]);
   const [messageText, setMessageText] = useState("");
   const [isSending, setIsSending] = useState(false);
+  const [focusRequest, setFocusRequest] = useState(0);
+  const focusedRequestRef = useRef(0);
   const sendLockRef = useRef(false);
   const pendingSendRef = useRef<{ kind: string; chat?: string; content: string | File | Blob; caption?: string; id: string } | null>(null);
   const requestIdFor = (kind: string, content: string | File | Blob, caption?: string) => {
@@ -787,6 +789,11 @@ function Messages({ contacts = [], contactVariables, headerNameOverride, headerA
   const [mediaUploadProgress, setMediaUploadProgress] = useState<number | null>(null);
   const [draggingFile, setDraggingFile] = useState(false);
   const [recordingActive, setRecordingActive] = useState(false);
+  useLayoutEffect(() => {
+    if (focusRequest <= focusedRequestRef.current || isSending || recordingActive || !textareaRef.current) return;
+    focusedRequestRef.current = focusRequest;
+    textareaRef.current.focus();
+  }, [focusRequest, isSending, recordingActive, textareaRef]);
   const [realtimeMessages, setRealtimeMessages] = useState<Message[]>([]);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [forwardSource, setForwardSource] = useState<Message | null>(null);
@@ -862,6 +869,7 @@ function Messages({ contacts = [], contactVariables, headerNameOverride, headerA
       await sendAudioMutation({ instanceName: instance.name, token: instance.token, data: { number: remoteJid, audio: base64, clientRequestId, ...(replyTo && { quoted: quotedMessage(replyTo) }) } });
       clearRequestId(clientRequestId);
       setReplyTo(null);
+      setFocusRequest((request) => request + 1);
     } finally {
       sendLockRef.current = false;
     }
@@ -899,6 +907,7 @@ function Messages({ contacts = [], contactVariables, headerNameOverride, headerA
       console.error("Error sending message:", error);
     } finally {
       setIsSending(false);
+      setFocusRequest((request) => request + 1);
     }
   };
 
@@ -946,6 +955,7 @@ function Messages({ contacts = [], contactVariables, headerNameOverride, headerA
       toast.error("Não foi possível enviar o arquivo. Tente novamente.");
     } finally {
       setIsSending(false);
+      setFocusRequest((request) => request + 1);
     }
   };
 
