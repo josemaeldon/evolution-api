@@ -77,7 +77,7 @@ export function useChatPresence(instanceName?: string, token?: string, integrati
     setContactTyping(false);
     if (incomingTimer.current) clearTimeout(incomingTimer.current);
     if (!canReceivePresence) return;
-    const serverUrl = getToken(TOKEN_ID.API_URL);
+    const serverUrl = getToken(TOKEN_ID.API_URL) || (isCompanyMode ? window.location.origin : "");
     if (!serverUrl) return;
 
     const socket = connectSocket(serverUrl, token, instanceName);
@@ -113,7 +113,7 @@ export function useChatPresence(instanceName?: string, token?: string, integrati
       disconnectSocket(socket);
       if (incomingTimer.current) clearTimeout(incomingTimer.current);
     };
-  }, [canReceivePresence, instanceName, token, remoteJid, requestConfig]);
+  }, [canReceivePresence, instanceName, isCompanyMode, token, remoteJid, requestConfig]);
 
   return { contactTyping, updateTyping, stopTyping };
 }
