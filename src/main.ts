@@ -50,6 +50,10 @@ async function bootstrap() {
     cors({
       origin(requestOrigin, callback) {
         const { ORIGIN } = configService.get<Cors>('CORS');
+        // Direct browser navigations and same-origin requests may not include Origin.
+        if (!requestOrigin) {
+          return callback(null, true);
+        }
         if (ORIGIN.includes('*')) {
           return callback(null, true);
         }
