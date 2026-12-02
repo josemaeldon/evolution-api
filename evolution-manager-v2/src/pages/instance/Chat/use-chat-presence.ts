@@ -84,9 +84,15 @@ export function useChatPresence(instanceName?: string, token?: string, integrati
       const data = event.data;
       const selectedJid = normalizeJid(remoteJid);
       const presenceJids = new Set([data?.id, data?.idAlt, ...Object.keys(data?.presences || {})].map(normalizeJid).filter(Boolean));
-      if (event.instance !== instanceName || !data || !selectedJid || !presenceJids.has(selectedJid)) return;
+      if (event.instance && event.instance !== instanceName) return;
+      if (!data || !selectedJid || !presenceJids.has(selectedJid)) return;
 
-      const active = Object.values(data.presences || {}).some((presence) => {
+      const selectedPresences = Object.entries(data.presences || {}).filter(
+        ([jid]) => normalizeJid(jid) === selectedJid,
+      );
+      const presences =
+        selectedPresences.length > 0 ? selectedPresences.map(([, presence]) => presence) : Object.values(data.presences || {});
+      const active = presences.some((presence) => {
         const state = typeof presence === "string" ? presence : presence?.lastKnownPresence;
         return state === "composing" || state === "recording";
       });
@@ -101,6 +107,7 @@ export function useChatPresence(instanceName?: string, token?: string, integrati
     };
 
     socket.on("presence.update", handlePresence);
+    socket.on("PRESENCE_UPDATE", handlePresence);
     socket.on("connect", subscribe);
     if (socket._socket?.connected) subscribe();
     socket.connect();
@@ -108,6 +115,7 @@ export function useChatPresence(instanceName?: string, token?: string, integrati
     return () => {
       clearInterval(refresh);
       socket.off("presence.update");
+      socket.off("PRESENCE_UPDATE");
       socket.off("connect");
       disconnectSocket(socket);
       if (incomingTimer.current) clearTimeout(incomingTimer.current);

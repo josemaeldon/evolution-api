@@ -97,18 +97,25 @@ export class EventController {
       }
     }
 
-    return this.prisma[this.name].upsert({
-      where: {
-        instanceId: this.monitor.waInstances[instanceName].instanceId,
-      },
-      update: {
-        enabled: data[this.name]?.enabled,
-        events: data[this.name].events,
-      },
-      create: {
-        enabled: data[this.name]?.enabled,
-        events: data[this.name].events,
-        instanceId: this.monitor.waInstances[instanceName].instanceId,
+    const repository = this.prisma[this.name];
+    const instanceId = this.monitor.waInstances[instanceName].instanceId;
+    const values = {
+      enabled: data[this.name]?.enabled,
+      events: data[this.name].events,
+    };
+    const current = await repository.findUnique({ where: { instanceId } });
+
+    if (current) {
+      return repository.update({
+        where: { instanceId },
+        data: values,
+      });
+    }
+
+    return repository.create({
+      data: {
+        ...values,
+        instanceId,
       },
     });
   }
