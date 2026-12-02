@@ -79,7 +79,7 @@ export function useChatPresence(instanceName?: string, token?: string, integrati
     const handlePresence = (event: PresenceEvent) => {
       const data = event.data;
       const selectedJid = normalizeJid(remoteJid);
-      const presenceJids = [normalizeJid(data?.id), normalizeJid(data?.idAlt)];
+      const presenceJids = [data?.id, data?.idAlt, ...Object.keys(data?.presences || {})].map(normalizeJid);
       if (event.instance !== instanceName || !data || !selectedJid || !presenceJids.includes(selectedJid)) return;
 
       const active = Object.values(data.presences || {}).some((presence) => {

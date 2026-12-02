@@ -1,0 +1,365 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		0616A35AE96BE69B63C4179F /* ComposerExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBC232217C4098760EBAF14F /* ComposerExtras.swift */; };
+		0FF64DD1930799C89D0A4F33 /* LabelManagerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 942FB008D818EB0D7CC9A243 /* LabelManagerView.swift */; };
+		22053BEB96BDC880B005C22D /* ChatSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99D6FDCC6211234CC2BBC36C /* ChatSession.swift */; };
+		2320C48CAF1DDCE7C938304C /* ChatDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 125798FB50432F1DE5C425AF /* ChatDetailView.swift */; };
+		336B3027BA89D66D62C7DF34 /* ChatAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2120F7BE3362CF6C22A665C /* ChatAPI.swift */; };
+		374D761B469E328659980E55 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7699C65E979E5B0068B825D /* Models.swift */; };
+		3FA7933863A3062A9CE76DA7 /* SocketPayloadDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EAB2FF0FD187FC453D2729C /* SocketPayloadDecoder.swift */; };
+		B817E639707F34D52B7F1977 /* SocketIO in Frameworks */ = {isa = PBXBuildFile; productRef = 1512EA1291C7F6AC8F6A5FC9 /* SocketIO */; };
+		BAAB90E5A4F4D93B13228607 /* ChatListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09A25E7C38346412076716DD /* ChatListView.swift */; };
+		E9883B9CC9425960F5A75E1B /* MessageBubble.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA0631E9A470518B0152E7A3 /* MessageBubble.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		09A25E7C38346412076716DD /* ChatListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatListView.swift; sourceTree = "<group>"; };
+		125798FB50432F1DE5C425AF /* ChatDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatDetailView.swift; sourceTree = "<group>"; };
+		7EAB2FF0FD187FC453D2729C /* SocketPayloadDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SocketPayloadDecoder.swift; sourceTree = "<group>"; };
+		8303A18E6987B3932F6B89C5 /* CloudBRChat.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CloudBRChat.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		942FB008D818EB0D7CC9A243 /* LabelManagerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabelManagerView.swift; sourceTree = "<group>"; };
+		99D6FDCC6211234CC2BBC36C /* ChatSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatSession.swift; sourceTree = "<group>"; };
+		A7699C65E979E5B0068B825D /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		BA0631E9A470518B0152E7A3 /* MessageBubble.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageBubble.swift; sourceTree = "<group>"; };
+		CBC232217C4098760EBAF14F /* ComposerExtras.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerExtras.swift; sourceTree = "<group>"; };
+		E2120F7BE3362CF6C22A665C /* ChatAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatAPI.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		19A69020E3143B0E988BC68A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B817E639707F34D52B7F1977 /* SocketIO in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		48EB731FD47877752A3B2643 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				E2120F7BE3362CF6C22A665C /* ChatAPI.swift */,
+				125798FB50432F1DE5C425AF /* ChatDetailView.swift */,
+				09A25E7C38346412076716DD /* ChatListView.swift */,
+				99D6FDCC6211234CC2BBC36C /* ChatSession.swift */,
+				CBC232217C4098760EBAF14F /* ComposerExtras.swift */,
+				942FB008D818EB0D7CC9A243 /* LabelManagerView.swift */,
+				BA0631E9A470518B0152E7A3 /* MessageBubble.swift */,
+				A7699C65E979E5B0068B825D /* Models.swift */,
+				7EAB2FF0FD187FC453D2729C /* SocketPayloadDecoder.swift */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		692998F863376F5B67EF9161 = {
+			isa = PBXGroup;
+			children = (
+				48EB731FD47877752A3B2643 /* Sources */,
+				BFA0764DC86021807D4C6217 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		BFA0764DC86021807D4C6217 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				8303A18E6987B3932F6B89C5 /* CloudBRChat.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		3EEADBDF22C465EDCD25FFB8 /* CloudBRChat */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 288DB5621F3ACA28B74F3EC8 /* Build configuration list for PBXNativeTarget "CloudBRChat" */;
+			buildPhases = (
+				6D0935350290971B08005473 /* Sources */,
+				19A69020E3143B0E988BC68A /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = CloudBRChat;
+			packageProductDependencies = (
+				1512EA1291C7F6AC8F6A5FC9 /* SocketIO */,
+			);
+			productName = CloudBRChat;
+			productReference = 8303A18E6987B3932F6B89C5 /* CloudBRChat.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		2D4C722A88809602DE658024 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					3EEADBDF22C465EDCD25FFB8 = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = F5F824F6AE9E6E81C932B110 /* Build configuration list for PBXProject "CloudBRChat" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 692998F863376F5B67EF9161;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				3E3630177B9A280EDDF8D3A8 /* XCRemoteSwiftPackageReference "socket" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = BFA0764DC86021807D4C6217 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				3EEADBDF22C465EDCD25FFB8 /* CloudBRChat */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		6D0935350290971B08005473 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				336B3027BA89D66D62C7DF34 /* ChatAPI.swift in Sources */,
+				2320C48CAF1DDCE7C938304C /* ChatDetailView.swift in Sources */,
+				BAAB90E5A4F4D93B13228607 /* ChatListView.swift in Sources */,
+				22053BEB96BDC880B005C22D /* ChatSession.swift in Sources */,
+				0616A35AE96BE69B63C4179F /* ComposerExtras.swift in Sources */,
+				0FF64DD1930799C89D0A4F33 /* LabelManagerView.swift in Sources */,
+				E9883B9CC9425960F5A75E1B /* MessageBubble.swift in Sources */,
+				374D761B469E328659980E55 /* Models.swift in Sources */,
+				3FA7933863A3062A9CE76DA7 /* SocketPayloadDecoder.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		297154E99D70CF52DC33EB67 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = DHLAYBVJ2Z;
+				INFOPLIST_KEY_CFBundleDisplayName = "CloudBR Chat";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.cloudbr.chat;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		4E9868F3E23165C3A3605108 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = DHLAYBVJ2Z;
+				INFOPLIST_KEY_CFBundleDisplayName = "CloudBR Chat";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.cloudbr.chat;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		5B7305FA4D9D156920077E15 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Grave mensagens de voz para enviar no chat.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Selecione fotos e vídeos para enviar no chat.";
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		B0FE609DD8C5C60D11A1E2FF /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Grave mensagens de voz para enviar no chat.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Selecione fotos e vídeos para enviar no chat.";
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		288DB5621F3ACA28B74F3EC8 /* Build configuration list for PBXNativeTarget "CloudBRChat" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4E9868F3E23165C3A3605108 /* Debug */,
+				297154E99D70CF52DC33EB67 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		F5F824F6AE9E6E81C932B110 /* Build configuration list for PBXProject "CloudBRChat" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B0FE609DD8C5C60D11A1E2FF /* Debug */,
+				5B7305FA4D9D156920077E15 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		3E3630177B9A280EDDF8D3A8 /* XCRemoteSwiftPackageReference "socket" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/socketio/socket.io-client-swift";
+			requirement = {
+				kind = exactVersion;
+				version = 16.1.1;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		1512EA1291C7F6AC8F6A5FC9 /* SocketIO */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 3E3630177B9A280EDDF8D3A8 /* XCRemoteSwiftPackageReference "socket" */;
+			productName = SocketIO;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 2D4C722A88809602DE658024 /* Project object */;
+}
