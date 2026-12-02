@@ -1,5 +1,4 @@
 import { JSONSchema7 } from 'json-schema';
-import { v4 } from 'uuid';
 
 import { EventController } from './event.controller';
 
@@ -7,7 +6,8 @@ export * from '@api/integrations/event/pusher/pusher.schema';
 export * from '@api/integrations/event/webhook/webhook.schema';
 
 export const eventSchema: JSONSchema7 = {
-  $id: v4(),
+  // The jsonschema validator resolves $ref against $id as an URL.
+  $id: 'https://evolution-api.local/schemas/event.json',
   type: 'object',
   properties: {
     websocket: {
