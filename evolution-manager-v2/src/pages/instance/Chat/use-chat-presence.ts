@@ -77,8 +77,7 @@ export function useChatPresence(instanceName?: string, token?: string, integrati
     setContactTyping(false);
     if (incomingTimer.current) clearTimeout(incomingTimer.current);
     if (!canReceivePresence) return;
-    const serverUrl = getToken(TOKEN_ID.API_URL) || (isCompanyMode ? window.location.origin : "");
-    if (!serverUrl) return;
+    const serverUrl = getToken(TOKEN_ID.API_URL) || window.location.origin;
 
     const socket = connectSocket(serverUrl, token, instanceName);
     const handlePresence = (event: PresenceEvent) => {
