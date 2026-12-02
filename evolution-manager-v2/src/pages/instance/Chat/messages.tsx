@@ -816,7 +816,7 @@ function Messages({ contacts = [], contactVariables, headerNameOverride, headerA
   const { sendMedia: sendMediaMutation } = useSendMedia();
   const { sendAudio: sendAudioMutation } = useSendAudio();
 
-  const { contactTyping, updateTyping, stopTyping } = useChatPresence(instance?.name, instance?.token, instance?.integration, remoteJid);
+  const { contactTyping, localTyping, updateTyping, stopTyping } = useChatPresence(instance?.name, instance?.token, instance?.integration, remoteJid);
 
   useEffect(() => setRecordingActive(false), [remoteJid]);
 
@@ -1786,6 +1786,16 @@ function Messages({ contacts = [], contactVariables, headerNameOverride, headerA
           {contactTyping && (
             <div className="flex justify-start py-1" role="status" aria-label={`${headerName} está digitando`}>
               <div className="chat-typing-bubble rounded-lg border bg-muted px-3 py-2">
+                <span className="chat-typing-label">Digitando…</span>
+                <span aria-hidden="true" />
+                <span aria-hidden="true" />
+                <span aria-hidden="true" />
+              </div>
+            </div>
+          )}
+          {localTyping && (
+            <div className="flex justify-end py-1" role="status" aria-label="Você está digitando">
+              <div className="chat-typing-bubble rounded-lg border bg-primary/10 px-3 py-2">
                 <span className="chat-typing-label">Digitando…</span>
                 <span aria-hidden="true" />
                 <span aria-hidden="true" />

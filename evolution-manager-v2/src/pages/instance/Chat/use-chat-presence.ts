@@ -19,6 +19,7 @@ const normalizeJid = (jid?: string | null) => jid?.replace(/:\d+(?=@)/g, "").tri
 
 export function useChatPresence(instanceName?: string, token?: string, integration?: string, remoteJid?: string) {
   const [contactTyping, setContactTyping] = useState(false);
+  const [localTyping, setLocalTyping] = useState(false);
   const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const incomingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSent = useRef(0);
@@ -47,6 +48,7 @@ export function useChatPresence(instanceName?: string, token?: string, integrati
     if (idleTimer.current) clearTimeout(idleTimer.current);
     idleTimer.current = null;
     lastSent.current = 0;
+    setLocalTyping(false);
     if (active.current) {
       active.current = false;
       sendPresence("paused");
@@ -55,12 +57,13 @@ export function useChatPresence(instanceName?: string, token?: string, integrati
 
   const updateTyping = useCallback(
     (text: string) => {
-      if (!canUsePresence || !text.trim()) {
+      if (!text.trim()) {
         stopTyping();
         return;
       }
+      setLocalTyping(true);
       const now = Date.now();
-      if (!active.current || now - lastSent.current >= 4000) {
+      if (canUsePresence && (!active.current || now - lastSent.current >= 4000)) {
         active.current = true;
         lastSent.current = now;
         sendPresence("composing");
@@ -115,5 +118,5 @@ export function useChatPresence(instanceName?: string, token?: string, integrati
     };
   }, [canUsePresence, instanceName, token, remoteJid, requestConfig]);
 
-  return { contactTyping, updateTyping, stopTyping };
+  return { contactTyping, localTyping, updateTyping, stopTyping };
 }
