@@ -18,13 +18,12 @@ export interface WebSocketConnection {
 export const connectSocket = (serverUrl: string, token?: string, instanceName?: string): WebSocketConnection => {
   const apiKey = token || getToken(TOKEN_ID.INSTANCE_TOKEN) || getToken(TOKEN_ID.TOKEN) || "";
   const companyMode = localStorage.getItem("managerSaas") === "company";
-  const managerSessionOnly = companyMode && apiKey === "manager-session";
-  // Company manager sessions authenticate with an HttpOnly cookie scoped to
-  // the manager origin. Use that origin so the browser includes the cookie.
+  // Company sessions authenticate through an instance-scoped socket ticket.
+  // Never put an instance key in the Socket.IO query string for these sessions.
   const socketUrl = companyMode ? window.location.origin : serverUrl;
-  const key = `${socketUrl}\0${apiKey}\0${instanceName || ""}`;
+  const key = `${socketUrl}\0${companyMode ? "manager-ticket" : apiKey}\0${instanceName || ""}`;
   let socket: Socket;
-  const prepareConnection = managerSessionOnly ? async () => {
+  const prepareConnection = companyMode ? async () => {
     let request = managerTicketRequests.get(key);
     if (!request) {
       request = fetch(`${socketUrl}/saas/socket-ticket?instanceName=${encodeURIComponent(instanceName || "")}`, {
@@ -54,10 +53,8 @@ export const connectSocket = (serverUrl: string, token?: string, instanceName?: 
   socket = io(socketUrl, {
     // HTTP long polling also works behind proxies that do not forward WebSocket upgrades.
     transports: ["polling"],
-    // Keep the manager session as the primary auth, and include the scoped
-    // instance key as a fallback when a reverse proxy drops session cookies.
     query: companyMode
-      ? { instanceName, ...(!managerSessionOnly && apiKey ? { apikey: apiKey } : {}) }
+      ? { instanceName }
       : { apikey: apiKey },
     withCredentials: true,
     autoConnect: false,
@@ -84,7 +81,7 @@ export const connectSocket = (serverUrl: string, token?: string, instanceName?: 
     const context = (error as Error & { context?: { status?: number; target?: { status?: number } } }).context;
     const status = context?.status ?? context?.target?.status;
     if (status === 404 || status === 403 || status === 401) {
-      if (managerSessionOnly && status === 403 && !managerTicketRetries.has(key)) {
+      if (companyMode && status === 403 && !managerTicketRetries.has(key)) {
         managerTicketRetries.add(key);
         socket.io.opts.reconnection = false;
         socket.disconnect();
