@@ -15,7 +15,7 @@ type PresenceEvent = {
   };
 };
 
-const normalizeJid = (jid?: string | null) => jid?.replace(/:\d+(?=@)/, "").trim().toLowerCase().replace(/@c\.us$/, "@s.whatsapp.net");
+const normalizeJid = (jid?: string | null) => jid?.replace(/:\d+(?=@)/g, "").trim().toLowerCase().replace(/@c\.us$/, "@s.whatsapp.net");
 
 export function useChatPresence(instanceName?: string, token?: string, integration?: string, remoteJid?: string) {
   const [contactTyping, setContactTyping] = useState(false);
@@ -26,7 +26,9 @@ export function useChatPresence(instanceName?: string, token?: string, integrati
   const requestQueue = useRef<Promise<unknown>>(Promise.resolve());
   const isDirectChat = ["@s.whatsapp.net", "@c.us", "@lid"].some((jidType) => remoteJid?.endsWith(jidType));
   const isCompanyMode = typeof window !== "undefined" && localStorage.getItem("managerSaas") === "company";
-  const canUsePresence = !!instanceName && isDirectChat && integration === "WHATSAPP-BAILEYS" && (isCompanyMode || !!token);
+  const isBaileys = integration?.toUpperCase() === "WHATSAPP-BAILEYS";
+  const canReceivePresence = !!instanceName && !!remoteJid && isDirectChat && isBaileys && (isCompanyMode || !!token);
+  const canUsePresence = canReceivePresence;
 
   const requestConfig = useMemo(() => (token ? { headers: { apikey: token } } : undefined), [token]);
 
@@ -82,8 +84,8 @@ export function useChatPresence(instanceName?: string, token?: string, integrati
     const handlePresence = (event: PresenceEvent) => {
       const data = event.data;
       const selectedJid = normalizeJid(remoteJid);
-      const presenceJids = [data?.id, data?.idAlt, ...Object.keys(data?.presences || {})].map(normalizeJid);
-      if (event.instance !== instanceName || !data || !selectedJid || !presenceJids.includes(selectedJid)) return;
+      const presenceJids = new Set([data?.id, data?.idAlt, ...Object.keys(data?.presences || {})].map(normalizeJid).filter(Boolean));
+      if (event.instance !== instanceName || !data || !selectedJid || !presenceJids.has(selectedJid)) return;
 
       const active = Object.values(data.presences || {}).some((presence) => {
         const state = typeof presence === "string" ? presence : presence?.lastKnownPresence;
