@@ -17,17 +17,17 @@ type PresenceEvent = {
 
 const normalizeJid = (jid?: string | null) => jid?.replace(/:\d+(?=@)/g, "").trim().toLowerCase().replace(/@c\.us$/, "@s.whatsapp.net");
 
-export function useChatPresence(instanceName?: string, token?: string, integration?: string, remoteJid?: string) {
+export function useChatPresence(instanceName?: string, token?: string, _integration?: string, remoteJid?: string) {
   const [contactTyping, setContactTyping] = useState(false);
   const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const incomingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSent = useRef(0);
   const active = useRef(false);
   const requestQueue = useRef<Promise<unknown>>(Promise.resolve());
-  const isDirectChat = ["@s.whatsapp.net", "@c.us", "@lid"].some((jidType) => remoteJid?.endsWith(jidType));
+  const normalizedRemoteJid = normalizeJid(remoteJid);
+  const isDirectChat = ["@s.whatsapp.net", "@c.us", "@lid"].some((jidType) => normalizedRemoteJid?.endsWith(jidType));
   const isCompanyMode = typeof window !== "undefined" && localStorage.getItem("managerSaas") === "company";
-  const isBaileys = integration?.toUpperCase() === "WHATSAPP-BAILEYS";
-  const canReceivePresence = !!instanceName && !!remoteJid && isDirectChat && isBaileys;
+  const canReceivePresence = !!instanceName && !!normalizedRemoteJid && isDirectChat;
   const canSendPresence = canReceivePresence && (isCompanyMode || !!token);
 
   const requestConfig = useMemo(() => (token ? { headers: { apikey: token } } : undefined), [token]);
@@ -82,7 +82,7 @@ export function useChatPresence(instanceName?: string, token?: string, integrati
     const socket = connectSocket(serverUrl, token, instanceName);
     const handlePresence = (event: PresenceEvent) => {
       const data = event.data;
-      const selectedJid = normalizeJid(remoteJid);
+    const selectedJid = normalizedRemoteJid;
       const presenceJids = new Set([data?.id, data?.idAlt, ...Object.keys(data?.presences || {})].map(normalizeJid).filter(Boolean));
       if (event.instance && event.instance !== instanceName) return;
       if (!data || !selectedJid || !presenceJids.has(selectedJid)) return;
