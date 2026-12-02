@@ -190,7 +190,7 @@ export const subscribePresenceSchema: JSONSchema7 = {
   $id: v4(),
   type: 'object',
   properties: {
-    number: { type: 'string', pattern: '^\\d{8,15}@s\\.whatsapp\\.net$' },
+    number: { type: 'string', pattern: '^\\d{8,20}@(s\\.whatsapp\\.net|lid)$' },
   },
   required: ['number'],
 };

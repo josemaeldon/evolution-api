@@ -15,7 +15,7 @@ type PresenceEvent = {
   };
 };
 
-const normalizeJid = (jid?: string | null) => jid?.replace(/:\d+/, "").trim().toLowerCase();
+const normalizeJid = (jid?: string | null) => jid?.replace(/:\d+(?=@)/, "").trim().toLowerCase().replace(/@c\.us$/, "@s.whatsapp.net");
 
 export function useChatPresence(instanceName?: string, token?: string, integration?: string, remoteJid?: string) {
   const [contactTyping, setContactTyping] = useState(false);
@@ -88,16 +88,17 @@ export function useChatPresence(instanceName?: string, token?: string, integrati
       });
       setContactTyping(active);
       if (incomingTimer.current) clearTimeout(incomingTimer.current);
-      if (active) incomingTimer.current = setTimeout(() => setContactTyping(false), 8000);
+      if (active) incomingTimer.current = setTimeout(() => setContactTyping(false), 15000);
     };
 
     const subscribe = () => {
-      api.post(`/chat/subscribePresence/${instanceName}`, { number: remoteJid }, { headers: { apikey: token } })
+      api.post(`/chat/subscribePresence/${instanceName}`, { number: normalizeJid(remoteJid) }, { headers: { apikey: token } })
         .catch((error) => console.error("Failed to subscribe to typing presence:", error));
     };
 
     socket.on("presence.update", handlePresence);
     socket.on("connect", subscribe);
+    if (socket._socket?.connected) subscribe();
     socket.connect();
     const refresh = setInterval(subscribe, 60_000);
     return () => {

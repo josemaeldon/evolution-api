@@ -2200,9 +2200,11 @@ export class BaileysStartupService extends ChannelStartupService {
               }
 
               let idAlt: string | null = null;
-              if (isLidUser(payload.id)) {
+              if (isLidUser(payload.id) || isPnUser(payload.id)) {
                 try {
-                  idAlt = await this.client.signalRepository.lidMapping.getPNForLID(payload.id);
+                  idAlt = isLidUser(payload.id)
+                    ? await this.client.signalRepository.lidMapping.getPNForLID(payload.id)
+                    : await this.client.signalRepository.lidMapping.getLIDForPN(payload.id);
                 } catch (error) {
                   this.logger.error(error);
                 }
