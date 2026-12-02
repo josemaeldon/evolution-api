@@ -19,7 +19,6 @@ const normalizeJid = (jid?: string | null) => jid?.replace(/:\d+(?=@)/g, "").tri
 
 export function useChatPresence(instanceName?: string, token?: string, integration?: string, remoteJid?: string) {
   const [contactTyping, setContactTyping] = useState(false);
-  const [localTyping, setLocalTyping] = useState(false);
   const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const incomingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSent = useRef(0);
@@ -28,27 +27,26 @@ export function useChatPresence(instanceName?: string, token?: string, integrati
   const isDirectChat = ["@s.whatsapp.net", "@c.us", "@lid"].some((jidType) => remoteJid?.endsWith(jidType));
   const isCompanyMode = typeof window !== "undefined" && localStorage.getItem("managerSaas") === "company";
   const isBaileys = integration?.toUpperCase() === "WHATSAPP-BAILEYS";
-  const canReceivePresence = !!instanceName && !!remoteJid && isDirectChat && isBaileys && (isCompanyMode || !!token);
-  const canUsePresence = canReceivePresence;
+  const canReceivePresence = !!instanceName && !!remoteJid && isDirectChat && isBaileys;
+  const canSendPresence = canReceivePresence && (isCompanyMode || !!token);
 
   const requestConfig = useMemo(() => (token ? { headers: { apikey: token } } : undefined), [token]);
 
   const sendPresence = useCallback(
     (presence: Presence) => {
-      if (!canUsePresence) return;
+      if (!canSendPresence) return;
       requestQueue.current = requestQueue.current
         .catch(() => undefined)
         .then(() => api.post(`/chat/sendPresence/${instanceName}`, { number: remoteJid, presence, delay: 0 }, requestConfig))
         .catch((error) => console.error("Failed to update typing presence:", error));
     },
-    [canUsePresence, instanceName, remoteJid, requestConfig],
+    [canSendPresence, instanceName, remoteJid, requestConfig],
   );
 
   const stopTyping = useCallback(() => {
     if (idleTimer.current) clearTimeout(idleTimer.current);
     idleTimer.current = null;
     lastSent.current = 0;
-    setLocalTyping(false);
     if (active.current) {
       active.current = false;
       sendPresence("paused");
@@ -61,9 +59,8 @@ export function useChatPresence(instanceName?: string, token?: string, integrati
         stopTyping();
         return;
       }
-      setLocalTyping(true);
       const now = Date.now();
-      if (canUsePresence && (!active.current || now - lastSent.current >= 4000)) {
+      if (canSendPresence && (!active.current || now - lastSent.current >= 4000)) {
         active.current = true;
         lastSent.current = now;
         sendPresence("composing");
@@ -71,7 +68,7 @@ export function useChatPresence(instanceName?: string, token?: string, integrati
       if (idleTimer.current) clearTimeout(idleTimer.current);
       idleTimer.current = setTimeout(stopTyping, 3000);
     },
-    [canUsePresence, sendPresence, stopTyping],
+    [canSendPresence, sendPresence, stopTyping],
   );
 
   useEffect(() => () => stopTyping(), [stopTyping]);
@@ -79,7 +76,7 @@ export function useChatPresence(instanceName?: string, token?: string, integrati
   useEffect(() => {
     setContactTyping(false);
     if (incomingTimer.current) clearTimeout(incomingTimer.current);
-    if (!canUsePresence) return;
+    if (!canReceivePresence) return;
     const serverUrl = getToken(TOKEN_ID.API_URL);
     if (!serverUrl) return;
 
@@ -116,7 +113,7 @@ export function useChatPresence(instanceName?: string, token?: string, integrati
       disconnectSocket(socket);
       if (incomingTimer.current) clearTimeout(incomingTimer.current);
     };
-  }, [canUsePresence, instanceName, token, remoteJid, requestConfig]);
+  }, [canReceivePresence, instanceName, token, remoteJid, requestConfig]);
 
-  return { contactTyping, localTyping, updateTyping, stopTyping };
+  return { contactTyping, updateTyping, stopTyping };
 }
