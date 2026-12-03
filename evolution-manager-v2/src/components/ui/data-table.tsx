@@ -32,8 +32,8 @@ export function DataTable<TData, TValue>({ columns, data, isLoading, loadingMess
   });
 
   return (
-    <div className={cn("rounded-md border", className)}>
-      <Table>
+    <div className={cn("manager-table min-w-0 max-w-full overflow-x-auto rounded-md border", className)}>
+      <Table className="min-w-max">
         {enableHeaders && (
           <TableHeader>
             {table.getHeaderGroups().map((headerGroup) => (

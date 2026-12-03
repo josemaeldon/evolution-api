@@ -1,6 +1,6 @@
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@evoapi/design-system/collapsible";
-import { ChevronDown, Cog, FileQuestion, IterationCcw, LayoutDashboard, MessageCircle, ClipboardList, Building2, Zap, Info, Images, Tag, Send, CircleDot, ContactRound } from "lucide-react";
-import { useMemo, useState } from "react";
+import { ChevronDown, Menu as MenuIcon, Cog, FileQuestion, IterationCcw, LayoutDashboard, MessageCircle, ClipboardList, Building2, Zap, Info, Images, Tag, Send, CircleDot, ContactRound } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { NavLink, useLocation } from "react-router-dom";
 
@@ -37,16 +37,19 @@ type Menu = MenuLeaf | MenuGroup;
 
 function SidebarShell({ children, footer }: { children: React.ReactNode; footer?: React.ReactNode }) {
   const currentYear = new Date().getFullYear();
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const { pathname } = useLocation();
+  useEffect(() => setMobileOpen(false), [pathname]);
   const { theme } = useTheme();
   const logoSrc = theme === "dark" ? CLOUD_BR_CHAT_LOGO_DARK : CLOUD_BR_CHAT_LOGO;
 
-  return (
-    <aside className="hidden md:flex bg-sidebar text-sidebar-foreground flex-col w-56 border-r border-sidebar-border">
+  const navigation = (mobile = false) => (
+    <aside className={cn("flex min-h-0 flex-col bg-sidebar text-sidebar-foreground", mobile ? "h-full w-full" : "hidden xl:flex w-56 shrink-0 border-r border-sidebar-border")}>
       <div className="h-16 flex items-center px-4 border-b border-sidebar-border">
         <img src={logoSrc} alt="CloudBR Chat" className="h-8 w-auto" />
       </div>
 
-      <nav className="flex-1 overflow-y-auto px-2 py-4 space-y-1">{children}</nav>
+      <nav aria-label="Menu principal" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-4 space-y-1" onClick={(event) => { if (mobile && (event.target as HTMLElement).closest("a")) setMobileOpen(false); }}>{children}</nav>
 
       {footer && <div className="border-t border-sidebar-border px-2 py-3 space-y-1">{footer}</div>}
 
@@ -55,6 +58,23 @@ function SidebarShell({ children, footer }: { children: React.ReactNode; footer?
         <div className="mt-1 text-xs text-muted-foreground">© {currentYear} All rights reserved</div>
       </div>
     </aside>
+  );
+  return (
+    <>
+      {navigation()}
+      <div className="manager-mobile-nav xl:hidden">
+        <Button type="button" size="icon" variant="ghost" className="h-10 w-10" aria-label="Abrir menu principal" onClick={() => setMobileOpen(true)}>
+          <MenuIcon className="h-5 w-5" />
+        </Button>
+      </div>
+      <Dialog open={mobileOpen} onOpenChange={setMobileOpen}>
+        <DialogContent className="manager-nav-drawer">
+          <DialogTitle className="sr-only">Menu principal</DialogTitle>
+          <DialogDescription className="sr-only">Navegação do CloudBR Chat</DialogDescription>
+          {navigation(true)}
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 

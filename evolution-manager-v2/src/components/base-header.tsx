@@ -40,16 +40,16 @@ export function BaseHeader({
   const { t } = useTranslation();
   const resolvedPlaceholder = searchPlaceholder ?? t("common.search");
   return (
-    <div className={cn("mb-6 space-y-6", className)}>
+    <div className={cn("mb-4 min-w-0 space-y-4 sm:mb-6 sm:space-y-6", className)}>
       <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
-        <div className="flex-1">
-          <h1 className="mb-1 text-2xl font-bold tracking-tight text-foreground">{title}</h1>
+        <div className="min-w-0 flex-1">
+          <h1 className="mb-1 break-words text-xl sm:text-2xl font-bold tracking-tight text-foreground">{title}</h1>
           {subtitle && <p className="text-sm text-muted-foreground">{subtitle}</p>}
         </div>
 
         {primaryAction && (
           <div className="flex-shrink-0">
-            <Button onClick={primaryAction.onClick} variant={primaryAction.variant || "default"} className={primaryAction.className}>
+            <Button onClick={primaryAction.onClick} variant={primaryAction.variant || "default"} className={cn("max-w-full whitespace-normal sm:w-auto", primaryAction.className)}>
               {primaryAction.icon && <span className="mr-2 inline-flex">{primaryAction.icon}</span>}
               {primaryAction.label}
             </Button>
@@ -60,7 +60,7 @@ export function BaseHeader({
       {(onSearchChange || secondaryActions.length > 0) && (
         <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           {onSearchChange && (
-            <div className="relative max-w-md flex-1">
+            <div className="relative min-w-0 w-full max-w-md flex-1">
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 type="search"
@@ -73,7 +73,7 @@ export function BaseHeader({
           )}
 
           {secondaryActions.length > 0 && (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {secondaryActions.map((action, i) => (
                 <Button key={i} variant={action.variant || "outline"} size="sm" onClick={action.onClick} className={action.className}>
                   {action.icon && <span className="mr-2 inline-flex">{action.icon}</span>}

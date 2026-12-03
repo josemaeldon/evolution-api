@@ -1,5 +1,5 @@
 import "./style.css";
-import { Bold, Braces, Code2, Copy, Forward, Italic, List, ListOrdered, MoreHorizontal, Quote, Reply, Send, Strikethrough, Trash2, Upload, User, X } from "lucide-react";
+import { ArrowLeft, Bold, Braces, Code2, Copy, Forward, Italic, List, ListOrdered, MoreHorizontal, Quote, Reply, Send, Strikethrough, Trash2, Upload, User, X } from "lucide-react";
 import { ReactNode, RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams } from "react-router-dom";
@@ -41,6 +41,7 @@ import { SelectedMedia } from "../EmbedChatMessage/InputMessage/selected-media";
 import { useChatPresence } from "./use-chat-presence";
 
 type MessagesProps = {
+  onBack?: () => void;
   contacts?: { remoteJid: string; pushName?: string; customName?: string; profilePicUrl?: string }[];
   contactVariables?: { name: string; phone: string; birthDate: string; anniversary: string; age: string; labels: string };
   headerNameOverride?: string;
@@ -724,7 +725,7 @@ const withoutManagerSignature = (message: Message): Message => {
   return { ...message, message: content };
 };
 
-function Messages({ contacts = [], contactVariables, headerNameOverride, headerActions, textareaRef, handleTextareaChange, textareaHeight, lastMessageRef, scrollToBottom }: MessagesProps) {
+function Messages({ onBack, contacts = [], contactVariables, headerNameOverride, headerActions, textareaRef, handleTextareaChange, textareaHeight, lastMessageRef, scrollToBottom }: MessagesProps) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const locale = i18n.language;
@@ -1628,7 +1629,7 @@ function Messages({ contacts = [], contactVariables, headerNameOverride, headerA
     const { senderName, senderPhone, senderJid, senderPicture, displayName, username } = getGroupSenderIdentity(message);
     return (
       <div key={message.key.id} data-message-id={message.key.id} className="mb-4 flex justify-end">
-        <div className="flex max-w-[85%] items-start gap-1">
+        <div className="chat-message-row flex min-w-0 max-w-[85%] items-start gap-1">
           <ChatEmojiPicker
             label="Reagir à mensagem"
             onSelect={(emoji) => sendReaction(message, emoji)}
@@ -1667,7 +1668,7 @@ function Messages({ contacts = [], contactVariables, headerNameOverride, headerA
 
     return (
       <div key={message.key.id} data-message-id={message.key.id} className="mb-4 flex justify-start">
-        <div className="flex max-w-[85%] items-start gap-1">
+        <div className="chat-message-row flex min-w-0 max-w-[85%] items-start gap-1">
           {isGroup && <GroupSenderAvatar jid={senderJid} name={senderName || ""} src={senderPicture} instanceName={instance?.name} />}
           <div className="min-w-0">
             <div className="rounded-lg border bg-muted px-3 py-2 text-sm text-foreground">
@@ -1723,7 +1724,7 @@ function Messages({ contacts = [], contactVariables, headerNameOverride, headerA
   return (
     <ChatImageGallery key={remoteJid} messages={groupedMessages.flatMap((group) => group.messages)}>
       <div
-        className="relative flex h-full flex-col bg-muted/10"
+        className="chat-message-panel relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-muted/10"
         onDragEnter={(event) => {
           if (event.dataTransfer.types.includes("Files")) {
             event.preventDefault();
@@ -1755,9 +1756,10 @@ function Messages({ contacts = [], contactVariables, headerNameOverride, headerA
             </div>
           </div>
         )}
-        <div className="flex-shrink-0 border-b bg-background/95 p-4 backdrop-blur-sm">
-          <div className="flex items-center gap-3">
-            <Avatar className="h-10 w-10">
+        <div className="chat-contact-header shrink-0 border-b bg-background/95 p-2 backdrop-blur-sm sm:p-3">
+          <div className="flex min-w-0 items-center gap-2">
+            {onBack && <Button type="button" variant="ghost" size="icon" className="chat-back-button h-10 w-10 shrink-0" onClick={onBack} aria-label={t("chat.back")}><ArrowLeft className="h-5 w-5" /></Button>}
+            <Avatar className="h-10 w-10 shrink-0">
               <AvatarImage src={chat?.profilePicUrl} alt={headerName} />
               <AvatarFallback className="bg-muted text-muted-foreground">
                 <User className="h-5 w-5" />
@@ -1770,7 +1772,7 @@ function Messages({ contacts = [], contactVariables, headerNameOverride, headerA
             {headerActions}
           </div>
         </div>
-        <div ref={scrollContainerRef} onScroll={handleHistoryScroll} className="flex w-full flex-1 flex-col overflow-y-auto px-4 py-4">
+        <div ref={scrollContainerRef} onScroll={handleHistoryScroll} className="chat-history flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-contain px-2 py-3 sm:px-4">
           {loadingOlder && <p className="py-2 text-center text-xs text-muted-foreground">Carregando mensagens anteriores...</p>}
           {hasOlder && !loadingOlder && (
             <button type="button" className="py-2 text-center text-xs text-primary hover:underline" onClick={loadOlder}>
@@ -1794,7 +1796,7 @@ function Messages({ contacts = [], contactVariables, headerNameOverride, headerA
           )}
           <div ref={lastMessageRef as never} />
         </div>
-        <div className="flex-shrink-0 border-t bg-background p-3">
+        <div className="chat-composer shrink-0 border-t bg-background p-2 sm:p-3">
           <div className="rounded-lg border border-border bg-card shadow-sm">
             {replyTo && (
               <div className="flex items-start gap-2 border-b border-border bg-muted/30 px-3 py-2">
@@ -1828,8 +1830,9 @@ function Messages({ contacts = [], contactVariables, headerNameOverride, headerA
                 </div>
               </div>
             )}
-            <div className="flex items-center gap-2 px-2 py-1.5">
-              {!recordingActive && <div className="flex flex-shrink-0 items-center">{instance && <MediaOptions instance={instance} setSelectedMedia={setSelectedMedia} />}</div>}
+            <div className="chat-composer-row flex min-w-0 items-center gap-1 px-2 py-1.5">
+              {!recordingActive && <div className="chat-composer-tools flex min-w-0 shrink-0 items-center gap-1 flex-wrap">
+              <div className="flex flex-shrink-0 items-center">{instance && <MediaOptions instance={instance} setSelectedMedia={setSelectedMedia} />}</div>
               {!recordingActive && <ChatEmojiPicker label="Inserir emoji" onSelect={insertEmoji} disabled={isSending} />}
               {!recordingActive && instance?.token && remoteJid && (
                 <ChatInteractiveComposer
@@ -1881,6 +1884,7 @@ function Messages({ contacts = [], contactVariables, headerNameOverride, headerA
                   </DropdownMenuContent>
                 </DropdownMenu>
               )}
+              </div>}
               {!recordingActive && (
                 <Textarea
                   placeholder={t("chat.input.placeholder", { defaultValue: "Digite uma mensagem..." })}
@@ -1894,7 +1898,7 @@ function Messages({ contacts = [], contactVariables, headerNameOverride, headerA
                   onKeyDown={handleKeyDown}
                   disabled={isSending}
                   style={{ height: textareaHeight }}
-                  className="min-h-9 flex-1 resize-none border-none bg-transparent px-2 py-1.5 text-sm shadow-none focus-visible:outline-none focus-visible:ring-0 focus-visible:ring-offset-0"
+                  className="chat-message-input min-h-9 min-w-0 flex-1 resize-none border-none bg-transparent px-2 py-1.5 text-sm shadow-none focus-visible:outline-none focus-visible:ring-0 focus-visible:ring-offset-0"
                 />
               )}
               {!messageText.trim() && !selectedMedia && (
@@ -1920,7 +1924,7 @@ function Messages({ contacts = [], contactVariables, headerNameOverride, headerA
         onOpenChange={(open) => {
           if (!open && !forwarding) setForwardSource(null);
         }}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md">
           <DialogTitle>Encaminhar mensagem</DialogTitle>
           <DialogDescription className="truncate">{forwardSource && messagePreview(forwardSource)}</DialogDescription>
           <Input

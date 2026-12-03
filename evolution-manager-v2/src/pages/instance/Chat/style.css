@@ -37,3 +37,34 @@
   .chat-typing-bubble > span { animation: none; }
   .message-jump-highlight > div { animation: none; }
 }
+
+/* Adapt to the actual workspace width, not just the device viewport. */
+.chat-workspace { container: chat-workspace / inline-size; }
+.chat-conversation-list { width: clamp(14rem, 32%, 20rem); flex-shrink: 0; }
+.chat-back-button { display: none !important; }
+.chat-message-panel { container: chat-panel / inline-size; }
+.chat-history { overflow-wrap: anywhere; }
+.chat-message-row { max-width: min(92%, 48rem); }
+.chat-message-row img, .chat-message-row video, .chat-message-row audio { max-width: 100%; }
+.chat-message-row pre { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-message-input { max-height: 25dvh; overflow-y: auto; }
+.chat-composer { padding-bottom: max(0.5rem, env(safe-area-inset-bottom)); }
+@container chat-workspace (max-width: 639px) {
+  .chat-conversation-list { width: 100%; border-right: 0; }
+  .chat-conversation-panel { display: none; }
+  .chat-workspace-selected .chat-conversation-list { display: none; }
+  .chat-workspace-selected .chat-conversation-panel { display: flex; }
+  .chat-back-button { display: inline-flex !important; }
+}
+@container chat-panel (max-width: 560px) {
+  .chat-composer-row { flex-wrap: wrap; }
+  .chat-composer-tools { flex-basis: 100%; }
+  .chat-message-input { font-size: 16px; }
+  .chat-message-row { max-width: 100%; }
+  .chat-composer-tools button { min-width: 40px; min-height: 40px; }
+}
+@media (max-height: 450px) {
+  .chat-contact-header { padding-block: 0.25rem; }
+  .chat-composer { padding-top: 0.25rem; }
+  .chat-composer-tools button { min-height: 32px; }
+}

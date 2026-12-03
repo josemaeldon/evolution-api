@@ -9,11 +9,11 @@ interface LayoutProps {
 
 function MainLayout({ children }: LayoutProps) {
   return (
-    <div className="flex h-screen bg-background">
+    <div className="manager-shell relative flex h-dvh min-h-0 overflow-hidden bg-background">
       <MainSidebar />
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <Header />
-        <main className="min-h-0 flex-1 overflow-y-auto p-6">{children}</main>
+        <main className="manager-page min-h-0 min-w-0 flex-1 overflow-auto p-3 sm:p-6">{children}</main>
       </div>
     </div>
   );

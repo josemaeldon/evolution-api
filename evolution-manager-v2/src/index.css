@@ -102,3 +102,29 @@
     }
   }
 }
+
+/* Shared Manager responsive layout. Tables keep their columns and scroll locally. */
+.manager-shell { min-width: 0; }
+.manager-page { overflow-wrap: anywhere; }
+.manager-page > * { min-width: 0; max-width: 100%; }
+.manager-page :where(input, select, textarea, img, video, canvas, iframe) { max-width: 100%; }
+.manager-page :where(pre) { max-width: 100%; overflow: auto; }
+.manager-page :where([data-slot="table-container"]) { max-width: 100%; overflow-x: auto; }
+.manager-mobile-nav { position: absolute; top: 7px; left: 4px; z-index: 20; }
+.manager-nav-drawer[data-slot="dialog-content"] {
+  top: 0; left: 0; width: min(20rem, calc(100vw - 2rem)); max-width: none;
+  height: 100dvh; max-height: 100dvh; transform: none; translate: none;
+  padding: 0; gap: 0; border-radius: 0; overflow: hidden;
+  grid-template-rows: minmax(0, 1fr);
+}
+.manager-nav-drawer > button { z-index: 2; }
+@media (max-width: 1279px) {
+  .manager-shell .manager-topbar { padding-left: 3rem; justify-content: flex-end; }
+}
+@media (max-width: 639px) {
+  .manager-shell .manager-page :where(input:not([type="checkbox"]):not([type="radio"]), textarea, select) { font-size: 16px; }
+  .manager-page :where(.grid-cols-2, .grid-cols-3, .grid-cols-4, .grid-cols-5, .grid-cols-6) { grid-template-columns: minmax(0, 1fr); }
+  .manager-page :where(.flex.justify-between) { flex-wrap: wrap; gap: 0.5rem; }
+  .manager-table, .manager-page :where([data-slot="table-container"]) { scrollbar-width: thin; }
+  .manager-table::-webkit-scrollbar { display: block; }
+}

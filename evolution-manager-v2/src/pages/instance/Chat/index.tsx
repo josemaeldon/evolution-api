@@ -6,7 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { DatePicker } from "@/components/ui/date-picker";
-import { ArrowLeft, ContactRound, ListFilter, MessageCircle, MoreVertical, Plus, Search, Trash2, User, Users } from "lucide-react";
+import { ContactRound, ListFilter, MessageCircle, MoreVertical, Plus, Search, Trash2, User, Users } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "react-router-dom";
@@ -23,7 +23,6 @@ import { cn } from "@/lib/utils";
 import { connectSocket, disconnectSocket } from "@/services/websocket/socket";
 
 import { Chat as ChatType } from "@/types/evolution.types";
-import { useMediaQuery } from "@/utils/useMediaQuery";
 
 import { Messages } from "./messages";
 
@@ -57,7 +56,6 @@ const getLocalDate = () => {
 function Chat() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const isMD = useMediaQuery("(min-width: 768px)");
   const lastMessageRef = useRef<HTMLDivElement | null>(null);
   const [textareaHeight] = useState("auto");
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -243,7 +241,7 @@ function Chat() {
     textareaRef.current.style.height = "auto";
     const scrollHeight = textareaRef.current.scrollHeight;
     const lineHeight = parseInt(getComputedStyle(textareaRef.current).lineHeight);
-    const maxHeight = lineHeight * 10;
+    const maxHeight = Math.min((lineHeight || 24) * 10, Math.max(48, window.innerHeight * 0.25));
     textareaRef.current.style.height = `${Math.min(scrollHeight, maxHeight)}px`;
   };
 
@@ -428,8 +426,6 @@ function Chat() {
     return filtered.filter((c) => (c.pushName && c.pushName.toLowerCase().includes(q)) || c.remoteJid.toLowerCase().includes(q));
   }, [allChats, kind, search, contactLabelsByJid, labelFilter, participatingGroupsLoaded, participatingGroupIds]);
 
-  const showSidebar = !remoteJid || isMD;
-  const showChat = !!remoteJid;
   const activeContact = organization?.contacts.find((contact) => contact.remoteJid === remoteJid);
   const activeContactName = activeContact?.customName?.trim() || activeContact?.pushName?.trim() || selectedContact?.pushName || (remoteJid ? formatJid(remoteJid) : "");
   const activeBirthDate = activeContact?.birthDate?.slice(0, 10) || "";
@@ -437,9 +433,9 @@ function Chat() {
   const activeAge = activeBirthDate ? String(new Date().getFullYear() - Number(activeBirthDate.slice(0, 4))) : "";
 
   return (
-    <div className="flex h-full w-full overflow-hidden rounded-lg border">
-      <aside className={cn("flex w-full flex-col border-r bg-card/50 md:w-80 md:flex-shrink-0", showSidebar ? "flex" : "hidden md:flex")}>
-        <div className="space-y-3 border-b p-4">
+    <div className={cn("chat-workspace flex h-full min-h-0 min-w-0 w-full overflow-hidden border sm:rounded-lg", remoteJid && "chat-workspace-selected")}>
+      <aside className="chat-conversation-list flex min-h-0 min-w-0 flex-col border-r bg-card/50">
+        <div className="shrink-0 space-y-3 border-b p-3 sm:p-4">
           <div className="flex items-center gap-2">
             <div className="relative min-w-0 flex-1">
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -496,7 +492,7 @@ function Chat() {
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
           {visibleChats.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center p-6 text-center">
               <MessageCircle className="mb-3 h-10 w-10 text-muted-foreground/50" />
@@ -550,19 +546,12 @@ function Chat() {
         </div>
       </aside>
 
-      <main className={cn("flex h-full min-h-0 flex-1 flex-col overflow-hidden", showChat ? "flex" : "hidden md:flex")}>
+      <main className="chat-conversation-panel flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {remoteJid ? (
           <>
-            {!isMD && (
-              <div className="flex items-center border-b bg-background/95 p-2 backdrop-blur-sm">
-                <Button variant="ghost" size="sm" onClick={handleBack}>
-                  <ArrowLeft className="mr-1 h-4 w-4" />
-                  {t("chat.back")}
-                </Button>
-              </div>
-            )}
             <Messages
               key={remoteJid}
+              onBack={handleBack}
               contacts={organization?.contacts || contactList}
               contactVariables={{
                 name: activeContactName,

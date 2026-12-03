@@ -3,7 +3,7 @@ import { Button } from "@evoapi/design-system/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoapi/design-system/dropdown-menu";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DatePicker } from "@/components/ui/date-picker";
-import { Bell, CalendarDays, ClipboardList, CreditCard, LayoutDashboard, LogOut, Menu, MessageCircle, UserRound } from "lucide-react";
+import { Bell, CalendarDays, LogOut, UserRound } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -14,7 +14,6 @@ import { saasApi } from "@/lib/queries/saas";
 import { logout } from "@/lib/queries/token";
 import { CLOUD_BR_CHAT_MARK } from "@/lib/branding";
 import { signOutManager, useManagerAccount } from "@/lib/queries/saas";
-import { isFeatureEnabled } from "@/lib/provider/features";
 
 import { LanguageToggle } from "./language-toggle";
 import { ModeToggle } from "./mode-toggle";
@@ -69,39 +68,14 @@ function Header({ instanceId }: { instanceId?: string }) {
   });
 
   return (
-    <header className="flex h-16 items-center justify-between border-b border-sidebar-border bg-sidebar px-4 shadow-sm md:justify-end">
-      {instanceId && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button type="button" variant="ghost" size="icon" className="text-sidebar-foreground md:hidden" aria-label="Abrir menu">
-              <Menu className="h-5 w-5" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start">
-            <DropdownMenuItem onClick={() => navigate("/manager")}>
-              <LayoutDashboard className="mr-2 h-4 w-4" /> Instâncias
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => navigate(`/manager/instance/${instanceId}/chat`)}>
-              <MessageCircle className="mr-2 h-4 w-4" /> Chat
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => navigate(`/manager/instance/${instanceId}/forms`)}>
-              <ClipboardList className="mr-2 h-4 w-4" /> Formulários
-            </DropdownMenuItem>
-            {role !== "user" && isFeatureEnabled("charges") && (
-              <DropdownMenuItem onClick={() => navigate(`/manager/instance/${instanceId}/charges`)}>
-                <CreditCard className="mr-2 h-4 w-4" /> Cobranças
-              </DropdownMenuItem>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
-      <div className="flex items-center gap-2">
+    <header className="manager-topbar flex h-14 shrink-0 min-w-0 items-center justify-between gap-1 border-b border-sidebar-border bg-sidebar px-1 shadow-sm sm:h-16 sm:px-4 justify-end">
+      <div className="flex min-w-0 items-center justify-end gap-0 sm:gap-2">
         {instanceId && instance && (
-          <div className="mr-2 flex items-center gap-2 rounded-md bg-sidebar-accent/50 px-3 py-1.5">
+          <div className="hidden min-w-0 max-w-52 items-center gap-2 rounded-md bg-sidebar-accent/50 px-3 py-1.5 sm:flex">
             <Avatar className="h-6 w-6">
               <AvatarImage src={instance.profilePicUrl || CLOUD_BR_CHAT_MARK} alt={instance.name} />
             </Avatar>
-            <span className="text-sm font-medium text-sidebar-foreground">{instance.profileName || instance.name}</span>
+            <span className="truncate text-sm font-medium text-sidebar-foreground">{instance.profileName || instance.name}</span>
           </div>
         )}
         <LanguageToggle />
@@ -118,7 +92,7 @@ function Header({ instanceId }: { instanceId?: string }) {
                 )}
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-80">
+            <DropdownMenuContent align="end" className="w-80 max-w-[calc(100vw-1rem)]">
               <DropdownMenuLabel className="flex items-center justify-between">
                 <span>Aniversariantes de hoje</span>
                 {birthdayContacts.length > 0 && <span className="text-xs font-normal text-muted-foreground">{birthdayContacts.length}</span>}
@@ -153,9 +127,9 @@ function Header({ instanceId }: { instanceId?: string }) {
         )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button type="button" variant="ghost" size="sm" className="gap-2 text-sidebar-foreground hover:bg-sidebar-accent">
+            <Button type="button" variant="ghost" size="sm" aria-label={t("header.profile.action")} className="gap-2 px-2 text-sidebar-foreground hover:bg-sidebar-accent">
               <UserRound className="h-4 w-4" />
-              {t("header.profile.action")}
+              <span className="hidden sm:inline">{t("header.profile.action")}</span>
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-64">
