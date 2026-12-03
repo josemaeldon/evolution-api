@@ -27,7 +27,7 @@ export function useChatPresence(instanceName?: string, token?: string, _integrat
   const normalizedRemoteJid = normalizeJid(remoteJid);
   const isDirectChat = ["@s.whatsapp.net", "@c.us", "@lid"].some((jidType) => normalizedRemoteJid?.endsWith(jidType));
   const isCompanyMode = typeof window !== "undefined" && localStorage.getItem("managerSaas") === "company";
-  const canReceivePresence = !!instanceName && !!normalizedRemoteJid && isDirectChat;
+  const canReceivePresence = !!instanceName && !!normalizedRemoteJid && isDirectChat && (!_integration || _integration === "WHATSAPP-BAILEYS");
   const canSendPresence = canReceivePresence && (isCompanyMode || !!token);
 
   const requestConfig = useMemo(() => (token ? { headers: { apikey: token } } : undefined), [token]);
@@ -80,15 +80,24 @@ export function useChatPresence(instanceName?: string, token?: string, _integrat
     const serverUrl = getToken(TOKEN_ID.API_URL) || window.location.origin;
 
     const socket = connectSocket(serverUrl, token, instanceName);
+    const contactJids = new Set([normalizedRemoteJid]);
+    const clearIncoming = () => {
+      if (incomingTimer.current) clearTimeout(incomingTimer.current);
+      incomingTimer.current = null;
+      setContactTyping(false);
+    };
     const handlePresence = (event: PresenceEvent) => {
       const data = event.data;
-    const selectedJid = normalizedRemoteJid;
+      const selectedJid = normalizedRemoteJid;
       const presenceJids = new Set([data?.id, data?.idAlt, ...Object.keys(data?.presences || {})].map(normalizeJid).filter(Boolean));
       if (event.instance && event.instance !== instanceName) return;
-      if (!data || !selectedJid || !presenceJids.has(selectedJid)) return;
+      if (!data || !selectedJid || ![...presenceJids].some((jid) => contactJids.has(jid))) return;
+      for (const jid of [data.id, data.idAlt].map(normalizeJid)) {
+        if (jid) contactJids.add(jid);
+      }
 
       const selectedPresences = Object.entries(data.presences || {}).filter(
-        ([jid]) => normalizeJid(jid) === selectedJid,
+        ([jid]) => contactJids.has(normalizeJid(jid)),
       );
       const presences =
         selectedPresences.length > 0 ? selectedPresences.map(([, presence]) => presence) : Object.values(data.presences || {});
@@ -98,7 +107,15 @@ export function useChatPresence(instanceName?: string, token?: string, _integrat
       });
       setContactTyping(active);
       if (incomingTimer.current) clearTimeout(incomingTimer.current);
-      if (active) incomingTimer.current = setTimeout(() => setContactTyping(false), 15000);
+      incomingTimer.current = active ? setTimeout(clearIncoming, 10000) : null;
+    };
+
+    const handleIncomingMessage = (event: { instance?: string; data?: { key?: { fromMe?: boolean; remoteJid?: string; remoteJidAlt?: string } } }) => {
+      if (event.instance && event.instance !== instanceName) return;
+      const key = event.data?.key;
+      if (key && !key.fromMe && [key.remoteJid, key.remoteJidAlt].map(normalizeJid).some((jid) => jid && contactJids.has(jid))) {
+        clearIncoming();
+      }
     };
 
     const subscribe = () => {
@@ -108,14 +125,18 @@ export function useChatPresence(instanceName?: string, token?: string, _integrat
 
     socket.on("presence.update", handlePresence);
     socket.on("PRESENCE_UPDATE", handlePresence);
+    socket.on("messages.upsert", handleIncomingMessage);
+    socket.on("disconnect", clearIncoming);
     socket.on("connect", subscribe);
     if (socket._socket?.connected) subscribe();
     socket.connect();
-    const refresh = setInterval(subscribe, 60_000);
+    const refresh = setInterval(() => { if (socket._socket?.connected) subscribe(); }, 60_000);
     return () => {
       clearInterval(refresh);
       socket.off("presence.update");
       socket.off("PRESENCE_UPDATE");
+      socket.off("messages.upsert");
+      socket.off("disconnect");
       socket.off("connect");
       disconnectSocket(socket);
       if (incomingTimer.current) clearTimeout(incomingTimer.current);

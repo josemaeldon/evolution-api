@@ -2124,6 +2124,30 @@ export class BaileysStartupService extends ChannelStartupService {
   };
 
   private eventHandler() {
+    // Presence is transient: do not wait for history sync or message persistence.
+    const client = this.client;
+    let presenceQueue = Promise.resolve();
+    client.ev.on('presence.update', (payload) => {
+      presenceQueue = presenceQueue.then(async () => {
+        if (this.endSession || this.client !== client || (this.localSettings.groupsIgnore && payload.id.includes('@g.us'))) {
+          return;
+        }
+
+        let idAlt: string | null = null;
+        if (isLidUser(payload.id) || isPnUser(payload.id)) {
+          try {
+            idAlt = isLidUser(payload.id)
+              ? await client.signalRepository.lidMapping.getPNForLID(payload.id)
+              : await client.signalRepository.lidMapping.getLIDForPN(payload.id);
+          } catch (error) {
+            this.logger.error(error);
+          }
+        }
+        if (this.endSession || this.client !== client) return;
+        void this.sendDataWebhook(Events.PRESENCE_UPDATE, { ...payload, idAlt }).catch((error) => this.logger.error(error));
+      }).catch((error) => this.logger.error(error));
+    });
+
     this.client.ev.process(async (events) => {
       this.eventProcessingQueue = this.eventProcessingQueue.then(async () => {
         try {
@@ -2190,26 +2214,6 @@ export class BaileysStartupService extends ChannelStartupService {
                   this.updateMessagesReadedByTimestamp(remoteJid, remotesJidMap[remoteJid]),
                 ),
               );
-            }
-
-            if (events['presence.update']) {
-              const payload = events['presence.update'];
-
-              if (settings?.groupsIgnore && payload.id.includes('@g.us')) {
-                return;
-              }
-
-              let idAlt: string | null = null;
-              if (isLidUser(payload.id) || isPnUser(payload.id)) {
-                try {
-                  idAlt = isLidUser(payload.id)
-                    ? await this.client.signalRepository.lidMapping.getPNForLID(payload.id)
-                    : await this.client.signalRepository.lidMapping.getLIDForPN(payload.id);
-                } catch (error) {
-                  this.logger.error(error);
-                }
-              }
-              this.sendDataWebhook(Events.PRESENCE_UPDATE, { ...payload, idAlt });
             }
 
             if (!settings?.groupsIgnore) {
@@ -2904,7 +2908,23 @@ export class BaileysStartupService extends ChannelStartupService {
   // Instance Controller
   public async subscribePresence({ number }: SubscribePresenceDto) {
     try {
-      await this.client.presenceSubscribe(number);
+      const client = this.client;
+      const jids = new Set([number]);
+      try {
+        const alt = isLidUser(number)
+          ? await client.signalRepository.lidMapping.getPNForLID(number)
+          : isPnUser(number)
+            ? await client.signalRepository.lidMapping.getLIDForPN(number)
+            : null;
+        if (alt) jids.add(alt);
+      } catch (error) {
+        this.logger.error(error);
+      }
+      const subscriptions = await Promise.allSettled([...jids].map((jid) => client.presenceSubscribe(jid)));
+      if (subscriptions.every((result) => result.status === 'rejected')) {
+        const failure = subscriptions[0];
+        if (failure.status === 'rejected') throw failure.reason;
+      }
       return { subscribed: true };
     } catch (error) {
       this.logger.error(error);
