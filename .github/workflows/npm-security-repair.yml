@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: '24'
-      - name: Audit and apply compatible fixes
+      - name: Audit and apply targeted dependency updates
         shell: bash
         run: |
           set -euo pipefail
@@ -29,7 +29,16 @@ jobs:
             (
               cd "$dir"
               npm audit --json > "$RUNNER_TEMP/npm-audit/$scope-before.json" || true
+              npm audit --omit=dev --json > "$RUNNER_TEMP/npm-audit/$scope-production-before.json" || true
               npm audit fix --package-lock-only --ignore-scripts --no-fund || true
+              if [ "$scope" = backend ]; then
+                npm pkg set 'dependencies.i18next=^26.3.4' 'dependencies.sharp=^0.35.6' 'devDependencies.@typescript-eslint/parser=^8.74.0' 'devDependencies.@typescript-eslint/eslint-plugin=^8.74.0'
+                npm pkg set 'overrides.@figuro/chatwoot-sdk.axios=$axios' 'overrides.engine.io-client.ws=^8.22.3' 'overrides.@prisma/config.effect=^3.22.1'
+              else
+                npm pkg set 'dependencies.i18next=^26.3.4' 'dependencies.react-i18next=^16.0.0' 'dependencies.react-router-dom=^7.18.7' 'dependencies.uuid=^11.1.1' 'dependencies.zod=^4.6.7' 'dependencies.@hookform/resolvers=^5.0.0'
+                npm pkg set 'devDependencies.@typescript-eslint/parser=^8.74.0' 'devDependencies.@typescript-eslint/eslint-plugin=^8.74.0' 'overrides.engine.io-client.ws=^8.22.3'
+              fi
+              npm install --package-lock-only --ignore-scripts --no-fund
               npm audit --json > "$RUNNER_TEMP/npm-audit/$scope-after.json" || true
               npm audit --omit=dev --json > "$RUNNER_TEMP/npm-audit/$scope-production.json" || true
             )
@@ -48,8 +57,16 @@ jobs:
             const before = read('before');
             const after = read('after');
             const production = read('production');
-            for (const severity of ['critical', 'high', 'moderate', 'low', 'info', 'total']) {
-              if (after.metadata.vulnerabilities[severity] > before.metadata.vulnerabilities[severity]) safe = false;
+            const productionBefore = read('production-before');
+            // Compare cumulative severity so a downgrade from high to moderate
+            // is not mistaken for a security regression.
+            for (const [oldReport, newReport] of [[before, after], [productionBefore, production]]) {
+              let oldCount = 0, newCount = 0;
+              for (const severity of ['critical', 'high', 'moderate', 'low', 'info']) {
+                oldCount += oldReport.metadata.vulnerabilities[severity] || 0;
+                newCount += newReport.metadata.vulnerabilities[severity] || 0;
+                if (newCount > oldCount) safe = false;
+              }
             }
             summary.push('### ' + scope, 'Before: ' + JSON.stringify(before.metadata.vulnerabilities), 'After: ' + JSON.stringify(after.metadata.vulnerabilities), 'Production: ' + JSON.stringify(production.metadata.vulnerabilities), '', 'Remaining packages: ' + Object.keys(after.vulnerabilities || {}).join(', '), '');
           }
@@ -77,6 +94,6 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git switch -c "$branch"
-          git commit -m "fix(security): apply compatible npm audit repairs"
+          git commit -m "fix(security): apply targeted npm security repairs"
           git push origin "HEAD:refs/heads/$branch"
           echo "Validated repair branch: $branch" >> "$GITHUB_STEP_SUMMARY"
