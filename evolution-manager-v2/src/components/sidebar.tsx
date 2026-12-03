@@ -1,5 +1,6 @@
+import * as DrawerPrimitive from "@radix-ui/react-dialog";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@evoapi/design-system/collapsible";
-import { ChevronDown, Menu as MenuIcon, Cog, FileQuestion, IterationCcw, LayoutDashboard, MessageCircle, ClipboardList, Building2, Zap, Info, Images, Tag, Send, CircleDot, ContactRound } from "lucide-react";
+import { ChevronDown, X, Menu as MenuIcon, Cog, FileQuestion, IterationCcw, LayoutDashboard, MessageCircle, ClipboardList, Building2, Zap, Info, Images, Tag, Send, CircleDot, ContactRound } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { NavLink, useLocation } from "react-router-dom";
@@ -40,20 +41,26 @@ function SidebarShell({ children, footer }: { children: React.ReactNode; footer?
   const [mobileOpen, setMobileOpen] = useState(false);
   const { pathname } = useLocation();
   useEffect(() => setMobileOpen(false), [pathname]);
+  useEffect(() => {
+    const desktop = window.matchMedia("(min-width: 1280px)");
+    const closeOnDesktop = () => { if (desktop.matches) setMobileOpen(false); };
+    desktop.addEventListener("change", closeOnDesktop);
+    return () => desktop.removeEventListener("change", closeOnDesktop);
+  }, []);
   const { theme } = useTheme();
   const logoSrc = theme === "dark" ? CLOUD_BR_CHAT_LOGO_DARK : CLOUD_BR_CHAT_LOGO;
 
   const navigation = (mobile = false) => (
-    <aside className={cn("flex min-h-0 flex-col bg-sidebar text-sidebar-foreground", mobile ? "h-full w-full" : "hidden xl:flex w-56 shrink-0 border-r border-sidebar-border")}>
-      <div className="h-16 flex items-center px-4 border-b border-sidebar-border">
-        <img src={logoSrc} alt="CloudBR Chat" className="h-8 w-auto" />
+    <aside className={cn("flex min-h-0 flex-col bg-sidebar text-sidebar-foreground", mobile ? "h-full min-h-0 w-full flex-1" : "hidden xl:flex w-56 shrink-0 border-r border-sidebar-border")}>
+      <div className={cn("h-16 shrink-0 flex items-center px-4 border-b border-sidebar-border", mobile && "pr-14")}>
+        <img src={logoSrc} alt="CloudBR Chat" className="h-8 max-w-full w-auto object-contain" />
       </div>
 
       <nav aria-label="Menu principal" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-4 space-y-1" onClick={(event) => { if (mobile && (event.target as HTMLElement).closest("a")) setMobileOpen(false); }}>{children}</nav>
 
-      {footer && <div className="border-t border-sidebar-border px-2 py-3 space-y-1">{footer}</div>}
+      {footer && <div className="shrink-0 border-t border-sidebar-border px-2 py-3 space-y-1">{footer}</div>}
 
-      <div className="p-4 border-t border-sidebar-border">
+      <div className="shrink-0 p-4 border-t border-sidebar-border">
         <div className="text-sm font-medium text-primary">CloudBR Chat</div>
         <div className="mt-1 text-xs text-muted-foreground">© {currentYear} All rights reserved</div>
       </div>
@@ -62,18 +69,30 @@ function SidebarShell({ children, footer }: { children: React.ReactNode; footer?
   return (
     <>
       {navigation()}
-      <div className="manager-mobile-nav xl:hidden">
-        <Button type="button" size="icon" variant="ghost" className="h-10 w-10" aria-label="Abrir menu principal" onClick={() => setMobileOpen(true)}>
-          <MenuIcon className="h-5 w-5" />
-        </Button>
-      </div>
-      <Dialog open={mobileOpen} onOpenChange={setMobileOpen}>
-        <DialogContent className="manager-nav-drawer">
-          <DialogTitle className="sr-only">Menu principal</DialogTitle>
-          <DialogDescription className="sr-only">Navegação do CloudBR Chat</DialogDescription>
-          {navigation(true)}
-        </DialogContent>
-      </Dialog>
+      <DrawerPrimitive.Root open={mobileOpen} onOpenChange={setMobileOpen}>
+        <div className="manager-mobile-nav xl:hidden">
+          <DrawerPrimitive.Trigger asChild>
+            <Button type="button" size="icon" variant="ghost" className="h-10 w-10" aria-label="Abrir menu principal">
+              <MenuIcon className="h-5 w-5" />
+            </Button>
+          </DrawerPrimitive.Trigger>
+        </div>
+        <DrawerPrimitive.Portal>
+          <DrawerPrimitive.Overlay className="fixed inset-0 z-50 bg-black/50 xl:hidden" />
+          <DrawerPrimitive.Content
+            className="fixed inset-y-0 left-0 z-50 flex min-h-0 w-[min(20rem,calc(100vw-2rem))] max-w-full flex-col overflow-hidden border-r border-sidebar-border bg-sidebar shadow-xl xl:hidden"
+            style={{ top: 0, left: 0, bottom: "auto", height: "100dvh", maxHeight: "100dvh", transform: "none", translate: "none" }}>
+            <DrawerPrimitive.Title className="sr-only">Menu principal</DrawerPrimitive.Title>
+            <DrawerPrimitive.Description className="sr-only">Navegação do CloudBR Chat</DrawerPrimitive.Description>
+            <DrawerPrimitive.Close asChild>
+              <Button type="button" size="icon" variant="ghost" className="absolute right-2 top-2 z-10 h-10 w-10" aria-label="Fechar menu principal">
+                <X className="h-5 w-5" />
+              </Button>
+            </DrawerPrimitive.Close>
+            {navigation(true)}
+          </DrawerPrimitive.Content>
+        </DrawerPrimitive.Portal>
+      </DrawerPrimitive.Root>
     </>
   );
 }

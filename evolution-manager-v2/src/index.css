@@ -111,13 +111,6 @@
 .manager-page :where(pre) { max-width: 100%; overflow: auto; }
 .manager-page :where([data-slot="table-container"]) { max-width: 100%; overflow-x: auto; }
 .manager-mobile-nav { position: absolute; top: 7px; left: 4px; z-index: 20; }
-.manager-nav-drawer[data-slot="dialog-content"] {
-  top: 0; left: 0; width: min(20rem, calc(100vw - 2rem)); max-width: none;
-  height: 100dvh; max-height: 100dvh; transform: none; translate: none;
-  padding: 0; gap: 0; border-radius: 0; overflow: hidden;
-  grid-template-rows: minmax(0, 1fr);
-}
-.manager-nav-drawer > button { z-index: 2; }
 @media (max-width: 1279px) {
   .manager-shell .manager-topbar { padding-left: 3rem; justify-content: flex-end; }
 }
