@@ -76,11 +76,11 @@ export function useChatPresence(instanceName?: string, token?: string, _integrat
   useEffect(() => {
     setContactTyping(false);
     if (incomingTimer.current) clearTimeout(incomingTimer.current);
-    if (!canReceivePresence) return;
+    if (!canReceivePresence || !normalizedRemoteJid) return;
     const serverUrl = getToken(TOKEN_ID.API_URL) || window.location.origin;
 
     const socket = connectSocket(serverUrl, token, instanceName);
-    const contactJids = new Set([normalizedRemoteJid]);
+    const contactJids = new Set<string>([normalizedRemoteJid]);
     const clearIncoming = () => {
       if (incomingTimer.current) clearTimeout(incomingTimer.current);
       incomingTimer.current = null;
@@ -89,7 +89,7 @@ export function useChatPresence(instanceName?: string, token?: string, _integrat
     const handlePresence = (event: PresenceEvent) => {
       const data = event.data;
       const selectedJid = normalizedRemoteJid;
-      const presenceJids = new Set([data?.id, data?.idAlt, ...Object.keys(data?.presences || {})].map(normalizeJid).filter(Boolean));
+      const presenceJids = new Set([data?.id, data?.idAlt, ...Object.keys(data?.presences || {})].map(normalizeJid).filter((jid): jid is string => typeof jid === "string" && jid.length > 0));
       if (event.instance && event.instance !== instanceName) return;
       if (!data || !selectedJid || ![...presenceJids].some((jid) => contactJids.has(jid))) return;
       for (const jid of [data.id, data.idAlt].map(normalizeJid)) {
@@ -97,7 +97,10 @@ export function useChatPresence(instanceName?: string, token?: string, _integrat
       }
 
       const selectedPresences = Object.entries(data.presences || {}).filter(
-        ([jid]) => contactJids.has(normalizeJid(jid)),
+        ([jid]) => {
+          const normalized = normalizeJid(jid);
+          return normalized !== undefined && contactJids.has(normalized);
+        },
       );
       const presences =
         selectedPresences.length > 0 ? selectedPresences.map(([, presence]) => presence) : Object.values(data.presences || {});
@@ -119,7 +122,7 @@ export function useChatPresence(instanceName?: string, token?: string, _integrat
     };
 
     const subscribe = () => {
-      api.post(`/chat/subscribePresence/${instanceName}`, { number: normalizeJid(remoteJid) }, requestConfig)
+      api.post(`/chat/subscribePresence/${instanceName}`, { number: normalizedRemoteJid }, requestConfig)
         .catch((error) => console.error("Failed to subscribe to typing presence:", error));
     };
 
