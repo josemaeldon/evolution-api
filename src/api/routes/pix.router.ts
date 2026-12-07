@@ -1,3 +1,4 @@
+import { createExternalCharge, externalProviders, testExternal } from '@api/services/external-pix.service';
 import type { PrismaRepository } from '@api/repository/repository.service';
 import { getManagerPrincipal } from '@api/services/manager-saas.service';
 import {
@@ -38,6 +39,60 @@ export class PixRouter {
     private readonly repository: PrismaRepository,
     auth: RequestHandler,
   ) {
+    const adminInstance = async (req: Request) => {
+      const principal = getManagerPrincipal(req);
+      if (!principal || principal.role === 'user') throw new SicoobError('Acesso restrito ao administrador',403);
+      const instance = await this.repository.instance.findFirst({where:{name:req.params.instanceName,companyId:principal.companyId}});
+      if (!instance) throw new SicoobError('Instância não encontrada',404);
+      return instance;
+    };
+    this.router.get('/providers/:instanceName',auth,asyncRoute(async(req,res)=>{
+      const instance=await adminInstance(req);
+      const preference=await this.repository.pixProviderPreference.findUnique({where:{instanceId:instance.id}});
+      const accounts=await this.repository.externalPixAccount.findMany({where:{instanceId:instance.id},select:{id:true,provider:true,accountName:true,merchantName:true,selected:true}});
+      res.json({provider:preference?.provider || 'sicoob',accounts});
+    }));
+    this.router.post('/providers/:instanceName',auth,asyncRoute(async(req,res)=>{
+      const instance=await adminInstance(req);
+      const {provider}=req.body;
+      if (!['sicoob',...externalProviders].includes(provider)) throw new SicoobError('Provedor inválido');
+      const ready=provider==='sicoob' ? await this.repository.sicoobPixConfig.count({where:{instanceId:instance.id,selected:true}}) : await this.repository.externalPixAccount.count({where:{instanceId:instance.id,provider,selected:true}});
+      if (!ready) throw new SicoobError('Configure uma conta primeiro');
+      await this.repository.pixProviderPreference.upsert({where:{instanceId:instance.id},create:{instanceId:instance.id,provider},update:{provider}});
+      res.json({saved:true});
+    }));
+    this.router.post('/accounts/:instanceName',auth,asyncRoute(async(req,res)=>{
+      const instance=await adminInstance(req);
+      const {id,provider,accountName,merchantName,credential}=req.body;
+      if (!externalProviders.includes(provider) || typeof accountName!=='string' || !accountName.trim() || accountName.length>100 || typeof merchantName!=='string' || !merchantName.trim() || merchantName.length>100) throw new SicoobError('Dados da conta inválidos');
+      const previous=typeof id==='string' ? await this.repository.externalPixAccount.findFirst({where:{id,instanceId:instance.id,provider}}) : null;
+      if (id && !previous) throw new SicoobError('Conta não encontrada',404);
+      if (previous && credential) throw new SicoobError('Para trocar credenciais, cadastre uma nova conta');
+      if (!previous && (typeof credential!=='string' || !credential.trim() || credential.length>1000)) throw new SicoobError('Informe a credencial');
+      const selected=!(await this.repository.externalPixAccount.count({where:{instanceId:instance.id,provider,selected:true}}));
+      const account=previous ? {...previous,accountName,merchantName} : {id:randomBytes(16).toString('hex'),instanceId:instance.id,provider,accountName,merchantName,credential:encryptSecret(credential.trim()),selected};
+      try { await testExternal(account); } catch { throw new SicoobError('Falha na autenticação do provedor',502); }
+      await this.repository.externalPixAccount.upsert({where:{id:account.id},create:account,update:{accountName,merchantName}});
+      res.json({saved:true});
+    }));
+    this.router.post('/accounts/:instanceName/select',auth,asyncRoute(async(req,res)=>{
+      const instance=await adminInstance(req);
+      const account=await this.repository.externalPixAccount.findFirst({where:{id:typeof req.body.id==='string'?req.body.id:'',instanceId:instance.id}});
+      if (!account) throw new SicoobError('Conta não encontrada',404);
+      await this.repository.$transaction([
+        this.repository.externalPixAccount.updateMany({where:{instanceId:instance.id,provider:account.provider,selected:true},data:{selected:false}}),
+        this.repository.externalPixAccount.update({where:{id:account.id},data:{selected:true}})
+      ]);
+      res.json({selected:true});
+    }));
+    this.router.post('/accounts/:instanceName/test',auth,asyncRoute(async(req,res)=>{
+      const instance=await adminInstance(req);
+      const account=await this.repository.externalPixAccount.findFirst({where:{id:typeof req.body.id==='string'?req.body.id:'',instanceId:instance.id}});
+      if (!account) throw new SicoobError('Conta não encontrada',404);
+      try { await testExternal(account); } catch { throw new SicoobError('Falha na autenticação do provedor',502); }
+      res.json({connected:true});
+    }));
+
     this.router.get(
       '/sicoob-settings/:instanceName',
       auth,
@@ -257,7 +312,9 @@ export class PixRouter {
         if (typeof remoteJid !== 'string' || typeof amount !== 'string' || typeof description !== 'string')
           throw new SicoobError('Dados da cobrança inválidos');
         const baseUrl = configService.get('SERVER').URL || `${req.protocol}://${req.get('host')}`;
-        const result = await createSicoobCharge(instance, remoteJid, amount, description, baseUrl);
+        const preference = await this.repository.pixProviderPreference.findUnique({where:{instanceId:instance.id}});
+        const provider = preference?.provider || 'sicoob';
+        const result = provider === 'sicoob' ? await createSicoobCharge(instance, remoteJid, amount, description, baseUrl) : await createExternalCharge(instance, provider, remoteJid, amount, description, baseUrl, req.body.payerEmail);
         res.status(201).json(result);
       }),
     );

@@ -116,6 +116,8 @@ model Instance {
   EvoaiSetting            EvoaiSetting?
   PixPaymentLink          PixPaymentLink[]
   SicoobPixConfig         SicoobPixConfig[]
+  ExternalPixAccount ExternalPixAccount[]
+  PixProviderPreference PixProviderPreference?
   ChatForm                ChatForm[]
   ContentPortal            ContentPortal?
 
@@ -1006,4 +1008,22 @@ model PortalBrandImage {
   bytes Bytes
   portal ContentPortal @relation(fields: [portalId], references: [id], onDelete: Cascade)
   @@id([portalId, kind])
+}
+
+
+model ExternalPixAccount {
+  id String @id
+  instanceId String
+  provider String @db.VarChar(20)
+  accountName String @db.VarChar(100)
+  merchantName String @db.VarChar(100)
+  credential String @db.Text
+  selected Boolean @default(false)
+  Instance Instance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+  @@index([instanceId, provider])
+}
+model PixProviderPreference {
+  instanceId String @id
+  provider String @db.VarChar(20)
+  Instance Instance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
 }

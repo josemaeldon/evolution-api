@@ -1,3 +1,4 @@
+import { reconcileExternal } from './external-pix.service';
 import { prismaRepository, sendMessageController } from '@api/server.module';
 import { Logger } from '@config/logger.config';
 import { PixPaymentLink, SicoobPixConfig } from '@prisma/client';
@@ -321,13 +322,13 @@ export function startSicoobReconciliation(): void {
     running = true;
     try {
       const payments = await prismaRepository.pixPaymentLink.findMany({
-        where: { provider: 'sicoob', notifiedAt: null, createdAt: { gte: new Date(Date.now() - 30 * 24 * 3600_000) } },
+        where: { OR: [{provider:'sicoob',notifiedAt:null},{provider:{in:['stripe','mercadopago']},status:'pending'}], createdAt: { gte: new Date(Date.now() - 30 * 24 * 3600_000) } },
         orderBy: { createdAt: 'asc' },
         take: 100,
       });
       for (const payment of payments) {
         try {
-          await reconcileSicoobPayment(payment);
+          if (payment.provider === 'sicoob') await reconcileSicoobPayment(payment); else await reconcileExternal(payment);
         } catch (error) {
           logger.error(`Sicoob reconciliation failed for ${payment.id}: ${String(error)}`);
         }

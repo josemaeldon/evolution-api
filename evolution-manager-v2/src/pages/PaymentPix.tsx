@@ -115,7 +115,7 @@ export default function PaymentPix() {
 
           {charge && (
             <>
-              {charge.provider === "sicoob" && (
+              {["sicoob","stripe","mercadopago"].includes(charge.provider || "") && (
                 <div
                   role="status"
                   className={`rounded-lg border p-4 text-sm ${
@@ -124,7 +124,7 @@ export default function PaymentPix() {
                   {isPaid ? (
                     <>
                       <p className="font-semibold">Pagamento confirmado!</p>
-                      <p className="mt-1">{charge.receiptSent ? "O comprovante foi enviado na conversa." : "O comprovante será enviado na conversa."}</p>
+                      <p className="mt-1">{charge.provider === "sicoob" ? (charge.receiptSent ? "O comprovante foi enviado na conversa." : "O comprovante será enviado na conversa.") : "Pagamento confirmado pelo provedor."}</p>
                     </>
                   ) : isExpired ? (
                     <p className="font-semibold">Esta cobrança expirou. Solicite um novo link.</p>
@@ -182,11 +182,11 @@ export default function PaymentPix() {
                 <p className="mt-1 break-words text-muted-foreground">
                   {charge.merchantName} · {charge.merchantCity}
                 </p>
-                <p className="mt-1 break-all text-muted-foreground">Chave Pix: {charge.key}</p>
+                {charge.key && <p className="mt-1 break-all text-muted-foreground">Chave Pix: {charge.key}</p>}
               </div>
 
               <p className="text-xs leading-relaxed text-muted-foreground">
-                Confira os dados do recebedor no aplicativo do seu banco antes de pagar. {charge.provider !== "sicoob" && "Esta página não confirma o pagamento automaticamente."}
+                Confira os dados do recebedor no aplicativo do seu banco antes de pagar. {!["sicoob","stripe","mercadopago"].includes(charge.provider || "") && "Esta página não confirma o pagamento automaticamente."}
               </p>
             </>
           )}

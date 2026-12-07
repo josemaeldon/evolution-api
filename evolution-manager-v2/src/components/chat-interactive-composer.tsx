@@ -32,7 +32,7 @@ const routes: Record<Kind, string> = {
 
 const labels: Record<Kind, string> = {
   buttons: "Botões",
-  sicoob: "Cobrança Sicoob",
+  sicoob: "Cobrança Pix",
   list: "Lista",
   poll: "Enquete",
   flow: "Flow do WhatsApp",
@@ -69,6 +69,7 @@ export function ChatInteractiveComposer({ instanceName, token, integration, remo
   const [flowId, setFlowId] = useState("");
   const [screenId, setScreenId] = useState("");
   const [amount, setAmount] = useState("");
+  const [payerEmail, setPayerEmail] = useState("");
   const [selectableCount, setSelectableCount] = useState(1);
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
@@ -104,7 +105,7 @@ export function ChatInteractiveComposer({ instanceName, token, integration, remo
     const number = remoteJid.split("@")[0];
     try {
       if (kind === "sicoob") {
-        await api.post(`/pix/create-sicoob/${instanceName}`, { remoteJid, amount: amount.trim().replace(",", "."), description: body.trim() }, { headers: { apikey: token } });
+        await api.post(`/pix/create-sicoob/${instanceName}`, { remoteJid, amount: amount.trim().replace(",", "."), description: body.trim(), payerEmail: payerEmail.trim() }, { headers: { apikey: token } });
         pendingRequestRef.current = null;
         await Promise.all([queryClient.invalidateQueries({ queryKey: ["chats", "findMessages"] }), queryClient.invalidateQueries({ queryKey: ["chats", "findChats"] })]);
         setOpen(false);
@@ -238,8 +239,9 @@ export function ChatInteractiveComposer({ instanceName, token, integration, remo
           {(kind === "list" || kind === "flow" || kind === "portal") && <Input aria-label="Texto do botão" placeholder="Texto do botão" maxLength={20} value={cta} onChange={(event) => setCta(event.target.value)} />}
           {kind === "sicoob" && (
             <>
-              <Input aria-label="Valor da cobrança Sicoob" placeholder="Valor em reais (ex.: 25,00)" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} />
-              <p className="text-xs text-muted-foreground">O contato receberá um link de pagamento. Após a confirmação no Sicoob, o comprovante PDF será enviado nesta conversa.</p>
+              <Input aria-label="Valor da cobrança Pix" placeholder="Valor em reais (ex.: 25,00)" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} />
+              <Input type="email" aria-label="E-mail do pagador" placeholder="E-mail do pagador (Stripe/Mercado Pago)" value={payerEmail} onChange={e=>setPayerEmail(e.target.value)} />
+              <p className="text-xs text-muted-foreground">O contato receberá um link Pix do provedor padrão. Stripe e Mercado Pago exigem o e-mail do pagador.</p>
             </>
           )}
           {kind !== "flow" && kind !== "sicoob" && kind !== "form" && kind !== "portal" && (
