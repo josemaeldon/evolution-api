@@ -94,7 +94,7 @@ function bankAgent(config: SicoobPixConfig): Agent {
 }
 
 async function accessToken(config: SicoobPixConfig): Promise<string> {
-  const cached = tokenCache.get(config.instanceId);
+  const cached = tokenCache.get(config.id);
   if (cached && cached.expiresAt > Date.now()) return cached.token;
   const form = new URLSearchParams({
     grant_type: 'client_credentials',
@@ -109,7 +109,7 @@ async function accessToken(config: SicoobPixConfig): Promise<string> {
     maxRedirects: 0,
   });
   if (!response.data?.access_token) throw new SicoobError('Sicoob não retornou token de acesso', 502);
-  tokenCache.set(config.instanceId, {
+  tokenCache.set(config.id, {
     token: response.data.access_token,
     expiresAt: Date.now() + Math.max(0, Number(response.data.expires_in || 300) - 30) * 1000,
   });
@@ -117,7 +117,7 @@ async function accessToken(config: SicoobPixConfig): Promise<string> {
 }
 
 export async function testSicoobConfiguration(config: SicoobPixConfig): Promise<void> {
-  clearSicoobToken(config.instanceId);
+  clearSicoobToken(config.id);
   await accessToken(config);
 }
 
@@ -163,7 +163,7 @@ export async function createSicoobCharge(
   description: string,
   baseUrl: string,
 ) {
-  const config = await prismaRepository.sicoobPixConfig.findUnique({ where: { instanceId: instance.id } });
+  const config = await prismaRepository.sicoobPixConfig.findFirst({ where: { instanceId: instance.id, selected: true } });
   if (!config) throw new SicoobError('Configure a integração Sicoob antes de criar cobranças');
   if (!/^\d{1,8}\.\d{2}$/.test(amount) || Number(amount) <= 0) throw new SicoobError('Informe um valor válido');
   if (!/^\d{8,20}@s\.whatsapp\.net$/.test(remoteJid)) throw new SicoobError('Selecione uma conversa individual válida');
@@ -210,7 +210,7 @@ export async function createSicoobCharge(
     expiresAt: new Date(Date.now() + config.expiresIn * 1000).toISOString(),
   };
   await prismaRepository.pixPaymentLink.create({
-    data: { id, instanceId: instance.id, provider: 'sicoob', txid, remoteJid, charge },
+    data: { id, instanceId: instance.id, provider: 'sicoob', accountId: config.id, txid, remoteJid, charge },
   });
   const number = remoteJid.split('@')[0];
   await sendMessageController.sendButtons(
@@ -257,7 +257,7 @@ function receiptPdf(payment: PixPaymentLink, pix: BankPix): Promise<Buffer> {
 
 export async function reconcileSicoobPayment(payment: PixPaymentLink): Promise<void> {
   if (payment.provider !== 'sicoob' || !payment.txid || !payment.remoteJid || payment.notifiedAt) return;
-  const config = await prismaRepository.sicoobPixConfig.findUnique({ where: { instanceId: payment.instanceId } });
+  const config = await prismaRepository.sicoobPixConfig.findFirst({ where: { instanceId: payment.instanceId, id: payment.accountId || payment.instanceId } });
   if (!config) return;
   const bank = await bankRequest<BankCharge>(config, 'GET', `cob/${payment.txid}`);
   const charge = payment.charge as { amount: string };

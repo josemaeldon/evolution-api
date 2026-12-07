@@ -48,10 +48,18 @@ export class PixRouter {
           where: { name: req.params.instanceName, companyId: principal.companyId },
         });
         if (!instance) throw new SicoobError('Instância não encontrada', 404);
-        const settings = await this.repository.sicoobPixConfig.findUnique({ where: { instanceId: instance.id } });
+        const accounts = await this.repository.sicoobPixConfig.findMany({ where: { instanceId: instance.id }, orderBy: { id: 'asc' } });
+        if (req.query.list === 'true') {
+          res.json(accounts.map(({ id, accountName, selected }) => ({ id, accountName, selected })));
+          return;
+        }
+        const settings = accounts.find((item) => req.query.accountId ? item.id === req.query.accountId : item.selected);
         res.json(
           settings
             ? {
+                id: settings.id,
+                accountName: settings.accountName,
+                selected: settings.selected,
                 clientId: settings.clientId,
                 pixKey: settings.pixKey,
                 merchantName: settings.merchantName,
@@ -85,7 +93,9 @@ export class PixRouter {
           where: { name: req.params.instanceName, companyId: principal.companyId },
         });
         if (!instance) throw new SicoobError('Instância não encontrada', 404);
-        const previous = await this.repository.sicoobPixConfig.findUnique({ where: { instanceId: instance.id } });
+        const accountId = typeof req.body.accountId === 'string' ? req.body.accountId : '';
+        const previous = accountId === 'new' ? null : await this.repository.sicoobPixConfig.findFirst({ where: { instanceId: instance.id, ...(accountId ? { id: accountId } : { selected: true }) } });
+        if (accountId && accountId !== 'new' && !previous) throw new SicoobError('Conta não encontrada', 404);
         const value = (key: string, max: number) => {
           const field = req.body[key];
           if (typeof field !== 'string' || !field.trim() || field.length > max)
@@ -121,9 +131,15 @@ export class PixRouter {
             ca || (caPem ? decryptSicoobSecret(caPem) : undefined),
           );
         }
+        const accountName = req.body.accountName ? value('accountName', 100) : previous?.accountName || 'Conta principal';
+        const id = previous?.id || randomBytes(16).toString('hex');
+        const selected = !(await this.repository.sicoobPixConfig.count({ where: { instanceId: instance.id, selected: true } }));
         const saved = await this.repository.sicoobPixConfig.upsert({
-          where: { instanceId: instance.id },
+          where: { id },
           create: {
+            id,
+            accountName,
+            selected,
             instanceId: instance.id,
             clientId,
             clientSecret,
@@ -140,6 +156,7 @@ export class PixRouter {
             webhookSecret: randomBytes(32).toString('hex'),
           },
           update: {
+            accountName,
             clientId,
             clientSecret,
             pixKey,
@@ -154,7 +171,7 @@ export class PixRouter {
             caPem,
           },
         });
-        clearSicoobToken(instance.id);
+        clearSicoobToken(saved.id);
         const baseUrl = configService.get('SERVER').URL || `${req.protocol}://${req.get('host')}`;
         let webhookRegistered = false;
         try {
@@ -163,7 +180,27 @@ export class PixRouter {
         } catch {
           // Reconciliation polling remains active when webhook registration is unavailable.
         }
-        res.json({ saved: true, webhookRegistered });
+        res.json({ saved: true, webhookRegistered, id: saved.id });
+      }),
+    );
+
+    this.router.post(
+      '/sicoob-settings/:instanceName/select',
+      auth,
+      asyncRoute(async (req, res) => {
+        const principal = getManagerPrincipal(req);
+        if (!principal || principal.role === 'user') throw new SicoobError('Acesso restrito ao administrador', 403);
+        const instance = await this.repository.instance.findFirst({ where: { name: req.params.instanceName, companyId: principal.companyId } });
+        if (!instance) throw new SicoobError('Instância não encontrada', 404);
+        const id = req.body?.accountId;
+        if (typeof id !== 'string') throw new SicoobError('Conta inválida');
+        const account = await this.repository.sicoobPixConfig.findFirst({ where: { id, instanceId: instance.id } });
+        if (!account) throw new SicoobError('Conta não encontrada', 404);
+        await this.repository.$transaction([
+          this.repository.sicoobPixConfig.updateMany({ where: { instanceId: instance.id, selected: true }, data: { selected: false } }),
+          this.repository.sicoobPixConfig.update({ where: { id }, data: { selected: true } }),
+        ]);
+        res.json({ selected: true });
       }),
     );
 
@@ -177,7 +214,7 @@ export class PixRouter {
           where: { name: req.params.instanceName, companyId: principal.companyId },
         });
         if (!instance) throw new SicoobError('Instância não encontrada', 404);
-        const config = await this.repository.sicoobPixConfig.findUnique({ where: { instanceId: instance.id } });
+        const config = await this.repository.sicoobPixConfig.findFirst({ where: { instanceId: instance.id, ...(typeof req.body?.accountId === 'string' ? { id: req.body.accountId } : { selected: true }) } });
         if (!config) throw new SicoobError('Configure o Sicoob primeiro');
         try {
           await testSicoobConfiguration(config);
@@ -191,8 +228,8 @@ export class PixRouter {
     this.router.post(
       '/sicoob-webhook/:instanceId/:secret',
       asyncRoute(async (req, res) => {
-        const config = await this.repository.sicoobPixConfig.findUnique({
-          where: { instanceId: req.params.instanceId },
+        const config = await this.repository.sicoobPixConfig.findFirst({
+          where: { instanceId: req.params.instanceId, webhookSecret: req.params.secret },
         });
         if (!config || config.webhookSecret !== req.params.secret) throw new SicoobError('Webhook inválido', 404);
         const pix = Array.isArray(req.body?.pix) ? req.body.pix.slice(0, 20) : [];

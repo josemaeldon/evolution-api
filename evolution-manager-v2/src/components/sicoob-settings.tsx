@@ -5,7 +5,9 @@ import { Button } from "@evoapi/design-system/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/queries/api";
 
+type Account = { id: string; accountName: string; selected: boolean };
 type Settings = {
+  accountName?: string;
   clientId: string;
   pixKey: string;
   merchantName: string;
@@ -32,6 +34,14 @@ const defaults: Settings = {
 };
 
 export function SicoobSettings({ instanceName }: { instanceName: string }) {
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [accountId, setAccountId] = useState("");
+  const base = `/pix/sicoob-settings/${encodeURIComponent(instanceName)}`;
+  const refresh = async () => {
+    const { data } = await api.get<Account[]>(base, { params: { list: true } });
+    setAccounts(data);
+    return data;
+  };
   const [settings, setSettings] = useState<Settings>(defaults);
   const [secret, setSecret] = useState("");
   const [files, setFiles] = useState<Record<string, File | undefined>>({});
@@ -40,8 +50,17 @@ export function SicoobSettings({ instanceName }: { instanceName: string }) {
 
   useEffect(() => {
     let active = true;
+    setAccountId("");
+    refresh().then(items => { if (active) setAccountId(items.find(item => item.selected)?.id || "new"); }).catch(() => { if (active) toast.error("Não foi possível carregar as contas."); });
+    return () => { active = false; };
+  }, [instanceName]);
+
+  useEffect(() => {
+    let active = true;
+    setSettings(defaults); setSecret(""); setFiles({});
+    if (!accountId || accountId === "new") return;
     api
-      .get<Settings | null>(`/pix/sicoob-settings/${encodeURIComponent(instanceName)}`)
+      .get<Settings | null>(base, { params: { accountId } })
       .then(({ data }) => {
         if (active && data) setSettings(data);
       })
@@ -51,13 +70,15 @@ export function SicoobSettings({ instanceName }: { instanceName: string }) {
     return () => {
       active = false;
     };
-  }, [instanceName]);
+  }, [instanceName, accountId]);
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
     setSaving(true);
     try {
       const form = new FormData();
+      form.set("accountId", accountId || "new");
+      form.set("accountName", settings.accountName || "Conta principal");
       for (const key of ["clientId", "pixKey", "merchantName", "merchantCity", "tokenUrl", "apiUrl", "sandboxMode", "expiresIn"] as const) {
         form.set(key, String(settings[key]));
       }
@@ -65,6 +86,8 @@ export function SicoobSettings({ instanceName }: { instanceName: string }) {
       for (const key of ["cert", "key", "ca"]) if (files[key]) form.set(key, files[key]!);
       const { data } = await api.post(`/pix/sicoob-settings/${encodeURIComponent(instanceName)}`, form);
       setSettings((current) => ({ ...current, hasCert: true, hasKey: true, hasCa: current.hasCa || Boolean(files.ca), hasClientSecret: current.hasClientSecret || Boolean(secret) }));
+      await refresh();
+      setAccountId(data.id);
       setSecret("");
       setFiles({});
       toast.success(data.webhookRegistered ? "Sicoob salvo e webhook registrado." : "Sicoob salvo. Pagamentos serão verificados automaticamente.");
@@ -91,7 +114,7 @@ export function SicoobSettings({ instanceName }: { instanceName: string }) {
   const testConnection = async () => {
     setTesting(true);
     try {
-      await api.post(`/pix/sicoob-settings/${encodeURIComponent(instanceName)}/test`);
+      await api.post(`${base}/test`, { accountId });
       toast.success("Autenticação Sicoob validada.");
     } catch (error: any) {
       toast.error(error?.response?.data?.response?.message || "Falha ao conectar ao Sicoob.");
@@ -105,6 +128,14 @@ export function SicoobSettings({ instanceName }: { instanceName: string }) {
       <div>
         <h1 className="text-lg font-medium">Cobranças</h1>
         <p className="text-sm text-muted-foreground">Configure o Pix Sicoob para enviar cobranças no chat com confirmação automática e comprovante PDF.</p>
+      </div>
+      <div className="space-y-3">
+        <div className="flex flex-wrap gap-2">
+          {accounts.map(account => <Button key={account.id} type="button" variant={accountId === account.id ? "default" : "outline"} disabled={saving} onClick={() => setAccountId(account.id)}>{account.accountName}{account.selected ? " (padrão)" : ""}</Button>)}
+          <Button type="button" variant="outline" disabled={saving} onClick={() => setAccountId("new")}>Adicionar conta</Button>
+        </div>
+        <label className="grid gap-1 text-sm font-medium">Nome da conta<Input required value={settings.accountName || ""} onChange={event => setSettings(current => ({ ...current, accountName: event.target.value }))} /></label>
+        {accounts.some(account => account.id === accountId && !account.selected) && <Button type="button" variant="outline" disabled={saving} onClick={async () => { setSaving(true); try { await api.post(base + "/select", { accountId }); await refresh(); toast.success("Conta padrão atualizada."); } catch { toast.error("Não foi possível selecionar a conta."); } finally { setSaving(false); } }}>Usar esta conta para gerar Pix</Button>}
       </div>
       <label className="flex items-center gap-2 text-sm">
         <input

@@ -115,7 +115,7 @@ model Instance {
   Evoai                   Evoai[]
   EvoaiSetting            EvoaiSetting?
   PixPaymentLink          PixPaymentLink[]
-  SicoobPixConfig         SicoobPixConfig?
+  SicoobPixConfig         SicoobPixConfig[]
   ChatForm                ChatForm[]
   ContentPortal            ContentPortal?
 
@@ -172,6 +172,7 @@ model PixPaymentLink {
   charge     Json     @db.JsonB
   createdAt  DateTime @default(now())
   provider   String   @default("static") @db.VarChar(20)
+  accountId  String?
   txid       String?  @unique @db.VarChar(35)
   remoteJid  String?  @db.VarChar(100)
   status     String   @default("pending") @db.VarChar(20)
@@ -186,7 +187,10 @@ model PixPaymentLink {
 }
 
 model SicoobPixConfig {
-  instanceId           String   @id
+  id                   String   @id @default(cuid())
+  instanceId           String
+  accountName          String   @default("Conta principal") @db.VarChar(100)
+  selected             Boolean  @default(false)
   clientId             String   @db.VarChar(255)
   clientSecret         String   @db.Text
   pixKey               String   @db.VarChar(77)
@@ -202,6 +206,8 @@ model SicoobPixConfig {
   webhookSecret        String   @db.VarChar(64)
   updatedAt            DateTime @updatedAt
   Instance             Instance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+
+  @@index([instanceId])
 }
 
 model ChatForm {
