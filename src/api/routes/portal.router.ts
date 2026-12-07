@@ -30,7 +30,7 @@ function youtubeId(value: unknown): string | null {
   if (!id || !/^[A-Za-z0-9_-]{11}$/.test(id)) throw new Error('Informe um vídeo válido do YouTube');
   return id;
 }
-async function uploadedImage(value: unknown): Promise<Buffer | null | undefined> {
+async function uploadedImage(value: unknown): Promise<Uint8Array<ArrayBuffer> | null | undefined> {
   if (value === undefined) return undefined;
   if (value === null) return null;
   if (typeof value !== 'string' || value.length > 7_000_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) throw new Error('Imagem inválida ou maior que 5 MB');
@@ -39,7 +39,10 @@ async function uploadedImage(value: unknown): Promise<Buffer | null | undefined>
   const image = sharp(bytes, { limitInputPixels: 25_000_000, failOn: 'error' });
   const metadata = await image.metadata();
   if (!['jpeg', 'png', 'webp'].includes(metadata.format || '')) throw new Error('Use uma imagem JPEG, PNG ou WebP');
-  return image.rotate().resize(1600, 1600, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 82 }).toBuffer();
+  const optimized = await image.rotate().resize(1600, 1600, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 82 }).toBuffer();
+  const output = new Uint8Array(new ArrayBuffer(optimized.byteLength));
+  output.set(optimized);
+  return output;
 }
 function cardData(body: Record<string, unknown>) {
   const title = clean(body.title, 160);
@@ -106,7 +109,7 @@ export class PortalRouter {
       let data: ReturnType<typeof cardData>;
       let image: Awaited<ReturnType<typeof uploadedImage>>;
       try { data = cardData(req.body ?? {}); image = await uploadedImage(req.body?.imageUpload); } catch (cause) { return res.status(400).json(error(cause instanceof Error ? cause.message : 'Card inválido')); }
-      return res.status(201).json(await prismaRepository.portalCard.create({ data: { ...data, portalId: portal.id, ...(image ? { image: { create: { bytes: image } } } : {}) }, select: cardSelect }));
+      return res.status(201).json(await prismaRepository.portalCard.create({ data: { ...data, portal: { connect: { id: portal.id } }, ...(image ? { image: { create: { bytes: image } } } : {}) }, select: cardSelect }));
     });
     this.router.put('/:instanceName/cards/:cardId', authGuard.apikey, async (req, res) => {
       let data: ReturnType<typeof cardData>;
