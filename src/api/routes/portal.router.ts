@@ -1,6 +1,7 @@
 import { authGuard } from '@api/guards/auth.guard';
 import { prismaRepository } from '@api/server.module';
 import { Router } from 'express';
+import sharp from 'sharp';
 
 const categories = new Set(['agenda', 'lembrete', 'aviso', 'noticia']);
 const error = (message: string) => ({ error: message });
@@ -13,6 +14,32 @@ function url(value: unknown): string | null {
   const parsed = new URL(text);
   if (parsed.protocol !== 'https:' || parsed.username || parsed.password) throw new Error('Use um link HTTPS válido');
   return parsed.href.length <= 2048 ? parsed.href : (() => { throw new Error('Link muito longo'); })();
+}
+function youtubeId(value: unknown): string | null {
+  const input = clean(value ?? '', 2048);
+  if (input === null) throw new Error('Link do YouTube inválido');
+  if (!input) return null;
+  const parsed = new URL(input);
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) throw new Error('Link do YouTube inválido');
+  const path = parsed.pathname.split('/').filter(Boolean);
+  let id: string | null = null;
+  if (parsed.hostname === 'youtu.be') id = path[0];
+  else if (['youtube.com', 'www.youtube.com', 'm.youtube.com'].includes(parsed.hostname)) {
+    id = path[0] === 'watch' ? parsed.searchParams.get('v') : ['shorts', 'live', 'embed'].includes(path[0]) ? path[1] : null;
+  }
+  if (!id || !/^[A-Za-z0-9_-]{11}$/.test(id)) throw new Error('Informe um vídeo válido do YouTube');
+  return id;
+}
+async function uploadedImage(value: unknown): Promise<Buffer | null | undefined> {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value !== 'string' || value.length > 7_000_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) throw new Error('Imagem inválida ou maior que 5 MB');
+  const bytes = Buffer.from(value, 'base64');
+  if (bytes.length > 5 * 1024 * 1024) throw new Error('Imagem maior que 5 MB');
+  const image = sharp(bytes, { limitInputPixels: 25_000_000, failOn: 'error' });
+  const metadata = await image.metadata();
+  if (!['jpeg', 'png', 'webp'].includes(metadata.format || '')) throw new Error('Use uma imagem JPEG, PNG ou WebP');
+  return image.rotate().resize(1600, 1600, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 82 }).toBuffer();
 }
 function cardData(body: Record<string, unknown>) {
   const title = clean(body.title, 160);
@@ -28,18 +55,31 @@ function cardData(body: Record<string, unknown>) {
     throw new Error('Confira os campos do card');
   }
   return { title, description, category, eventDate: eventDate || null, location: location || null,
-    imageUrl: url(body.imageUrl), linkUrl: url(body.linkUrl), published: body.published, position };
+    imageUrl: url(body.imageUrl), youtubeId: youtubeId(body.youtubeUrl), linkUrl: url(body.linkUrl), published: body.published, position };
 }
+const cardSelect = { id: true, title: true, description: true, category: true, eventDate: true, location: true, imageUrl: true, linkUrl: true, youtubeId: true, published: true, position: true, image: { select: { cardId: true } } } as const;
 const orderBy = [{ position: 'asc' as const }, { createdAt: 'desc' as const }, { id: 'asc' as const }];
 export class PortalRouter {
   public readonly router = Router();
   constructor() {
+    this.router.get('/public/:portalId/images/:cardId', async (req, res) => {
+      const image = await prismaRepository.portalCardImage.findFirst({ where: { cardId: req.params.cardId, card: { published: true, portal: { published: true, Instance: { name: req.params.portalId } } } }, select: { bytes: true } });
+      if (!image) return res.status(404).end();
+      res.set('Cache-Control', 'no-store').set('X-Content-Type-Options', 'nosniff');
+      return res.type('image/webp').send(Buffer.from(image.bytes));
+    });
+    this.router.get('/:instanceName/images/:cardId', authGuard.apikey, async (req, res) => {
+      const image = await prismaRepository.portalCardImage.findFirst({ where: { cardId: req.params.cardId, card: { portal: { Instance: { name: req.params.instanceName } } } }, select: { bytes: true } });
+      if (!image) return res.status(404).end();
+      res.set('Cache-Control', 'no-store').set('X-Content-Type-Options', 'nosniff');
+      return res.type('image/webp').send(Buffer.from(image.bytes));
+    });
     this.router.get('/public/:portalId', async (req, res) => {
       const portal = await prismaRepository.contentPortal.findFirst({
         where: { Instance: { name: req.params.portalId }, published: true },
         select: { title: true, description: true, cards: {
           where: { published: true }, orderBy,
-          select: { id: true, title: true, description: true, category: true, eventDate: true, location: true, imageUrl: true, linkUrl: true },
+          select: cardSelect,
         } },
       });
       res.set('Cache-Control', 'no-store');
@@ -48,7 +88,7 @@ export class PortalRouter {
     this.router.get('/:instanceName', authGuard.apikey, async (req, res) => {
       const instance = await prismaRepository.instance.findUnique({ where: { name: req.params.instanceName }, select: { id: true } });
       if (!instance) return res.status(404).json(error('Instância não encontrada'));
-      return res.json(await prismaRepository.contentPortal.findUnique({ where: { instanceId: instance.id }, include: { cards: { orderBy } } }));
+      return res.json(await prismaRepository.contentPortal.findUnique({ where: { instanceId: instance.id }, include: { cards: { orderBy, select: cardSelect } } }));
     });
     this.router.put('/:instanceName', authGuard.apikey, async (req, res) => {
       const instance = await prismaRepository.instance.findUnique({ where: { name: req.params.instanceName }, select: { id: true } });
@@ -58,20 +98,27 @@ export class PortalRouter {
       if (!title || description === null || typeof req.body?.published !== 'boolean') return res.status(400).json(error('Confira os dados do portal'));
       const data = { title, description, published: req.body.published as boolean };
       return res.json(await prismaRepository.contentPortal.upsert({ where: { instanceId: instance.id },
-        create: { ...data, instanceId: instance.id }, update: data, include: { cards: { orderBy } } }));
+        create: { ...data, instanceId: instance.id }, update: data, include: { cards: { orderBy, select: cardSelect } } }));
     });
     this.router.post('/:instanceName/cards', authGuard.apikey, async (req, res) => {
       const portal = await prismaRepository.contentPortal.findFirst({ where: { Instance: { name: req.params.instanceName } }, select: { id: true } });
       if (!portal) return res.status(404).json(error('Configure o portal primeiro'));
       let data: ReturnType<typeof cardData>;
-      try { data = cardData(req.body ?? {}); } catch (cause) { return res.status(400).json(error(cause instanceof Error ? cause.message : 'Card inválido')); }
-      return res.status(201).json(await prismaRepository.portalCard.create({ data: { ...data, portalId: portal.id } }));
+      let image: Awaited<ReturnType<typeof uploadedImage>>;
+      try { data = cardData(req.body ?? {}); image = await uploadedImage(req.body?.imageUpload); } catch (cause) { return res.status(400).json(error(cause instanceof Error ? cause.message : 'Card inválido')); }
+      return res.status(201).json(await prismaRepository.portalCard.create({ data: { ...data, portalId: portal.id, ...(image ? { image: { create: { bytes: image } } } : {}) }, select: cardSelect }));
     });
     this.router.put('/:instanceName/cards/:cardId', authGuard.apikey, async (req, res) => {
       let data: ReturnType<typeof cardData>;
-      try { data = cardData(req.body ?? {}); } catch (cause) { return res.status(400).json(error(cause instanceof Error ? cause.message : 'Card inválido')); }
-      const result = await prismaRepository.portalCard.updateMany({
-        where: { id: req.params.cardId, portal: { Instance: { name: req.params.instanceName } } }, data,
+      let image: Awaited<ReturnType<typeof uploadedImage>>;
+      try { data = cardData(req.body ?? {}); image = await uploadedImage(req.body?.imageUpload); } catch (cause) { return res.status(400).json(error(cause instanceof Error ? cause.message : 'Card inválido')); }
+      const result = await prismaRepository.$transaction(async (tx) => {
+        const result = await tx.portalCard.updateMany({ where: { id: req.params.cardId, portal: { Instance: { name: req.params.instanceName } } }, data });
+        if (result.count && image !== undefined) {
+          if (image === null) await tx.portalCardImage.deleteMany({ where: { cardId: req.params.cardId } });
+          else await tx.portalCardImage.upsert({ where: { cardId: req.params.cardId }, create: { cardId: req.params.cardId, bytes: image }, update: { bytes: image } });
+        }
+        return result;
       });
       return result.count ? res.json({ updated: true }) : res.status(404).json(error('Card não encontrado'));
     });
