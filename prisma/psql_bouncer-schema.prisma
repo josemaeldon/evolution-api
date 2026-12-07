@@ -958,6 +958,7 @@ model ContentPortal {
   Instance    Instance     @relation(fields: [instanceId], references: [id], onDelete: Cascade)
   title       String       @db.VarChar(160)
   description String       @default("") @db.VarChar(1000)
+  appearance  Json         @default("{}")
   published   Boolean      @default(false)
   cards       PortalCard[]
   createdAt   DateTime     @default(now())
@@ -977,6 +978,7 @@ model PortalCard {
   youtubeId   String?      @db.VarChar(11)
   image       PortalCardImage?
   linkUrl     String?      @db.VarChar(2048)
+  presentation Json        @default("{}")
   published   Boolean      @default(false)
   position    Int          @default(0)
   createdAt   DateTime     @default(now())

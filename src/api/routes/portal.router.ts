@@ -3,7 +3,7 @@ import { prismaRepository } from '@api/server.module';
 import { Router } from 'express';
 import sharp from 'sharp';
 
-const categories = new Set(['agenda', 'lembrete', 'aviso', 'noticia']);
+const categories = new Set(['agenda', 'lembrete', 'aviso', 'noticia', 'servico', 'faq', 'video', 'informacao']);
 const error = (message: string) => ({ error: message });
 const clean = (value: unknown, max: number): string | null =>
   typeof value === 'string' && value.trim().length <= max ? value.trim() : null;
@@ -44,6 +44,28 @@ async function uploadedImage(value: unknown): Promise<Uint8Array<ArrayBuffer> | 
   output.set(optimized);
   return output;
 }
+function optionalText(value: unknown, max: number) {
+  const result = clean(value ?? '', max);
+  if (result === null) throw new Error('Campo de personalização inválido');
+  return result;
+}
+function appearanceData(value: unknown) {
+  const raw = (value ?? {}) as Record<string, unknown>;
+  const color = optionalText(raw.color, 7) || '#166534';
+  const contact = optionalText(raw.contact, 20).replace(/\D/g, '');
+  if (!/^#[0-9a-fA-F]{6}$/.test(color) || (contact && !/^\d{10,15}$/.test(contact))) throw new Error('Cor ou número de WhatsApp inválido');
+  return { color, contact, eyebrow: optionalText(raw.eyebrow, 100), heroTitle: optionalText(raw.heroTitle, 160),
+    heroImage: url(raw.heroImage), logo: url(raw.logo), cta: optionalText(raw.cta, 40),
+    greeting: optionalText(raw.greeting, 500), footer: optionalText(raw.footer, 1000),
+    address: optionalText(raw.address, 250), website: url(raw.website) };
+}
+function presentationData(value: unknown) {
+  const raw = (value ?? {}) as Record<string, unknown>;
+  const layout = optionalText(raw.layout, 20) || 'auto';
+  if (!['auto', 'compact', 'wide', 'feature'].includes(layout)) throw new Error('Formato do card inválido');
+  return { layout, buttonLabel: optionalText(raw.buttonLabel, 40), contactMessage: optionalText(raw.contactMessage, 500),
+    contactEnabled: raw.contactEnabled !== false };
+}
 function cardData(body: Record<string, unknown>) {
   const title = clean(body.title, 160);
   const description = clean(body.description, 10000);
@@ -58,9 +80,9 @@ function cardData(body: Record<string, unknown>) {
     throw new Error('Confira os campos do card');
   }
   return { title, description, category, eventDate: eventDate || null, location: location || null,
-    imageUrl: url(body.imageUrl), youtubeId: youtubeId(body.youtubeUrl), linkUrl: url(body.linkUrl), published: body.published, position };
+    presentation: presentationData(body.presentation), imageUrl: url(body.imageUrl), youtubeId: youtubeId(body.youtubeUrl), linkUrl: url(body.linkUrl), published: body.published, position };
 }
-const cardSelect = { id: true, title: true, description: true, category: true, eventDate: true, location: true, imageUrl: true, linkUrl: true, youtubeId: true, published: true, position: true, image: { select: { cardId: true } } } as const;
+const cardSelect = { id: true, title: true, description: true, category: true, eventDate: true, location: true, imageUrl: true, linkUrl: true, youtubeId: true, presentation: true, published: true, position: true, image: { select: { cardId: true } } } as const;
 const orderBy = [{ position: 'asc' as const }, { createdAt: 'desc' as const }, { id: 'asc' as const }];
 export class PortalRouter {
   public readonly router = Router();
@@ -80,7 +102,7 @@ export class PortalRouter {
     this.router.get('/public/:portalId', async (req, res) => {
       const portal = await prismaRepository.contentPortal.findFirst({
         where: { Instance: { name: req.params.portalId }, published: true },
-        select: { title: true, description: true, cards: {
+        select: { title: true, description: true, appearance: true, cards: {
           where: { published: true }, orderBy,
           select: cardSelect,
         } },
@@ -99,7 +121,9 @@ export class PortalRouter {
       const title = clean(req.body?.title, 160);
       const description = clean(req.body?.description ?? '', 1000);
       if (!title || description === null || typeof req.body?.published !== 'boolean') return res.status(400).json(error('Confira os dados do portal'));
-      const data = { title, description, published: req.body.published as boolean };
+      let appearance: ReturnType<typeof appearanceData>;
+      try { appearance = appearanceData(req.body?.appearance); } catch (cause) { return res.status(400).json(error(cause instanceof Error ? cause.message : 'Personalização inválida')); }
+      const data = { title, description, appearance, published: req.body.published as boolean };
       return res.json(await prismaRepository.contentPortal.upsert({ where: { instanceId: instance.id },
         create: { ...data, instanceId: instance.id }, update: data, include: { cards: { orderBy, select: cardSelect } } }));
     });
