@@ -30,7 +30,7 @@ function PortalEditor({ instanceName }: { instanceName: string }) {
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState<PortalCard | null>(null);
   const config = settings ?? { title: data?.title ?? "", description: data?.description ?? "", published: data?.published ?? false };
-  const publicUrl = data ? window.location.origin + "/manager/portal/" + data.id : "";
+  const publicUrl = data ? window.location.origin + "/manager/portal/" + encodeURIComponent(instanceName) : "";
   async function run(action: () => Promise<void>) {
     setBusy(true);
     try { await action(); await client.invalidateQueries({ queryKey: key }); toast.success("Alterações salvas."); }

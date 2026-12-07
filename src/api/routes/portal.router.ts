@@ -36,7 +36,7 @@ export class PortalRouter {
   constructor() {
     this.router.get('/public/:portalId', async (req, res) => {
       const portal = await prismaRepository.contentPortal.findFirst({
-        where: { id: req.params.portalId, published: true },
+        where: { Instance: { name: req.params.portalId }, published: true },
         select: { title: true, description: true, cards: {
           where: { published: true }, orderBy,
           select: { id: true, title: true, description: true, category: true, eventDate: true, location: true, imageUrl: true, linkUrl: true },

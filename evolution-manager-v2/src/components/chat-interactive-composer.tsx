@@ -7,9 +7,10 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/queries/api";
+import { ContentPortal } from "@/types/portal";
 import { ChatForm } from "@/types/chat-form";
 
-type Kind = "buttons" | "sicoob" | "list" | "poll" | "flow" | "form";
+type Kind = "buttons" | "sicoob" | "list" | "poll" | "flow" | "form" | "portal";
 
 type Props = {
   instanceName: string;
@@ -26,6 +27,7 @@ const routes: Record<Kind, string> = {
   poll: "sendPoll",
   flow: "sendFlow",
   form: "sendButtons",
+  portal: "sendButtons",
 };
 
 const labels: Record<Kind, string> = {
@@ -35,13 +37,14 @@ const labels: Record<Kind, string> = {
   poll: "Enquete",
   flow: "Flow do WhatsApp",
   form: "Formulário",
+  portal: "Portal",
 };
 
 export function ChatInteractiveComposer({ instanceName, token, integration, remoteJid }: Props) {
   const business = integration === "WHATSAPP-BUSINESS";
   const supported = business || integration === "WHATSAPP-BAILEYS";
   const group = remoteJid.endsWith("@g.us");
-  const kinds: Kind[] = group ? ["poll"] : business ? ["buttons", "list", "flow", "form"] : ["buttons", "sicoob", "list", "poll", "form"];
+  const kinds: Kind[] = group ? ["poll"] : business ? ["buttons", "list", "flow", "form", "portal"] : ["buttons", "sicoob", "list", "poll", "form", "portal"];
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [formId, setFormId] = useState("");
@@ -50,6 +53,13 @@ export function ChatInteractiveComposer({ instanceName, token, integration, remo
     queryFn: async () => (await api.get(`/forms/${instanceName}`)).data,
     enabled: open && !!instanceName,
   });
+  const { data: portal, isLoading: portalLoading, isError: portalError } = useQuery<ContentPortal | null>({
+    queryKey: ["portal", instanceName],
+    queryFn: async () => (await api.get("/portal/" + encodeURIComponent(instanceName))).data,
+    enabled: open && !!instanceName && !group,
+    staleTime: 0,
+  });
+  const portalUrl = window.location.origin + "/manager/portal/" + encodeURIComponent(instanceName);
   const selectedForm = forms.find((form) => form.id === formId);
   const [kind, setKind] = useState<Kind>(group ? "poll" : "buttons");
   const [title, setTitle] = useState("");
@@ -69,7 +79,9 @@ export function ChatInteractiveComposer({ instanceName, token, integration, remo
 
   const entries = items.map((item) => item.trim()).filter(Boolean);
   const valid =
-    kind === "form"
+    kind === "portal"
+      ? Boolean(portal?.published && !portalError && !portalLoading)
+      : kind === "form"
       ? Boolean(selectedForm)
       : kind === "flow"
         ? Boolean(flowId.trim() && body.trim() && cta.trim())
@@ -106,7 +118,9 @@ export function ChatInteractiveComposer({ instanceName, token, integration, remo
         formUrl = response.data.url;
       }
       const payload =
-        kind === "form"
+        kind === "portal"
+          ? { number, title: title.trim() || portal!.title.slice(0, 60), description: body.trim() || "Acesse nosso portal e acompanhe os informativos.", buttons: [{ type: "url", displayText: cta.trim() || "Abrir portal", url: portalUrl }] }
+          : kind === "form"
           ? {
               number,
               title: selectedForm!.title,
@@ -190,10 +204,15 @@ export function ChatInteractiveComposer({ instanceName, token, integration, remo
               {!forms.length && <p className="text-sm text-muted-foreground">Crie um formulário no menu Formulários do chat.</p>}
             </div>
           )}
+          {kind === "portal" && (
+            <div className="space-y-2 rounded-lg border p-3 text-sm">
+              {portalLoading ? <p>Carregando portal...</p> : portalError ? <p role="alert">Não foi possível consultar o portal.</p> : portal?.published ? <><p className="font-medium">{portal.title}</p><p className="break-all text-muted-foreground">{portalUrl}</p><p>O contato receberá um botão para acessar o portal público.</p></> : <p>Publique o portal no menu Portal antes de enviar.</p>}
+            </div>
+          )}
           {kind !== "flow" && kind !== "form" && (
             <Input
               aria-label={kind === "poll" ? "Pergunta da enquete" : "Título"}
-              placeholder={kind === "poll" ? "Pergunta da enquete" : "Título"}
+              placeholder={kind === "portal" ? "Título opcional (nome do portal)" : kind === "poll" ? "Pergunta da enquete" : "Título"}
               maxLength={60}
               value={title}
               onChange={(event) => setTitle(event.target.value)}
@@ -207,7 +226,7 @@ export function ChatInteractiveComposer({ instanceName, token, integration, remo
               <Input aria-label="Tela inicial opcional" placeholder="ID da tela inicial (opcional)" value={screenId} onChange={(event) => setScreenId(event.target.value)} />
             </>
           )}
-          {(kind === "list" || kind === "flow" || kind === "sicoob") && (
+          {(kind === "list" || kind === "flow" || kind === "sicoob" || kind === "portal") && (
             <Textarea
               aria-label="Texto da mensagem"
               placeholder={kind === "sicoob" ? "Descrição da cobrança (opcional)" : "Texto da mensagem"}
@@ -216,14 +235,14 @@ export function ChatInteractiveComposer({ instanceName, token, integration, remo
               onChange={(event) => setBody(event.target.value)}
             />
           )}
-          {(kind === "list" || kind === "flow") && <Input aria-label="Texto do botão" placeholder="Texto do botão" maxLength={20} value={cta} onChange={(event) => setCta(event.target.value)} />}
+          {(kind === "list" || kind === "flow" || kind === "portal") && <Input aria-label="Texto do botão" placeholder="Texto do botão" maxLength={20} value={cta} onChange={(event) => setCta(event.target.value)} />}
           {kind === "sicoob" && (
             <>
               <Input aria-label="Valor da cobrança Sicoob" placeholder="Valor em reais (ex.: 25,00)" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} />
               <p className="text-xs text-muted-foreground">O contato receberá um link de pagamento. Após a confirmação no Sicoob, o comprovante PDF será enviado nesta conversa.</p>
             </>
           )}
-          {kind !== "flow" && kind !== "sicoob" && kind !== "form" && (
+          {kind !== "flow" && kind !== "sicoob" && kind !== "form" && kind !== "portal" && (
             <div className="grid gap-2">
               <span className="text-sm font-medium">{kind === "poll" ? "Opções" : kind === "list" ? "Itens da lista" : "Botões"}</span>
               {items.map((item, index) => (
