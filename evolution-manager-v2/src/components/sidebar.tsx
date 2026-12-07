@@ -1,6 +1,6 @@
 import * as DrawerPrimitive from "@radix-ui/react-dialog";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@evoapi/design-system/collapsible";
-import { ChevronDown, X, Menu as MenuIcon, Cog, FileQuestion, IterationCcw, LayoutDashboard, MessageCircle, ClipboardList, Building2, Zap, Info, Images, Tag, Send, CircleDot, ContactRound } from "lucide-react";
+import { BookOpen, ChevronDown, X, Menu as MenuIcon, Cog, FileQuestion, IterationCcw, LayoutDashboard, MessageCircle, ClipboardList, Building2, Zap, Info, Images, Tag, Send, CircleDot, ContactRound } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { NavLink, useLocation } from "react-router-dom";
@@ -187,6 +187,7 @@ function InstanceSidebar() {
       { id: "bulkMessaging", title: "Envio em Massa", icon: Send, path: "bulk-messaging" },
       { id: "files", title: "Arquivos e Mídias", icon: Images, path: "files" },
       { id: "forms", title: "Formulários", icon: ClipboardList, path: "forms" },
+      { id: "portal", title: "Portal", icon: BookOpen, path: "portal" },
       {
         title: t("sidebar.configurations"),
         icon: Cog,
@@ -232,7 +233,7 @@ function InstanceSidebar() {
             return ["superadmin", "admin", "user"].includes(account?.role || "");
           }
           if ("id" in menu && menu.id === "files") return account?.role === "admin" || account?.role === "superadmin";
-          return account?.role !== "user" || ("id" in menu && ["chat", "contacts", "forms", "labels", "bulkMessaging", "statuses"].includes(menu.id));
+          return account?.role !== "user" || ("id" in menu && ["chat", "contacts", "forms", "portal", "labels", "bulkMessaging", "statuses"].includes(menu.id));
         })
         .map((menu) => {
           if ("children" in menu) {

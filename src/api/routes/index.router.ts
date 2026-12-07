@@ -18,6 +18,7 @@ import path from 'path';
 import { BusinessRouter } from './business.router';
 import { CallRouter } from './call.router';
 import { ChatRouter } from './chat.router';
+import { PortalRouter } from './portal.router';
 import { ChatFormRouter } from './chat-form.router';
 import { GroupRouter } from './group.router';
 import { InstanceRouter } from './instance.router';
@@ -249,6 +250,7 @@ router
   .use('/message', new MessageRouter(...guards).router)
   .use('/pix', new PixRouter(prismaRepository, authGuard['apikey']).router)
   .use('/forms', new ChatFormRouter().router)
+  .use('/portal', new PortalRouter().router)
   .use('/call', new CallRouter(...guards).router)
   .use('/chat', new ChatRouter(...guards).router)
   .use('/business', new BusinessRouter(...guards).router)

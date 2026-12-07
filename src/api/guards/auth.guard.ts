@@ -57,7 +57,7 @@ async function apikey(req: Request, _: Response, next: NextFunction) {
         (area === 'chat' && !USER_CHAT_ACTIONS.has(action)) ||
         (area === 'group' && (action !== 'participants' || req.method !== 'GET')) ||
         (area === 'pix' && action !== 'create' && action !== 'create-sicoob') ||
-        (!canConnectInstance && !['chat', 'message', 'pix', 'forms', 'group'].includes(area))
+        (!canConnectInstance && !['chat', 'message', 'pix', 'forms', 'portal', 'group'].includes(area))
       ) {
         throw new ForbiddenException('Acesso restrito ao chat');
       }

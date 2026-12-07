@@ -117,6 +117,7 @@ model Instance {
   PixPaymentLink          PixPaymentLink[]
   SicoobPixConfig         SicoobPixConfig?
   ChatForm                ChatForm[]
+  ContentPortal            ContentPortal?
 
   @@index([companyId])
 }
@@ -949,4 +950,35 @@ model EvoaiSetting {
   evoaiIdFallback String?   @db.VarChar(100)
   Instance        Instance  @relation(fields: [instanceId], references: [id], onDelete: Cascade)
   instanceId      String    @unique
+}
+
+model ContentPortal {
+  id          String       @id @default(cuid())
+  instanceId  String       @unique
+  Instance    Instance     @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+  title       String       @db.VarChar(160)
+  description String       @default("") @db.VarChar(1000)
+  published   Boolean      @default(false)
+  cards       PortalCard[]
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+}
+
+model PortalCard {
+  id          String       @id @default(cuid())
+  portalId    String
+  portal      ContentPortal @relation(fields: [portalId], references: [id], onDelete: Cascade)
+  category    String       @db.VarChar(20)
+  title       String       @db.VarChar(160)
+  description String       @db.Text
+  eventDate   String?      @db.VarChar(16)
+  location    String?      @db.VarChar(200)
+  imageUrl    String?      @db.VarChar(2048)
+  linkUrl     String?      @db.VarChar(2048)
+  published   Boolean      @default(false)
+  position    Int          @default(0)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@index([portalId, published, position])
 }

@@ -30,6 +30,8 @@ import Login from "@/pages/Login";
 import PaymentPix from "@/pages/PaymentPix";
 import Companies from "@/pages/Companies";
 import Documentation from "@/pages/Documentation";
+import Portal from "@/pages/instance/Portal";
+import PublicPortal from "@/pages/PublicPortal";
 import ChatForms from "@/pages/instance/ChatForms";
 import PublicChatForm from "@/pages/PublicChatForm";
 import FilesAndMedia from "@/pages/instance/FilesAndMedia";
@@ -52,6 +54,10 @@ const router = createBrowserRouter([
   {
     path: "/manager/payment/:token",
     element: <PaymentPix />,
+  },
+  {
+    path: "/manager/portal/:portalId",
+    element: <PublicPortal />,
   },
   {
     path: "/manager/form/:inviteId",
@@ -156,6 +162,10 @@ const router = createBrowserRouter([
         </InstanceLayout>
       </ProtectedRoute>
     ),
+  },
+  {
+    path: "/manager/instance/:instanceId/portal",
+    element: <ProtectedRoute feature="chat"><InstanceLayout><Portal /></InstanceLayout></ProtectedRoute>,
   },
   {
     path: "/manager/instance/:instanceId/labels",
