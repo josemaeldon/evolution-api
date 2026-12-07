@@ -8,7 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { useInstance } from "@/contexts/InstanceContext";
 import { api } from "@/lib/queries/api";
-import { PortalCardView, PortalLanding } from "@/pages/PublicPortal";
+import { PortalCardView, PortalLanding, useBrandImage, BrandKind } from "@/pages/PublicPortal";
 import { categories, ContentPortal, PortalCard, PortalCategory, PortalAppearance, CardLayout } from "@/types/portal";
 
 type Draft = Omit<PortalCard, "id"> & { youtubeUrl: string; imageUpload?: string | null; imagePreview?: string };
@@ -26,6 +26,10 @@ function PortalEditor({ instanceName }: { instanceName: string }) {
   const base = "/portal/" + encodeURIComponent(instanceName);
   const { data, isLoading, isError } = useQuery<ContentPortal | null>({ queryKey: key, queryFn: async () => (await api.get(base)).data });
   const [settings, setSettings] = useState<{ title: string; description: string; published: boolean; appearance: PortalAppearance } | null>(null);
+  const [brandFiles, setBrandFiles] = useState<Partial<Record<BrandKind, { upload: string; preview: string } | null>>>({});
+  const [readingBrand, setReadingBrand] = useState(false);
+  const savedLogo = useBrandImage(instanceName, "logo", !!data?.branding?.some(image => image.kind === "logo"), true);
+  const savedHero = useBrandImage(instanceName, "hero", !!data?.branding?.some(image => image.kind === "hero"), true);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [editing, setEditing] = useState<{ id?: string; draft: Draft } | null>(null);
   const [readingImage, setReadingImage] = useState(false);
@@ -36,7 +40,7 @@ function PortalEditor({ instanceName }: { instanceName: string }) {
   const publicUrl = data ? window.location.origin + "/manager/portal/" + encodeURIComponent(instanceName) : "";
   async function run(action: () => Promise<void>) {
     setBusy(true);
-    try { await action(); await Promise.all([client.invalidateQueries({ queryKey: key }), client.invalidateQueries({ queryKey: ["portal-image", instanceName] })]); toast.success("Alterações salvas."); }
+    try { await action(); await Promise.all([client.invalidateQueries({ queryKey: key }), client.invalidateQueries({ queryKey: ["portal-image", instanceName] }), client.invalidateQueries({ queryKey: ["portal-branding", instanceName] })]); toast.success("Alterações salvas."); }
     catch (cause) { toast.error(message(cause)); }
     finally { setBusy(false); }
   }
@@ -59,9 +63,40 @@ function PortalEditor({ instanceName }: { instanceName: string }) {
     } catch { toast.error("Não foi possível ler a imagem."); }
     finally { setReadingImage(false); }
   };
+  const readBrand = async (kind: BrandKind, file: File) => {
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 5 * 1024 * 1024) {
+      toast.error("Escolha uma imagem JPEG, PNG ou WebP de até 5 MB."); return;
+    }
+    setReadingBrand(true);
+    try {
+      const preview = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+      setBrandFiles(current => ({ ...current, [kind]: { upload: preview.split(",")[1], preview } }));
+      setSettings(current => { const previous = current ?? config; return { ...previous, appearance: { ...previous.appearance, [kind === "logo" ? "logo" : "heroImage"]: "" } }; });
+    } catch { toast.error("Não foi possível ler a imagem."); }
+    finally { setReadingBrand(false); }
+  };
+  const brandPreview = { logo: brandFiles.logo === undefined ? undefined : brandFiles.logo?.preview ?? null, hero: brandFiles.hero === undefined ? undefined : brandFiles.hero?.preview ?? null };
+  const renderBrand = (kind: BrandKind) => {
+    const field = kind === "logo" ? "logo" : "heroImage";
+    const label = kind === "logo" ? "Logotipo" : "Imagem do hero";
+    const saved = kind === "logo" ? savedLogo : savedHero;
+    const preview = (brandFiles[kind] === undefined ? saved : brandFiles[kind]?.preview) || config.appearance[field];
+    return <div className="space-y-2 rounded-lg border p-3 sm:col-span-2">
+      <label className="block space-y-1 text-sm">{label}<Input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy || readingBrand} onChange={e => { const file = e.target.files?.[0]; if (file) void readBrand(kind, file); e.target.value = ""; }} /></label>
+      <p className="text-xs text-muted-foreground">JPEG, PNG ou WebP, até 5 MB. {kind === "logo" ? "Prefira uma imagem com fundo transparente." : "Prefira uma imagem horizontal."}</p>
+      {preview && <img src={preview} alt={label} className={kind === "logo" ? "h-20 max-w-full object-contain" : "max-h-64 w-full rounded object-contain"} referrerPolicy="no-referrer" />}
+      {(preview || (brandFiles[kind] === undefined && data?.branding?.some(image => image.kind === kind))) && <Button type="button" variant="outline" size="sm" disabled={busy || readingBrand} onClick={() => { setBrandFiles(current => ({ ...current, [kind]: null })); updateAppearance({ [field]: "" }); }}>Remover imagem</Button>}
+      <label className="block space-y-1 text-sm">Ou URL externa (HTTPS)<Input type="url" disabled={busy || readingBrand} value={config.appearance[field] || ""} onChange={e => { setBrandFiles(current => ({ ...current, [kind]: null })); updateAppearance({ [field]: e.target.value }); }} /></label>
+    </div>;
+  };
   return <section className="min-w-0 space-y-6">
     <header><h1 className="text-2xl font-bold">Portal</h1><p className="text-sm text-muted-foreground">Gerencie informativos, agenda e conteúdos em uma página pública.</p></header>
-    <form className="space-y-4 rounded-xl border bg-card p-4" onSubmit={event => { event.preventDefault(); void run(async () => { await api.put(base, config); setSettings(null); }); }}>
+    <form className="space-y-4 rounded-xl border bg-card p-4" onSubmit={event => { event.preventDefault(); if (readingBrand || busy) return; void run(async () => { await api.put(base, { ...config, logoUpload: brandFiles.logo === null ? null : brandFiles.logo?.upload, heroUpload: brandFiles.hero === null ? null : brandFiles.hero?.upload }); setSettings(null); setBrandFiles({}); }); }}>
       <h2 className="font-semibold">Identidade e publicação</h2>
       <label className="block space-y-1 text-sm">Nome do portal<Input required maxLength={160} value={config.title} onChange={e => setSettings({ ...config, title: e.target.value })} /></label>
       <label className="block space-y-1 text-sm">Descrição<Textarea maxLength={1000} value={config.description} onChange={e => setSettings({ ...config, description: e.target.value })} /></label>
@@ -69,8 +104,8 @@ function PortalEditor({ instanceName }: { instanceName: string }) {
         <label className="block space-y-1 text-sm">Texto acima do título<Input maxLength={100} value={config.appearance.eyebrow || ""} onChange={e => updateAppearance({ eyebrow: e.target.value })} placeholder="Informações e atendimento" /></label>
         <label className="block space-y-1 text-sm">Título principal<Input maxLength={160} value={config.appearance.heroTitle || ""} onChange={e => updateAppearance({ heroTitle: e.target.value })} placeholder="Nome do portal" /></label>
         <label className="block space-y-1 text-sm">Cor principal<Input type="color" value={config.appearance.color || "#166534"} onChange={e => updateAppearance({ color: e.target.value })} /></label>
-        <label className="block space-y-1 text-sm">Logo (URL HTTPS)<Input type="url" value={config.appearance.logo || ""} onChange={e => updateAppearance({ logo: e.target.value })} /></label>
-        <label className="block space-y-1 text-sm sm:col-span-2">Imagem do hero (URL HTTPS)<Input type="url" value={config.appearance.heroImage || ""} onChange={e => updateAppearance({ heroImage: e.target.value })} /></label>
+        {renderBrand("logo")}
+        {renderBrand("hero")}
       </fieldset>
       <fieldset className="grid min-w-0 gap-4 rounded-lg border p-3 sm:grid-cols-2"><legend className="px-2 text-sm font-semibold">Atendimento e rodapé</legend>
         <label className="block space-y-1 text-sm">WhatsApp público com DDI<Input maxLength={20} inputMode="tel" value={config.appearance.contact || ""} onChange={e => updateAppearance({ contact: e.target.value })} placeholder="5591999999999" /></label>
@@ -81,7 +116,7 @@ function PortalEditor({ instanceName }: { instanceName: string }) {
         <label className="block space-y-1 text-sm">Site institucional (HTTPS)<Input type="url" value={config.appearance.website || ""} onChange={e => updateAppearance({ website: e.target.value })} /></label>
       </fieldset>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={config.published} onChange={e => setSettings({ ...config, published: e.target.checked })} /> Portal publicado</label>
-      <div className="flex flex-wrap gap-2"><Button type="submit" disabled={busy}>Salvar configurações</Button><Button type="button" variant="outline" onClick={() => setPreviewOpen(true)}>Pré-visualizar landing page</Button>
+      <div className="flex flex-wrap gap-2"><Button type="submit" disabled={busy || readingBrand}>Salvar configurações</Button><Button type="button" variant="outline" onClick={() => setPreviewOpen(true)}>Pré-visualizar landing page</Button>
         {data && <><Button type="button" variant="outline" onClick={async () => { try { await navigator.clipboard.writeText(publicUrl); toast.success("Link copiado."); } catch { toast.error("Não foi possível copiar o link."); } }}><Copy className="mr-2 h-4 w-4" />Copiar link</Button>
         {data.published && <a href={publicUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm">Abrir portal<ExternalLink className="h-4 w-4" /></a>}</>}
       </div>
@@ -95,7 +130,7 @@ function PortalEditor({ instanceName }: { instanceName: string }) {
       <Button size="icon" variant="ghost" disabled={busy} aria-label="Excluir card" onClick={() => setDeleting(card)}><Trash2 className="h-4 w-4" /></Button></div>
     </div>)}</div>
     {data && !data.cards.length && <p className="text-sm text-muted-foreground">Nenhum card cadastrado.</p>}
-    <Dialog open={previewOpen} onOpenChange={setPreviewOpen}><DialogContent className="w-[calc(100%-1rem)] max-w-6xl p-2 sm:p-4"><DialogTitle>Prévia do portal</DialogTitle><DialogDescription>Simulação com as configurações atuais e os cards publicados.</DialogDescription><PortalLanding data={{ id: data?.id || "", ...config, cards: (data?.cards || []).filter(card => card.published) }} instanceName={instanceName} admin /></DialogContent></Dialog>
+    <Dialog open={previewOpen} onOpenChange={setPreviewOpen}><DialogContent className="w-[calc(100%-1rem)] max-w-6xl p-2 sm:p-4"><DialogTitle>Prévia do portal</DialogTitle><DialogDescription>Simulação com as configurações atuais e os cards publicados.</DialogDescription><PortalLanding data={{ id: data?.id || "", ...config, branding: data?.branding, cards: (data?.cards || []).filter(card => card.published) }} instanceName={instanceName} admin brandPreview={brandPreview} /></DialogContent></Dialog>
     <Dialog open={!!editing} onOpenChange={open => { if (!open && !busy && !readingImage) setEditing(null); }}>
       <DialogContent><DialogTitle>{editing?.id ? "Editar card" : "Novo card"}</DialogTitle><DialogDescription>Configure o conteúdo e escolha quando publicá-lo.</DialogDescription>
       {editing && <form className="space-y-3" onSubmit={event => { event.preventDefault(); if (readingImage) return; const current = editing; const { imagePreview: _preview, ...payload } = current.draft; void run(async () => { if (current.id) await api.put(base + "/cards/" + current.id, payload); else await api.post(base + "/cards", payload); setEditing(null); }); }}>

@@ -960,6 +960,7 @@ model ContentPortal {
   description String       @default("") @db.VarChar(1000)
   appearance  Json         @default("{}")
   published   Boolean      @default(false)
+  branding    PortalBrandImage[]
   cards       PortalCard[]
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
@@ -991,4 +992,12 @@ model PortalCardImage {
   cardId String @id
   card PortalCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
   bytes Bytes
+}
+
+model PortalBrandImage {
+  portalId String
+  kind String @db.VarChar(10)
+  bytes Bytes
+  portal ContentPortal @relation(fields: [portalId], references: [id], onDelete: Cascade)
+  @@id([portalId, kind])
 }

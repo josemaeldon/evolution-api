@@ -87,6 +87,18 @@ const orderBy = [{ position: 'asc' as const }, { createdAt: 'desc' as const }, {
 export class PortalRouter {
   public readonly router = Router();
   constructor() {
+    this.router.get('/public/:portalId/branding/:kind', async (req, res) => {
+      if (!['logo', 'hero'].includes(req.params.kind)) return res.status(404).end();
+      const image = await prismaRepository.portalBrandImage.findFirst({ where: { kind: req.params.kind, portal: { published: true, Instance: { name: req.params.portalId } } }, select: { bytes: true } });
+      if (!image) return res.status(404).end();
+      return res.set('Cache-Control', 'no-store').set('X-Content-Type-Options', 'nosniff').type('image/webp').send(Buffer.from(image.bytes));
+    });
+    this.router.get('/:instanceName/branding/:kind', authGuard.apikey, async (req, res) => {
+      if (!['logo', 'hero'].includes(req.params.kind)) return res.status(404).end();
+      const image = await prismaRepository.portalBrandImage.findFirst({ where: { kind: req.params.kind, portal: { Instance: { name: req.params.instanceName } } }, select: { bytes: true } });
+      if (!image) return res.status(404).end();
+      return res.set('Cache-Control', 'no-store').set('X-Content-Type-Options', 'nosniff').type('image/webp').send(Buffer.from(image.bytes));
+    });
     this.router.get('/public/:portalId/images/:cardId', async (req, res) => {
       const image = await prismaRepository.portalCardImage.findFirst({ where: { cardId: req.params.cardId, card: { published: true, portal: { published: true, Instance: { name: req.params.portalId } } } }, select: { bytes: true } });
       if (!image) return res.status(404).end();
@@ -102,7 +114,7 @@ export class PortalRouter {
     this.router.get('/public/:portalId', async (req, res) => {
       const portal = await prismaRepository.contentPortal.findFirst({
         where: { Instance: { name: req.params.portalId }, published: true },
-        select: { title: true, description: true, appearance: true, cards: {
+        select: { title: true, description: true, appearance: true, branding: { select: { kind: true } }, cards: {
           where: { published: true }, orderBy,
           select: cardSelect,
         } },
@@ -113,7 +125,7 @@ export class PortalRouter {
     this.router.get('/:instanceName', authGuard.apikey, async (req, res) => {
       const instance = await prismaRepository.instance.findUnique({ where: { name: req.params.instanceName }, select: { id: true } });
       if (!instance) return res.status(404).json(error('Instância não encontrada'));
-      return res.json(await prismaRepository.contentPortal.findUnique({ where: { instanceId: instance.id }, include: { cards: { orderBy, select: cardSelect } } }));
+      return res.json(await prismaRepository.contentPortal.findUnique({ where: { instanceId: instance.id }, include: { branding: { select: { kind: true } }, cards: { orderBy, select: cardSelect } } }));
     });
     this.router.put('/:instanceName', authGuard.apikey, async (req, res) => {
       const instance = await prismaRepository.instance.findUnique({ where: { name: req.params.instanceName }, select: { id: true } });
@@ -122,10 +134,26 @@ export class PortalRouter {
       const description = clean(req.body?.description ?? '', 1000);
       if (!title || description === null || typeof req.body?.published !== 'boolean') return res.status(400).json(error('Confira os dados do portal'));
       let appearance: ReturnType<typeof appearanceData>;
-      try { appearance = appearanceData(req.body?.appearance); } catch (cause) { return res.status(400).json(error(cause instanceof Error ? cause.message : 'Personalização inválida')); }
+      let logo: Awaited<ReturnType<typeof uploadedImage>>;
+      let hero: Awaited<ReturnType<typeof uploadedImage>>;
+      try {
+        appearance = appearanceData(req.body?.appearance);
+        logo = await uploadedImage(req.body?.logoUpload);
+        hero = await uploadedImage(req.body?.heroUpload);
+        if (logo) appearance.logo = null;
+        if (hero) appearance.heroImage = null;
+      } catch (cause) { return res.status(400).json(error(cause instanceof Error ? cause.message : 'Personalização inválida')); }
       const data = { title, description, appearance, published: req.body.published as boolean };
-      return res.json(await prismaRepository.contentPortal.upsert({ where: { instanceId: instance.id },
-        create: { ...data, instanceId: instance.id }, update: data, include: { cards: { orderBy, select: cardSelect } } }));
+      const result = await prismaRepository.$transaction(async tx => {
+        const portal = await tx.contentPortal.upsert({ where: { instanceId: instance.id }, create: { ...data, instanceId: instance.id }, update: data, select: { id: true } });
+        for (const [kind, bytes] of [['logo', logo], ['hero', hero]] as const) {
+          if (bytes === undefined) continue;
+          if (bytes === null) await tx.portalBrandImage.deleteMany({ where: { portalId: portal.id, kind } });
+          else await tx.portalBrandImage.upsert({ where: { portalId_kind: { portalId: portal.id, kind } }, create: { portalId: portal.id, kind, bytes }, update: { bytes } });
+        }
+        return tx.contentPortal.findUnique({ where: { id: portal.id }, include: { branding: { select: { kind: true } }, cards: { orderBy, select: cardSelect } } });
+      });
+      return res.json(result);
     });
     this.router.post('/:instanceName/cards', authGuard.apikey, async (req, res) => {
       const portal = await prismaRepository.contentPortal.findFirst({ where: { Instance: { name: req.params.instanceName } }, select: { id: true } });

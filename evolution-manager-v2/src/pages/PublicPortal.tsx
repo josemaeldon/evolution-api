@@ -60,17 +60,37 @@ export function PortalCardView({ card, instanceName, admin = false, appearance }
   </article>;
 }
 
-export function PortalLanding({ data, instanceName, admin = false }: { data: ContentPortal; instanceName: string; admin?: boolean }) {
+export type BrandKind = "logo" | "hero";
+export function useBrandImage(instanceName: string, kind: BrandKind, exists: boolean, admin: boolean) {
+  const [preview, setPreview] = useState("");
+  const { data } = useQuery<Blob>({
+    queryKey: ["portal-branding", instanceName, kind],
+    queryFn: async () => (await api.get("/portal/" + encodeURIComponent(instanceName) + "/branding/" + kind, { responseType: "blob" })).data,
+    enabled: admin && exists, retry: false,
+  });
+  useEffect(() => {
+    if (!data || !exists) { setPreview(""); return; }
+    const objectUrl = URL.createObjectURL(data);
+    setPreview(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [data, exists]);
+  return exists ? (admin ? preview : "/portal/public/" + encodeURIComponent(instanceName) + "/branding/" + kind) : "";
+}
+export function PortalLanding({ data, instanceName, admin = false, brandPreview }: { data: ContentPortal; instanceName: string; admin?: boolean; brandPreview?: Partial<Record<BrandKind, string | null>> }) {
   const [filter, setFilter] = useState<PortalCategory | "all">("all");
   const appearance = data.appearance || {};
+  const savedLogo = useBrandImage(instanceName, "logo", !!data.branding?.some(image => image.kind === "logo"), admin);
+  const savedHero = useBrandImage(instanceName, "hero", !!data.branding?.some(image => image.kind === "hero"), admin);
+  const logo = brandPreview?.logo !== undefined ? brandPreview.logo || appearance.logo : savedLogo || appearance.logo;
+  const hero = brandPreview?.hero !== undefined ? brandPreview.hero || appearance.heroImage : savedHero || appearance.heroImage;
   const contact = contactLink(appearance);
   const color = /^#[0-9a-fA-F]{6}$/.test(appearance.color || "") ? appearance.color : "#166534";
   const cards = data.cards.filter(card => filter === "all" || card.category === filter);
   return <div className="min-w-0 bg-background text-foreground">
-    <header className="border-b bg-card"><div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6"><div className="flex min-w-0 items-center gap-3">{appearance.logo && <img src={appearance.logo} alt="" className="h-10 max-w-24 object-contain" referrerPolicy="no-referrer" />}<span className="break-words font-bold">{data.title}</span></div>{contact && <a href={contact} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-semibold"><MessageCircle className="h-4 w-4" />Contato</a>}</div></header>
+    <header className="border-b bg-card"><div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6"><div className="flex min-w-0 items-center gap-3">{logo && <img src={logo} alt="" className="h-10 max-w-24 object-contain" referrerPolicy="no-referrer" />}<span className="break-words font-bold">{data.title}</span></div>{contact && <a href={contact} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-semibold"><MessageCircle className="h-4 w-4" />Contato</a>}</div></header>
     <section style={{ backgroundColor: color }} className="relative overflow-hidden"><div className="absolute inset-0 bg-black/45" /><div className="relative mx-auto grid max-w-6xl items-center gap-8 px-4 py-14 text-white sm:px-6 sm:py-20 md:grid-cols-2">
       <div className="min-w-0 space-y-5"><p className="text-xs font-semibold uppercase tracking-widest text-white/90">{appearance.eyebrow || "Informações e atendimento"}</p><h1 className="break-words text-4xl font-bold leading-tight sm:text-5xl">{appearance.heroTitle || data.title}</h1><p className="whitespace-pre-wrap [overflow-wrap:anywhere] text-base leading-relaxed text-white/95 sm:text-lg">{data.description}</p><div className="flex flex-wrap gap-3">{contact && <a href={contact} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-3 font-semibold text-slate-900"><MessageCircle className="h-5 w-5" />{appearance.cta || "Fale conosco"}</a>}<a href="#portal-conteudo" className="inline-flex items-center gap-2 rounded-full border border-white/70 px-5 py-3 font-semibold">Explorar <ArrowDown className="h-4 w-4" /></a></div></div>
-      {appearance.heroImage ? <img src={appearance.heroImage} alt="" referrerPolicy="no-referrer" className="max-h-96 w-full rounded-2xl object-cover" /> : <div className="hidden rounded-3xl border border-white/20 bg-white/10 p-8 md:block"><MessageCircle className="mb-5 h-12 w-12" /><p className="text-2xl font-semibold">Tudo em um só lugar</p><p className="mt-3 text-white/90">Encontre informações e fale diretamente com nossa equipe.</p></div>}
+      {hero ? <img src={hero} alt="" referrerPolicy="no-referrer" className="max-h-96 w-full rounded-2xl object-cover" /> : <div className="hidden rounded-3xl border border-white/20 bg-white/10 p-8 md:block"><MessageCircle className="mb-5 h-12 w-12" /><p className="text-2xl font-semibold">Tudo em um só lugar</p><p className="mt-3 text-white/90">Encontre informações e fale diretamente com nossa equipe.</p></div>}
     </div></section>
     <section id="portal-conteudo" className="mx-auto max-w-6xl scroll-mt-4 px-4 py-10 sm:px-6 sm:py-14">
       <h2 className="text-2xl font-bold sm:text-3xl">Explore nossos conteúdos</h2><p className="mb-6 mt-2 text-muted-foreground">Encontre o que você precisa e tire suas dúvidas.</p>
