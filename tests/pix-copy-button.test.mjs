@@ -59,6 +59,18 @@ test('PIX copy code and payment URL remain intact in the same message', async ()
   const nodes = service.interactiveRelayNodes(false, true);
   assert.equal(nodes.length, 1);
   assert.equal(nodes[0].tag, 'biz');
+  assert.equal(nodes[0].attrs.actual_actors, '2');
+  assert.equal(nodes[0].attrs.host_storage, '2');
   assert.deepEqual(nodes[0].content[1], { tag: 'quality_control', attrs: { source_type: 'third_party' } });
   assert.equal(service.interactiveRelayNodes()[0].content.length, 1);
+});
+
+test('private copy relay puts complete biz metadata before bot node', () => {
+  const service = Object.create(BaileysStartupService.prototype);
+  const nodes = service.interactiveRelayNodes(true, true);
+  assert.deepEqual(nodes.map(node => node.tag), ['biz', 'bot']);
+  assert.equal(nodes[0].attrs.actual_actors, '2');
+  assert.equal(nodes[0].attrs.host_storage, '2');
+  assert.match(nodes[0].attrs.privacy_mode_ts, /^\d+$/);
+  assert.deepEqual(nodes[1].attrs, { biz_bot: '1' });
 });

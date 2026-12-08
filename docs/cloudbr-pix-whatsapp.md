@@ -135,3 +135,7 @@ Empty/zero is invalid. Check deletion, paste, mobile keyboard and upper bound wh
 ## 8. Android compatibility investigation (2026-12-08)
 
 The operator confirmed iOS delivery but reported a missing interactive charge on Android while ordinary text arrived. The original baseline is therefore iOS-validated only. Candidate fix: retain the wrapped native flow and omit the bot node; add the third-party quality-control child to the biz relay for copy-button messages and explicitly declare a non-media header. Omit empty footer. These are compatibility hypotheses, not a verified Android fix. Reference: https://github.com/mrifqidaffaaditya/WA-AKG/issues/112 . Re-test both platforms before promoting the candidate to the validated baseline. No proactive duplicate text send or provider changes.
+
+### Second Android candidate
+
+The operator reported that the quality-control/header-only candidate also failed on Android. The next candidate restores the complete biz metadata (actual_actors, host_storage, privacy_mode_ts) and private-chat bot node, with biz first, while retaining the previously iOS-working viewOnce envelope. Earlier bot metadata experiments predated that envelope. References: https://github.com/KING-DAVIDX/btn-baileys and https://gist.github.com/Iucasmaia/7e9b39235e77dfaeb15f65d95b224090 . This remains a hypothesis until both recipient platforms are tested. No change to Pix payload or proactive duplicate send.

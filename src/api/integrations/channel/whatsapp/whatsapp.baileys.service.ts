@@ -2422,6 +2422,9 @@ export class BaileysStartupService extends ChannelStartupService {
 
     if (message['viewOnceMessage'] || message['interactiveMessage'] || message['listMessage']) {
       const interactiveMessage = message.interactiveMessage ?? message.viewOnceMessage?.message?.interactiveMessage;
+      const hasCopyButton = interactiveMessage?.nativeFlowMessage?.buttons?.some(
+        (button: proto.Message.InteractiveMessage.NativeFlowMessage.INativeFlowButton) => button.name === 'cta_copy',
+      ) === true;
       const m = generateWAMessageFromContent(sender, message, {
         timestamp: new Date(),
         userJid: this.instance.wuid,
@@ -2434,7 +2437,7 @@ export class BaileysStartupService extends ChannelStartupService {
         additionalNodes: message.listMessage
           ? this.listRelayNodes()
           : interactiveMessage
-            ? this.interactiveRelayNodes(false, interactiveMessage.nativeFlowMessage?.buttons?.some((button) => button.name === 'cta_copy') === true)
+            ? this.interactiveRelayNodes(hasCopyButton && !isJidGroup(sender), hasCopyButton)
             : undefined,
       });
       m.key = { id, remoteJid: sender, participant: isPnUser(sender) ? sender : undefined, fromMe: true };
@@ -2562,10 +2565,9 @@ export class BaileysStartupService extends ChannelStartupService {
 
   private interactiveRelayNodes(includeBotNode = false, includeQualityControl = false): BinaryNode[] {
     return [
-      ...(includeBotNode ? [{ tag: 'bot', attrs: { biz_bot: '1' } } as BinaryNode] : []),
       {
         tag: 'biz',
-        attrs: includeBotNode
+        attrs: includeBotNode || includeQualityControl
           ? {
               actual_actors: '2',
               host_storage: '2',
@@ -2581,6 +2583,7 @@ export class BaileysStartupService extends ChannelStartupService {
           ...(includeBotNode || includeQualityControl ? [{ tag: 'quality_control', attrs: { source_type: 'third_party' } } as BinaryNode] : []),
         ],
       },
+      ...(includeBotNode ? [{ tag: 'bot', attrs: { biz_bot: '1' } } as BinaryNode] : []),
     ];
   }
 
