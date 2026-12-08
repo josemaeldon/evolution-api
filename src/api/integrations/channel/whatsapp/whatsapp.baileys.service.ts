@@ -2421,7 +2421,7 @@ export class BaileysStartupService extends ChannelStartupService {
     if (messageId) option.messageId = messageId;
 
     if (message['viewOnceMessage'] || message['interactiveMessage'] || message['listMessage']) {
-      const interactiveMessage = message.interactiveMessage ?? message.viewOnceMessage?.message?.interactiveMessage;
+      const interactiveMessage = normalizeMessageContent(message)?.interactiveMessage;
       const hasCopyButton = interactiveMessage?.nativeFlowMessage?.buttons?.some(
         (button: proto.Message.InteractiveMessage.NativeFlowMessage.INativeFlowButton) => button.name === 'cta_copy',
       ) === true;
@@ -2434,6 +2434,7 @@ export class BaileysStartupService extends ChannelStartupService {
       });
       const id = await this.client.relayMessage(sender, m.message, {
         messageId: m.key.id,
+        ...(interactiveMessage ? { useUserDevicesCache: false } : {}),
         additionalNodes: message.listMessage
           ? this.listRelayNodes()
           : interactiveMessage
