@@ -214,11 +214,6 @@ export async function createSicoobCharge(
     data: { id, instanceId: instance.id, provider: 'sicoob', accountId: config.id, txid, remoteJid, charge },
   });
   const number = remoteJid.split('@')[0];
-  // A normal WhatsApp message is the reliable payment path even if native buttons are silently dropped.
-  await sendMessageController.sendText({ instanceName: instance.name }, {
-    number,
-    text: ['Cobrança Pix Sicoob', `Valor: R$ ${amount.replace('.', ',')}`, description, `Abra o link para copiar o Pix ou acessar o QR Code:\n${paymentUrl}`].filter(Boolean).join('\n\n'),
-  });
   await sendMessageController.sendButtons(
     { instanceName: instance.name },
     {
@@ -230,7 +225,7 @@ export async function createSicoobCharge(
         { type: 'url', displayText: 'Abrir e Pagar', url: paymentUrl },
       ],
     },
-  ).catch(() => undefined); // The payment link has already been sent.
+  );
   return { id, txid, paymentUrl, amount };
 }
 
