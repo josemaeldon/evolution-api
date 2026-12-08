@@ -84,7 +84,7 @@ import { Boom } from '@hapi/boom';
 import { createId as cuid } from '@paralleldrive/cuid2';
 import { Instance, Message } from '@prisma/client';
 import { buttonFallbackText } from '@utils/buttonFallbackText';
-import { bindDiagnostic, diagnosticFromBody, diagnosticTitle, getDiagnostic, traceDiagnostic } from '@utils/interactive-diagnostics';
+import { addDiagnosticEvent, bindDiagnostic, diagnosticFromBody, diagnosticTitle, getDiagnostic, traceDiagnostic } from '@utils/interactive-diagnostics';
 import { createJid } from '@utils/createJid';
 import { fetchLatestWaWebVersion } from '@utils/fetchLatestWaWebVersion';
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
@@ -2465,18 +2465,38 @@ export class BaileysStartupService extends ChannelStartupService {
     if (message['viewOnceMessage'] || message['interactiveMessage'] || message['listMessage']) {
       const interactiveMessage = message.interactiveMessage ?? message.viewOnceMessage?.message?.interactiveMessage;
       const nativeCopy = interactiveMessage?.nativeFlowMessage?.buttons?.some((button: { name?: string }) => ['cta_copy', 'cta_pix_code_copy'].includes(button.name || ''));
+      const diagnostic = diagnosticFromBody(this.instanceId, interactiveMessage?.body?.text);
+      if (diagnostic) {
+        const mode = diagnostic.options.addressMode;
+        if (mode === 'lid' && isPnUser(sender)) {
+          const mapped = await this.client.signalRepository.lidMapping.getLIDForPN(sender);
+          if (!mapped || !isLidUser(mapped)) {
+            addDiagnosticEvent(diagnostic, 'address-unavailable', 'lid');
+            throw new BadRequestException('LID verificado indisponível');
+          }
+          sender = mapped;
+        } else if (mode === 'pn' && isLidUser(sender)) {
+          const mapped = await this.client.signalRepository.lidMapping.getPNForLID(sender);
+          if (!mapped || !isPnUser(mapped)) {
+            addDiagnosticEvent(diagnostic, 'address-unavailable', 'pn');
+            throw new BadRequestException('PN verificado indisponível');
+          }
+          sender = mapped;
+        }
+        if (!(mode === 'lid' ? isLidUser(sender) : isPnUser(sender))) throw new BadRequestException('Endereço de teste inválido');
+      }
       const m = generateWAMessageFromContent(sender, message, {
         timestamp: new Date(),
         userJid: this.instance.wuid,
-        messageId: messageId || (nativeCopy ? generateMessageIDV2(this.client.user?.id || this.instance.wuid) : undefined),
+        messageId: messageId || (nativeCopy || diagnostic ? generateMessageIDV2(this.client.user?.id || this.instance.wuid) : undefined),
         quoted,
         ephemeralExpiration,
       });
-      const diagnostic = diagnosticFromBody(this.instanceId, interactiveMessage?.body?.text);
       if (diagnostic && m.key.id) bindDiagnostic(diagnostic, m.key.id, sender.endsWith('@lid') ? 'lid' : sender.endsWith('@s.whatsapp.net') ? 'pn' : 'other');
       const id = await this.client.relayMessage(sender, m.message, {
         messageId: m.key.id,
-        additionalNodes: message.listMessage
+        ...(diagnostic ? { additionalAttributes: { type: diagnostic.options.wireType, ...(diagnostic.options.mediaType === 'native_flow' ? { cloudbr_diag_mediatype: 'native_flow' } : {}) } } : {}),
+        additionalNodes: diagnostic ? (diagnostic.options.biz === 'on' ? this.interactiveRelayNodes(false, diagnostic.options.flowName) : []) : message.listMessage
           ? this.listRelayNodes()
           : interactiveMessage
             ? this.interactiveRelayNodes()
@@ -2493,7 +2513,7 @@ export class BaileysStartupService extends ChannelStartupService {
         }));
       }
       // Retain Baileys' generated key for native copy messages: participant is not the recipient in a direct chat.
-      m.key = nativeCopy ? { ...m.key, id } : { id, remoteJid: sender, participant: isPnUser(sender) ? sender : undefined, fromMe: true };
+      m.key = nativeCopy || diagnostic ? { ...m.key, id } : { id, remoteJid: sender, participant: isPnUser(sender) ? sender : undefined, fromMe: true };
       for (const [key, value] of Object.entries(m)) {
         if (!value || (isArray(value) && value.length) === 0) {
           delete m[key];
@@ -2616,7 +2636,7 @@ export class BaileysStartupService extends ChannelStartupService {
     );
   }
 
-  private interactiveRelayNodes(includeBotNode = false): BinaryNode[] {
+  private interactiveRelayNodes(includeBotNode = false, flowName = 'mixed'): BinaryNode[] {
     return [
       ...(includeBotNode ? [{ tag: 'bot', attrs: { biz_bot: '1' } } as BinaryNode] : []),
       {
@@ -2632,7 +2652,7 @@ export class BaileysStartupService extends ChannelStartupService {
           {
             tag: 'interactive',
             attrs: { type: 'native_flow', v: '1' },
-            content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }],
+            content: [{ tag: 'native_flow', attrs: { v: '9', name: flowName } }],
           },
           ...(includeBotNode ? [{ tag: 'quality_control', attrs: { source_type: 'third_party' } } as BinaryNode] : []),
         ],
@@ -3850,7 +3870,7 @@ export class BaileysStartupService extends ChannelStartupService {
         nativeFlowMessage: {
           buttons: buttons,
           messageParamsJson: hasCopyButton || diagnostic ? '{}' : JSON.stringify({ from: 'api', templateId: v4() }),
-          messageVersion: hasCopyButton || diagnostic ? 1 : undefined,
+          messageVersion: diagnostic ? diagnostic.options.flowVersion : hasCopyButton ? 1 : undefined,
         },
       },
     };

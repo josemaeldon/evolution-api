@@ -1,5 +1,5 @@
 import { sendMessageController } from '@api/server.module';
-import { addDiagnosticEvent, diagnosticCases, diagnosticTitle, getDiagnostic, startDiagnostic, type DiagnosticCase } from '@utils/interactive-diagnostics';
+import { addDiagnosticEvent, diagnosticCases, diagnosticTitle, getDiagnostic, startDiagnostic, parseDiagnosticOptions, type DiagnosticCase } from '@utils/interactive-diagnostics';
 import { createExternalCharge, externalProviders, testExternal } from '@api/services/external-pix.service';
 import type { PrismaRepository } from '@api/repository/repository.service';
 import { getManagerPrincipal } from '@api/services/manager-saas.service';
@@ -55,14 +55,16 @@ export class PixRouter {
       if (typeof number !== 'string' || !/^\d{8,15}$/.test(number) ||
           typeof scenario !== 'string' || !Object.prototype.hasOwnProperty.call(diagnosticCases, scenario) ||
           !['wrapped', 'direct'].includes(envelope)) throw new SicoobError('Dados do teste inválidos');
-      const run = startDiagnostic(instance.id, scenario as DiagnosticCase, envelope);
+      const options = parseDiagnosticOptions(req.body?.options);
+      if (!options) throw new SicoobError('Parâmetros de diagnóstico inválidos');
+      const run = startDiagnostic(instance.id, scenario as DiagnosticCase, envelope, options);
       if (!run) throw new SicoobError('Limite de testes atingido. Tente novamente mais tarde.', 429);
       try {
         await sendMessageController.sendButtons({ instanceName: instance.name }, {
           number, title: diagnosticTitle(run.id), description: 'TESTE TÉCNICO — não é uma cobrança. Não realize pagamentos.',
           diagnosticId: run.id,
           buttons: diagnosticCases[scenario as DiagnosticCase].map(type => type === 'copy'
-            ? { type: 'copy' as const, displayText: 'Copiar código de teste', copyCode: 'CLOUDBR-TESTE-SEM-VALOR' }
+            ? { type: 'copy' as const, displayText: 'Copiar código de teste', copyCode: options.copyPayload === 'emv' ? createPixCharge({ key: 'diagnostico@example.invalid', amount: '1.00', merchantName: 'TESTE NAO PAGAR', merchantCity: 'BELEM' }).code : 'CLOUDBR-TESTE-SEM-VALOR' }
             : { type: 'url' as const, displayText: 'Abrir link de teste', url: 'https://example.com/' }),
         });
       } catch {
