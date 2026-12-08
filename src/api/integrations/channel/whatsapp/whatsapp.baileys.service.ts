@@ -1821,169 +1821,195 @@ export class BaileysStartupService extends ChannelStartupService {
 
       const readChatToUpdate: Record<string, true> = {}; // {remoteJid: true}
 
-      for await (const { key, update } of args) {
-        if (settings?.groupsIgnore && key.remoteJid?.includes('@g.us')) {
-          continue;
-        }
-
-        const updateKey = `${this.instance.id}_${key.id}_${update.status}`;
-
-        const cached = await this.baileysCache.get(updateKey);
-
-        const secondsSinceEpoch = Math.floor(Date.now() / 1000);
-        console.log('CACHE:', { cached, updateKey, messageTimestamp: update.messageTimestamp, secondsSinceEpoch });
-
-        if (
-          (update.messageTimestamp && update.messageTimestamp === cached) ||
-          (!update.messageTimestamp && secondsSinceEpoch === cached)
-        ) {
-          this.logger.info(`Update Message duplicated ignored [avoid deadlock]: ${updateKey}`);
-          continue;
-        }
-
-        if (update.messageTimestamp) {
-          await this.baileysCache.set(updateKey, update.messageTimestamp, 30 * 60);
-        } else {
-          await this.baileysCache.set(updateKey, secondsSinceEpoch, 30 * 60);
-        }
-
-        if (status[update.status] === 'READ' && key.fromMe) {
-          if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
-            this.chatwootService.eventWhatsapp(
-              'messages.read',
-              { instanceName: this.instance.name, instanceId: this.instanceId },
-              { key: key },
-            );
-          }
-        }
-
-        if (key.remoteJid !== 'status@broadcast' && key.id !== undefined) {
-          let pollUpdates: any;
-
-          if (update.pollUpdates) {
-            const pollCreation = await this.getMessage(key);
-
-            if (pollCreation) {
-              pollUpdates = getAggregateVotesInPollMessage({
-                message: pollCreation as proto.IMessage,
-                pollUpdates: update.pollUpdates,
-              });
-            }
-          }
-
-          const message: any = {
-            keyId: key.id,
-            remoteJid: key?.remoteJid,
-            fromMe: key.fromMe,
-            participant: key?.participant,
-            status: status[update.status] ?? 'SERVER_ACK',
-            pollUpdates,
-            instanceId: this.instanceId,
-          };
-
-          if (update.message) {
-            message.message = update.message;
-          }
-
-          let findMessage: any;
-          const configDatabaseData = this.configService.get<Database>('DATABASE').SAVE_DATA;
-          if (configDatabaseData.HISTORIC || configDatabaseData.NEW_MESSAGE) {
-            // Use raw SQL to avoid JSON path issues
-            const protocolMapKey = `protocol_${key.id}`;
-            const originalMessageId = (await this.baileysCache.get(protocolMapKey)) as string;
-
-            if (originalMessageId) {
-              message.keyId = originalMessageId;
-            }
-
-            const searchId = originalMessageId || key.id;
-
-            const messages = (await this.prismaRepository.$queryRaw`
-              SELECT * FROM "Message"
+      for await (const { key: incomingKey, update } of args) {
+        try {
+          if (!incomingKey.id) continue;
+          // Batched device receipts may omit the remote JID. Recover only from the
+          // original message in this instance, never from another receipt or tenant.
+          let key = { ...incomingKey };
+          if (!key.remoteJid) {
+            const protocolId = (await this.baileysCache.get(`protocol_${key.id}`)) as string;
+            const searchId = protocolId || key.id;
+            const originals = (await this.prismaRepository.$queryRaw`
+              SELECT "key" FROM "Message"
               WHERE "instanceId" = ${this.instanceId}
               AND "key"->>'id' = ${searchId}
-              LIMIT 1
-            `) as any[];
-            findMessage = messages[0] || null;
-
-            if (!findMessage?.id) {
-              this.logger.warn(`Original message not found for update. Skipping. Key: ${JSON.stringify(key)}`);
+              LIMIT 2
+            `) as { key: WAMessageKey }[];
+            const original = originals.length === 1 ? originals[0].key : undefined;
+            if (!original?.remoteJid) {
+              this.logger.warn(`Skipping receipt without resolvable remoteJid: ${key.id}`);
               continue;
             }
-            message.messageId = findMessage.id;
+            key = { ...key, remoteJid: original.remoteJid, fromMe: key.fromMe ?? original.fromMe,
+              participant: key.participant ?? original.participant };
+          }
+          if (settings?.groupsIgnore && key.remoteJid?.includes('@g.us')) {
+            continue;
           }
 
-          if (update.message === null && update.status === undefined) {
-            this.sendDataWebhook(Events.MESSAGES_DELETE, { ...key, status: 'DELETED' });
+          const updateKey = `${this.instance.id}_${key.id}_${update.status}`;
 
-            if (this.configService.get<Database>('DATABASE').SAVE_DATA.MESSAGE_UPDATE)
-              await this.prismaRepository.messageUpdate.create({ data: message });
+          const cached = await this.baileysCache.get(updateKey);
 
+          const secondsSinceEpoch = Math.floor(Date.now() / 1000);
+          console.log('CACHE:', { cached, updateKey, messageTimestamp: update.messageTimestamp, secondsSinceEpoch });
+
+          if (
+            (update.messageTimestamp && update.messageTimestamp === cached) ||
+            (!update.messageTimestamp && secondsSinceEpoch === cached)
+          ) {
+            this.logger.info(`Update Message duplicated ignored [avoid deadlock]: ${updateKey}`);
+            continue;
+          }
+
+          if (update.messageTimestamp) {
+            await this.baileysCache.set(updateKey, update.messageTimestamp, 30 * 60);
+          } else {
+            await this.baileysCache.set(updateKey, secondsSinceEpoch, 30 * 60);
+          }
+
+          if (status[update.status] === 'READ' && key.fromMe) {
             if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
               this.chatwootService.eventWhatsapp(
-                Events.MESSAGES_DELETE,
+                'messages.read',
                 { instanceName: this.instance.name, instanceId: this.instanceId },
                 { key: key },
               );
             }
-
-            continue;
           }
 
-          if (findMessage && update.status !== undefined && status[update.status] !== findMessage.status) {
-            if (!key.fromMe && key.remoteJid) {
-              readChatToUpdate[key.remoteJid] = true;
+          if (key.remoteJid !== 'status@broadcast' && key.id !== undefined) {
+            let pollUpdates: any;
 
-              const { remoteJid } = key;
-              const timestamp = findMessage.messageTimestamp;
-              const fromMe = key.fromMe.toString();
-              const messageKey = `${remoteJid}_${timestamp}_${fromMe}`;
+            if (update.pollUpdates) {
+              const pollCreation = await this.getMessage(key);
 
-              const cachedTimestamp = await this.baileysCache.get(messageKey);
-
-              if (!cachedTimestamp) {
-                if (status[update.status] === status[4]) {
-                  this.logger.log(`Update as read in message.update ${remoteJid} - ${timestamp}`);
-                  await this.updateMessagesReadedByTimestamp(remoteJid, timestamp);
-                  await this.baileysCache.set(messageKey, true, this.MESSAGE_CACHE_TTL_SECONDS);
-                }
-
-                await this.prismaRepository.message.update({
-                  where: { id: findMessage.id },
-                  data: { status: status[update.status] },
+              if (pollCreation) {
+                pollUpdates = getAggregateVotesInPollMessage({
+                  message: pollCreation as proto.IMessage,
+                  pollUpdates: update.pollUpdates,
                 });
-              } else {
-                this.logger.info(
-                  `Update readed messages duplicated ignored in message.update [avoid deadlock]: ${messageKey}`,
+              }
+            }
+
+            const message: any = {
+              keyId: key.id,
+              remoteJid: key?.remoteJid,
+              fromMe: key.fromMe,
+              participant: key?.participant,
+              status: status[update.status] ?? 'SERVER_ACK',
+              pollUpdates,
+              instanceId: this.instanceId,
+            };
+
+            if (update.message) {
+              message.message = update.message;
+            }
+
+            let findMessage: any;
+            const configDatabaseData = this.configService.get<Database>('DATABASE').SAVE_DATA;
+            if (configDatabaseData.HISTORIC || configDatabaseData.NEW_MESSAGE) {
+              // Use raw SQL to avoid JSON path issues
+              const protocolMapKey = `protocol_${key.id}`;
+              const originalMessageId = (await this.baileysCache.get(protocolMapKey)) as string;
+
+              if (originalMessageId) {
+                message.keyId = originalMessageId;
+              }
+
+              const searchId = originalMessageId || key.id;
+
+              const messages = (await this.prismaRepository.$queryRaw`
+                SELECT * FROM "Message"
+                WHERE "instanceId" = ${this.instanceId}
+                AND "key"->>'id' = ${searchId}
+                LIMIT 1
+              `) as any[];
+              findMessage = messages[0] || null;
+
+              if (!findMessage?.id) {
+                this.logger.warn(`Original message not found for update. Skipping. Key: ${JSON.stringify(key)}`);
+                continue;
+              }
+              message.messageId = findMessage.id;
+            }
+
+            if (update.message === null && update.status === undefined) {
+              this.sendDataWebhook(Events.MESSAGES_DELETE, { ...key, status: 'DELETED' });
+
+              if (this.configService.get<Database>('DATABASE').SAVE_DATA.MESSAGE_UPDATE)
+                await this.prismaRepository.messageUpdate.create({ data: message });
+
+              if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
+                this.chatwootService.eventWhatsapp(
+                  Events.MESSAGES_DELETE,
+                  { instanceName: this.instance.name, instanceId: this.instanceId },
+                  { key: key },
                 );
               }
+
+              continue;
             }
-          }
 
-          this.sendDataWebhook(Events.MESSAGES_UPDATE, message);
+            if (findMessage && update.status !== undefined && status[update.status] !== findMessage.status) {
+              if (!key.fromMe && key.remoteJid) {
+                readChatToUpdate[key.remoteJid] = true;
 
-          if (this.configService.get<Database>('DATABASE').SAVE_DATA.MESSAGE_UPDATE) {
-            // eslint-disable-next-line @typescript-eslint/no-unused-vars
-            const { message: _msg, ...messageData } = message;
-            await this.prismaRepository.messageUpdate.create({ data: messageData });
-          }
+                const { remoteJid } = key;
+                const timestamp = findMessage.messageTimestamp;
+                const fromMe = key.fromMe.toString();
+                const messageKey = `${remoteJid}_${timestamp}_${fromMe}`;
 
-          const existingChat = await this.prismaRepository.chat.findFirst({
-            where: { instanceId: this.instanceId, remoteJid: message.remoteJid },
-          });
+                const cachedTimestamp = await this.baileysCache.get(messageKey);
 
-          if (existingChat) {
-            const chatToInsert = { remoteJid: message.remoteJid, instanceId: this.instanceId, unreadMessages: 0 };
+                if (!cachedTimestamp) {
+                  if (status[update.status] === status[4]) {
+                    this.logger.log(`Update as read in message.update ${remoteJid} - ${timestamp}`);
+                    await this.updateMessagesReadedByTimestamp(remoteJid, timestamp);
+                    await this.baileysCache.set(messageKey, true, this.MESSAGE_CACHE_TTL_SECONDS);
+                  }
 
-            this.sendDataWebhook(Events.CHATS_UPSERT, [chatToInsert]);
-            if (this.configService.get<Database>('DATABASE').SAVE_DATA.CHATS) {
-              try {
-                await this.prismaRepository.chat.update({ where: { id: existingChat.id }, data: chatToInsert });
-              } catch {
-                console.log(`Chat insert record ignored: ${chatToInsert.remoteJid} - ${chatToInsert.instanceId}`);
+                  await this.prismaRepository.message.update({
+                    where: { id: findMessage.id },
+                    data: { status: status[update.status] },
+                  });
+                } else {
+                  this.logger.info(
+                    `Update readed messages duplicated ignored in message.update [avoid deadlock]: ${messageKey}`,
+                  );
+                }
+              }
+            }
+
+            this.sendDataWebhook(Events.MESSAGES_UPDATE, message);
+
+            if (this.configService.get<Database>('DATABASE').SAVE_DATA.MESSAGE_UPDATE) {
+              // eslint-disable-next-line @typescript-eslint/no-unused-vars
+              const { message: _msg, ...messageData } = message;
+              await this.prismaRepository.messageUpdate.create({ data: messageData });
+            }
+
+            const existingChat = await this.prismaRepository.chat.findFirst({
+              where: { instanceId: this.instanceId, remoteJid: message.remoteJid },
+            });
+
+            if (existingChat) {
+              const chatToInsert = { remoteJid: message.remoteJid, instanceId: this.instanceId, unreadMessages: 0 };
+
+              this.sendDataWebhook(Events.CHATS_UPSERT, [chatToInsert]);
+              if (this.configService.get<Database>('DATABASE').SAVE_DATA.CHATS) {
+                try {
+                  await this.prismaRepository.chat.update({ where: { id: existingChat.id }, data: chatToInsert });
+                } catch {
+                  console.log(`Chat insert record ignored: ${chatToInsert.remoteJid} - ${chatToInsert.instanceId}`);
+                }
               }
             }
           }
+        } catch (error) {
+          // A malformed receipt must not abort subsequent updates in the batch.
+          this.logger.error(`Failed to process message update ${incomingKey.id || 'unknown'}: ${error instanceof Error ? error.name : 'unknown error'}`);
         }
       }
 
