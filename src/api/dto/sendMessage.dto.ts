@@ -124,8 +124,6 @@ export class Button {
 }
 
 export class SendButtonsDto extends Metadata {
-  // Internal bank-charge metadata; generic sendButtons requests keep their existing format.
-  pixCharge?: { referenceId: string; amount: string; merchantName: string; key?: string };
   thumbnailUrl?: string;
   title: string;
   description?: string;
