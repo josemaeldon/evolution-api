@@ -131,3 +131,7 @@ Empty/zero is invalid. Check deletion, paste, mobile keyboard and upper bound wh
 - Validate selected provider/account, tenant isolation, and paid-status reconciliation against the provider; do not infer success for Stripe/Mercado Pago from a Sicoob screenshot.
 - Record commit, dependency version, build result, deployment and device evidence separately. Never claim a live test or build succeeded without evidence. Update this guide if a new verified solution replaces the baseline.
 
+
+## 8. Android compatibility investigation (2026-12-08)
+
+The operator confirmed iOS delivery but reported a missing interactive charge on Android while ordinary text arrived. The original baseline is therefore iOS-validated only. Candidate fix: retain the wrapped native flow and omit the bot node; add the third-party quality-control child to the biz relay for copy-button messages and explicitly declare a non-media header. Omit empty footer. These are compatibility hypotheses, not a verified Android fix. Reference: https://github.com/mrifqidaffaaditya/WA-AKG/issues/112 . Re-test both platforms before promoting the candidate to the validated baseline. No proactive duplicate text send or provider changes.

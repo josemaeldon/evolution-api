@@ -2434,7 +2434,7 @@ export class BaileysStartupService extends ChannelStartupService {
         additionalNodes: message.listMessage
           ? this.listRelayNodes()
           : interactiveMessage
-            ? this.interactiveRelayNodes()
+            ? this.interactiveRelayNodes(false, interactiveMessage.nativeFlowMessage?.buttons?.some((button) => button.name === 'cta_copy') === true)
             : undefined,
       });
       m.key = { id, remoteJid: sender, participant: isPnUser(sender) ? sender : undefined, fromMe: true };
@@ -2560,7 +2560,7 @@ export class BaileysStartupService extends ChannelStartupService {
     );
   }
 
-  private interactiveRelayNodes(includeBotNode = false): BinaryNode[] {
+  private interactiveRelayNodes(includeBotNode = false, includeQualityControl = false): BinaryNode[] {
     return [
       ...(includeBotNode ? [{ tag: 'bot', attrs: { biz_bot: '1' } } as BinaryNode] : []),
       {
@@ -2578,7 +2578,7 @@ export class BaileysStartupService extends ChannelStartupService {
             attrs: { type: 'native_flow', v: '1' },
             content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }],
           },
-          ...(includeBotNode ? [{ tag: 'quality_control', attrs: { source_type: 'third_party' } } as BinaryNode] : []),
+          ...(includeBotNode || includeQualityControl ? [{ tag: 'quality_control', attrs: { source_type: 'third_party' } } as BinaryNode] : []),
         ],
       },
     ];
@@ -3780,7 +3780,7 @@ export class BaileysStartupService extends ChannelStartupService {
             return t;
           })(),
         },
-        footer: { text: data?.footer },
+        footer: data?.footer ? { text: data.footer } : undefined,
         header: (() => {
           if (generate?.message?.imageMessage) {
             return {
@@ -3788,6 +3788,7 @@ export class BaileysStartupService extends ChannelStartupService {
               imageMessage: generate.message.imageMessage,
             };
           }
+          return hasCopyButton ? { hasMediaAttachment: false } : undefined;
         })(),
         nativeFlowMessage: {
           buttons: buttons,

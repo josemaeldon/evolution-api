@@ -30,7 +30,11 @@ test('PIX copy code and payment URL remain intact in the same message', async ()
     ],
   });
   const decoded = proto.Message.decode(proto.Message.encode(message).finish());
-  const buttons = decoded.viewOnceMessage.message.interactiveMessage.nativeFlowMessage.buttons;
+  const wrapped = decoded.viewOnceMessage.message;
+  assert.equal(wrapped.messageContextInfo.deviceListMetadataVersion, 2);
+  assert.equal(wrapped.interactiveMessage.header.hasMediaAttachment, false);
+  assert.equal(wrapped.interactiveMessage.nativeFlowMessage.messageVersion, 1);
+  const buttons = wrapped.interactiveMessage.nativeFlowMessage.buttons;
   assert.deepEqual(buttons.map((button) => button.name), ['cta_copy', 'cta_url']);
   assert.equal(JSON.parse(buttons[0].buttonParamsJson).copy_code, code);
   assert.equal(JSON.parse(buttons[1].buttonParamsJson).url, url);
@@ -48,4 +52,13 @@ test('PIX copy code and payment URL remain intact in the same message', async ()
     buttons: [{ type: 'copy', displayText: 'Copiar código Pix', copyCode: 'test-code' }],
   });
   assert.match(result, /test-code/);
+});
+
+ test('copy relay includes quality control without the bot node', () => {
+  const service = Object.create(BaileysStartupService.prototype);
+  const nodes = service.interactiveRelayNodes(false, true);
+  assert.equal(nodes.length, 1);
+  assert.equal(nodes[0].tag, 'biz');
+  assert.deepEqual(nodes[0].content[1], { tag: 'quality_control', attrs: { source_type: 'third_party' } });
+  assert.equal(service.interactiveRelayNodes()[0].content.length, 1);
 });
