@@ -1,13 +1,17 @@
 # CloudBR Chat — validated Pix charges and WhatsApp native buttons
 
-## Baseline and evidence
+## Current production contract — URL only (2026-12-08)
+
+At the operator's request, all new Sicoob, Stripe and Mercado Pago bank charges send exactly one native `cta_url` button, **Abrir e Pagar**, using the existing direct URL-only button path. The EMV code remains unchanged in the stored charge and public payment page (QR code and copy action). No automatic second message, no copy button in the WhatsApp charge, no bank/schema changes. Retain generic copy support, historical rendering and the diagnostic lab for non-production experiments. The two-button baseline and experiments below are historical only; they must not override this current production contract. Actual recipient compatibility still requires testing.
+
+## Historical baseline and evidence
 
 - Repository: `josemaeldon/evolution-api`, branch `main`.
 - Known working feature baseline: [66907ff](https://github.com/josemaeldon/evolution-api/commit/66907ff2022b052fedd489ee0b1cb87c67909d0d).
 - Validation date: 2026-12-08. The operator confirmed native copy and URL buttons in a real receiving WhatsApp screenshot (Sicoob), then confirmed the single-message/custom-title experience and BRL amount mask in follow-up messages. No independent automated run, cross-platform certification, or live Stripe/Mercado Pago receipt is established by this evidence.
 - Baileys dependency at baseline: `7.0.0-rc14`. This is a non-official WhatsApp Web integration; revalidate after dependency or protocol changes.
 
-## 1. Functional contract
+## 1. Historical two-button contract (superseded)
 
 The chat sends a charge through the configured provider and selected account (Sicoob, Stripe or Mercado Pago). Preserve instance isolation, authentication, bank credentials, payment identifiers, existing reconciliation and payment-page behavior. The user enters a custom title, a positive BRL amount, and an optional description; email remains part of the external-provider flow as currently implemented. The same charge produces one normal interactive WhatsApp message, with title, value, optional description, then exactly these actions in order:
 
@@ -16,11 +20,11 @@ The chat sends a charge through the configured provider and selected account (Si
 
 Do not replace a dynamic EMV code with the raw Pix key, reconstruct it, truncate it, change its CRC, or show the long code/link in the normal message body. Do not force a bank name into the title. Do not send a second message proactively. The fallback on an explicit send exception is a separate compatibility behavior; it may contain the code and URL in text.
 
-## 2. Known working Baileys protocol
+## 2. Historical copy-button Baileys protocol
 
 Source: `src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts`, methods `buttonMessage`, `toJSONString`, `sendMessage`, `interactiveRelayNodes`.
 
-The provider services call `sendMessageController.sendButtons` once, with these button definitions (illustrative values):
+Before the URL-only decision, the provider services called `sendMessageController.sendButtons` once, with these button definitions (historical illustrative values):
 
 ```ts
 buttons: [

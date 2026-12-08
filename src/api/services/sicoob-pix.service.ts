@@ -222,7 +222,6 @@ export async function createSicoobCharge(
       title,
       description: [`Valor: R$ ${amount.replace('.', ',')}`, description].filter(Boolean).join('\n'),
       buttons: [
-        { type: 'copy', displayText: 'Copiar código Pix', copyCode: code },
         { type: 'url', displayText: 'Abrir e Pagar', url: paymentUrl },
       ],
     },

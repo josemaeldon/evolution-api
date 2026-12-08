@@ -39,7 +39,7 @@ export async function createExternalCharge(instance: {id:string;name:string}, pr
   const paymentUrl = new URL('/manager/payment/'+instance.id+'/'+id,host).toString();
   const charge = {key:'',code,amount,merchantName:account.merchantName,merchantCity:'',description,txid,expiresAt};
   await prismaRepository.pixPaymentLink.create({data:{id,instanceId:instance.id,provider,accountId:account.id,txid,remoteJid,charge}});
-  await sendMessageController.sendButtons({instanceName:instance.name},{number:remoteJid.split('@')[0],title,description:['Valor: R$ '+amount.replace('.',','),description].filter(Boolean).join('\n'),buttons:[{type:'copy',displayText:'Copiar código Pix',copyCode:code},{type:'url',displayText:'Abrir e Pagar',url:paymentUrl}]});
+  await sendMessageController.sendButtons({instanceName:instance.name},{number:remoteJid.split('@')[0],title,description:['Valor: R$ '+amount.replace('.',','),description].filter(Boolean).join('\n'),buttons:[{type:'url',displayText:'Abrir e Pagar',url:paymentUrl}]});
   return {id,txid,paymentUrl,amount};
 }
 export async function reconcileExternal(payment: PixPaymentLink) {
