@@ -34,7 +34,8 @@ const safeUrl = (value: unknown) => {
 };
 
 export function ChatInteractiveMessage({ message }: { message: Message }) {
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<number | null>(null);
+  const [copyError, setCopyError] = useState<number | null>(null);
   const content = unwrap(message.message);
   const response = content.buttonsResponseMessage || content.templateButtonReplyMessage || content.listResponseMessage || content.interactiveResponseMessage ||
     (["buttonsResponseMessage", "templateButtonReplyMessage", "listResponseMessage", "interactiveResponseMessage"].includes(message.messageType) ? content : null);
@@ -90,12 +91,13 @@ export function ChatInteractiveMessage({ message }: { message: Message }) {
           </div>;
         }
         return <div key={index} className="space-y-1">
-          {copyCode && <textarea readOnly aria-label="Código para copiar" value={copyCode} onFocus={(event) => event.target.select()} className="h-20 w-full resize-none rounded-md border bg-background p-2 text-xs break-all" />}
+          {copyCode && copyError === index && <textarea readOnly aria-label="Código para copiar" value={copyCode} onFocus={(event) => event.target.select()} className="h-20 w-full resize-none rounded-md border bg-background p-2 text-xs break-all" />}
           {copyCode ? <button type="button" className="w-full rounded-md border px-3 py-2 text-center text-sm font-medium hover:bg-muted" onClick={async () => {
-            try { await navigator.clipboard.writeText(copyCode); setCopied(true); } catch { setCopied(false); }
-          }}>{copied ? "Código copiado" : label}</button>
+            try { await navigator.clipboard.writeText(copyCode); setCopied(index); setCopyError(null); } catch { setCopied(null); setCopyError(index); }
+          }}>{copied === index ? "Código copiado" : label}</button>
             : url ? <a className="block rounded-md border px-3 py-2 text-center text-sm font-medium hover:bg-muted" href={url} target="_blank" rel="noopener noreferrer">{label}</a>
               : <div className="rounded-md border px-3 py-2 text-center text-sm opacity-80">{label}</div>}
+          {copyCode && copyError === index && <p role="status" className="text-xs">Não foi possível copiar automaticamente. Selecione o código acima e copie manualmente.</p>}
         </div>;
       })}
     </div>;

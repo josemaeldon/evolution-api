@@ -220,7 +220,10 @@ export async function createSicoobCharge(
       number,
       title: 'Cobrança Pix Sicoob',
       description: [`Valor: R$ ${amount.replace('.', ',')}`, description].filter(Boolean).join('\n'),
-      buttons: [{ type: 'url', displayText: 'Abrir e Pagar', url: paymentUrl }],
+      buttons: [
+        { type: 'copy', displayText: 'Copiar código Pix', copyCode: code },
+        { type: 'url', displayText: 'Abrir e Pagar', url: paymentUrl },
+      ],
     },
   );
   return { id, txid, paymentUrl, amount };

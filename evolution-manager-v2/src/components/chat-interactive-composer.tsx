@@ -241,7 +241,7 @@ export function ChatInteractiveComposer({ instanceName, token, integration, remo
             <>
               <Input aria-label="Valor da cobrança Pix" placeholder="Valor em reais (ex.: 25,00)" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} />
               <Input type="email" aria-label="E-mail do pagador" placeholder="E-mail do pagador (Stripe/Mercado Pago)" value={payerEmail} onChange={e=>setPayerEmail(e.target.value)} />
-              <p className="text-xs text-muted-foreground">O contato receberá um link Pix do provedor padrão. Stripe e Mercado Pago exigem o e-mail do pagador.</p>
+              <p className="text-xs text-muted-foreground">O contato receberá um botão para copiar o código Pix e um link de pagamento do provedor padrão. Stripe e Mercado Pago exigem o e-mail do pagador.</p>
             </>
           )}
           {kind !== "flow" && kind !== "sicoob" && kind !== "form" && kind !== "portal" && (
