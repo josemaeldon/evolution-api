@@ -4,9 +4,31 @@ export const diagnosticCases = {
   url: ['url'], copy: ['copy'], copy_url: ['copy', 'url'], url_copy: ['url', 'copy'],
 } as const;
 export type DiagnosticCase = keyof typeof diagnosticCases;
+export const diagnosticOptions = {
+  wireType: ['text', 'media'],
+  mediaType: ['none', 'native_flow'],
+  addressMode: ['pn', 'lid'],
+  flowName: ['mixed', 'cta_copy', 'cta_url'],
+  flowVersion: [1, 2, 3],
+  copyPayload: ['dummy', 'emv'],
+  biz: ['on', 'off'],
+} as const;
+export type DiagnosticOptions = { [K in keyof typeof diagnosticOptions]: typeof diagnosticOptions[K][number] };
+export const diagnosticDefaults: DiagnosticOptions = { wireType: 'text', mediaType: 'none', addressMode: 'pn', flowName: 'mixed', flowVersion: 1, copyPayload: 'dummy', biz: 'on' };
+export function parseDiagnosticOptions(input: unknown): DiagnosticOptions | undefined {
+  if (input === undefined) return { ...diagnosticDefaults };
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return;
+  const candidate = { ...diagnosticDefaults, ...input };
+  if (Object.keys(candidate).some(key => !Object.prototype.hasOwnProperty.call(diagnosticOptions, key))) return;
+  for (const [key, values] of Object.entries(diagnosticOptions)) {
+    if (!(values as readonly unknown[]).includes(candidate[key])) return;
+  }
+  return candidate;
+}
 type Trace = { kind: string; at: number; type?: string; error?: string };
 type Run = {
   id: string; instanceId: string; scenario: DiagnosticCase; envelope: 'wrapped' | 'direct';
+  options: DiagnosticOptions;
   createdAt: number; messageId?: string; addressing?: string; events: Trace[];
 };
 const runs = new Map<string, Run>();
@@ -19,10 +41,10 @@ function remove(run: Run) {
 function prune() {
   for (const run of runs.values()) if (Date.now() - run.createdAt > ttl) remove(run);
 }
-export function startDiagnostic(instanceId: string, scenario: DiagnosticCase, envelope: Run['envelope']) {
+export function startDiagnostic(instanceId: string, scenario: DiagnosticCase, envelope: Run['envelope'], options: DiagnosticOptions = diagnosticDefaults) {
   prune();
   if (runs.size >= 1000 || [...runs.values()].filter(r => r.instanceId === instanceId && Date.now() - r.createdAt < 60000).length >= 8) return undefined;
-  const run: Run = { id: randomUUID(), instanceId, scenario, envelope, createdAt: Date.now(), events: [] };
+  const run: Run = { id: randomUUID(), instanceId, scenario, envelope, options: { ...options }, createdAt: Date.now(), events: [] };
   runs.set(run.id, run);
   return run;
 }
