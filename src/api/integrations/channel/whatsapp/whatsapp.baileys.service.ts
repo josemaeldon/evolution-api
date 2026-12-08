@@ -3801,9 +3801,8 @@ export class BaileysStartupService extends ChannelStartupService {
     };
 
     const fallbackText = buttonFallbackText(data);
-    let interactiveResult: Awaited<ReturnType<typeof this.sendMessageWithTyping>>;
     try {
-      interactiveResult = await this.sendMessageWithTyping(data.number, message, {
+      return await this.sendMessageWithTyping(data.number, message, {
         delay: data?.delay,
         presence: 'composing',
         quoted: data?.quoted,
@@ -3813,13 +3812,9 @@ export class BaileysStartupService extends ChannelStartupService {
     } catch (error) {
       if (!fallbackText) throw error;
       this.logger.warn(`Copy button could not be sent as an interactive message: ${error}`);
+      // Only send plain text when the interactive send actually fails.
+      return await this.textMessage({ ...data, text: fallbackText, delay: 0 });
     }
-
-    if (!fallbackText) return interactiveResult;
-
-    // Native-flow copy buttons are not rendered by every WhatsApp client.
-    // Send the same code as ordinary text so it remains visible and selectable everywhere.
-    return await this.textMessage({ ...data, text: fallbackText, delay: 0 });
   }
 
   public async locationMessage(data: SendLocationDto) {

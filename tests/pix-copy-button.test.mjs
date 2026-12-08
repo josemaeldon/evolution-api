@@ -12,6 +12,7 @@ test('PIX copy code and payment URL remain intact in the same message', async ()
   const service = Object.create(BaileysStartupService.prototype);
   service.mapType = new Map([['copy', 'cta_copy'], ['url', 'cta_url']]);
   service.sendMessageWithTyping = async (_number, message) => message;
+  service.textMessage = async () => { assert.fail('Successful interactive send must not send a text fallback'); };
 
   const code = createPixCharge({
     key: '123e4567-e12b-12d1-a456-426655440000',
@@ -33,4 +34,18 @@ test('PIX copy code and payment URL remain intact in the same message', async ()
   assert.deepEqual(buttons.map((button) => button.name), ['cta_copy', 'cta_url']);
   assert.equal(JSON.parse(buttons[0].buttonParamsJson).copy_code, code);
   assert.equal(JSON.parse(buttons[1].buttonParamsJson).url, url);
+});
+
+ test('copy button uses plain text only if interactive sending fails', async () => {
+  const service = Object.create(BaileysStartupService.prototype);
+  service.mapType = new Map([['copy', 'cta_copy']]);
+  Object.defineProperty(service, 'logger', { value: { warn() {} } });
+  service.sendMessageWithTyping = async () => { throw new Error('send failed'); };
+  service.textMessage = async (data) => data.text;
+  const result = await service.buttonMessage({
+    number: '5511888888888',
+    title: 'Pague com Pix',
+    buttons: [{ type: 'copy', displayText: 'Copiar código Pix', copyCode: 'test-code' }],
+  });
+  assert.match(result, /test-code/);
 });
