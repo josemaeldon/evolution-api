@@ -2457,6 +2457,7 @@ export class BaileysStartupService extends ChannelStartupService {
           addressing: sender.endsWith('@lid') ? 'lid' : sender.endsWith('@s.whatsapp.net') ? 'pn' : 'other',
           senderHasLid: Boolean(this.client.user?.lid),
           envelope: message.viewOnceMessage ? 'viewOnce' : 'direct',
+          flowParams: process.env.PIX_WHATSAPP_FORMAT === 'structured' ? 'structured-configured' : 'baseline',
         }));
       }
       // Retain Baileys' generated key for native copy messages: participant is not the recipient in a direct chat.
@@ -3819,6 +3820,19 @@ export class BaileysStartupService extends ChannelStartupService {
         },
       },
     };
+
+    // Opt-in compatibility experiment: keep the iOS-confirmed envelope and relay nodes unchanged.
+    // Only alter the two-button native-flow parameters, so results can be compared independently.
+    if (hasCopyButton && process.env.PIX_WHATSAPP_FORMAT === 'structured' &&
+      buttons.length === 2 && buttons.some((button) => button.name === 'cta_url')) {
+      message.interactiveMessage.nativeFlowMessage.messageParamsJson = JSON.stringify({
+        bottom_sheet: { in_thread_buttons_limit: 2, list_title: 'Opções de pagamento', button_title: 'Ver opções' },
+      });
+      for (const [index, button] of buttons.entries()) {
+        const params = JSON.parse(button.buttonParamsJson);
+        button.buttonParamsJson = JSON.stringify({ ...params, id: button.name + '_' + index });
+      }
+    }
 
     const fallbackText = buttonFallbackText(data);
     const outgoingMessage: proto.IMessage = hasCopyButton

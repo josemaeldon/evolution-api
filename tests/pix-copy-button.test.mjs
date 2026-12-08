@@ -49,3 +49,33 @@ test('PIX copy code and payment URL remain intact in the same message', async ()
   });
   assert.match(result, /test-code/);
 });
+
+test('structured mode retains the envelope and both exact payment actions', async () => {
+  const previous = process.env.PIX_WHATSAPP_FORMAT;
+  process.env.PIX_WHATSAPP_FORMAT = 'structured';
+  try {
+    const service = Object.create(BaileysStartupService.prototype);
+    service.mapType = new Map([['copy', 'cta_copy'], ['url', 'cta_url']]);
+    let sends = 0;
+    service.sendMessageWithTyping = async (_number, message) => { sends++; return message; };
+    service.textMessage = async () => assert.fail('No duplicate send');
+    const code = '000201-test-code';
+    const url = 'https://example.com/pay';
+    const message = await service.buttonMessage({
+      number: '5511888888888', title: 'Personalizado',
+      buttons: [{ type: 'copy', displayText: 'Copiar código Pix', copyCode: code },
+        { type: 'url', displayText: 'Abrir e Pagar', url }],
+    });
+    const decoded = proto.Message.decode(proto.Message.encode(message).finish());
+    const flow = decoded.viewOnceMessage.message.interactiveMessage.nativeFlowMessage;
+    assert.equal(JSON.parse(flow.messageParamsJson).bottom_sheet.in_thread_buttons_limit, 2);
+    assert.deepEqual(flow.buttons.map(b => b.name), ['cta_copy', 'cta_url']);
+    assert.equal(JSON.parse(flow.buttons[0].buttonParamsJson).copy_code, code);
+    assert.equal(JSON.parse(flow.buttons[1].buttonParamsJson).url, url);
+    assert.notEqual(JSON.parse(flow.buttons[0].buttonParamsJson).id, JSON.parse(flow.buttons[1].buttonParamsJson).id);
+    assert.equal(sends, 1);
+  } finally {
+    if (previous === undefined) delete process.env.PIX_WHATSAPP_FORMAT;
+    else process.env.PIX_WHATSAPP_FORMAT = previous;
+  }
+});
