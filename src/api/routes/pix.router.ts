@@ -1,3 +1,5 @@
+import { sendMessageController } from '@api/server.module';
+import { addDiagnosticEvent, diagnosticCases, diagnosticTitle, getDiagnostic, startDiagnostic, type DiagnosticCase } from '@utils/interactive-diagnostics';
 import { createExternalCharge, externalProviders, testExternal } from '@api/services/external-pix.service';
 import type { PrismaRepository } from '@api/repository/repository.service';
 import { getManagerPrincipal } from '@api/services/manager-saas.service';
@@ -46,6 +48,34 @@ export class PixRouter {
       if (!instance) throw new SicoobError('Instância não encontrada',404);
       return instance;
     };
+    this.router.post('/diagnostics/:instanceName', auth, asyncRoute(async (req, res) => {
+      const instance = await adminInstance(req);
+      if (instance.integration !== 'WHATSAPP-BAILEYS') throw new SicoobError('Diagnóstico disponível apenas para Baileys');
+      const { number, scenario, envelope } = req.body || {};
+      if (typeof number !== 'string' || !/^\d{8,15}$/.test(number) ||
+          typeof scenario !== 'string' || !Object.prototype.hasOwnProperty.call(diagnosticCases, scenario) ||
+          !['wrapped', 'direct'].includes(envelope)) throw new SicoobError('Dados do teste inválidos');
+      const run = startDiagnostic(instance.id, scenario as DiagnosticCase, envelope);
+      if (!run) throw new SicoobError('Limite de testes atingido. Tente novamente mais tarde.', 429);
+      try {
+        await sendMessageController.sendButtons({ instanceName: instance.name }, {
+          number, title: diagnosticTitle(run.id), description: 'TESTE TÉCNICO — não é uma cobrança. Não realize pagamentos.',
+          diagnosticId: run.id,
+          buttons: diagnosticCases[scenario as DiagnosticCase].map(type => type === 'copy'
+            ? { type: 'copy' as const, displayText: 'Copiar código de teste', copyCode: 'CLOUDBR-TESTE-SEM-VALOR' }
+            : { type: 'url' as const, displayText: 'Abrir link de teste', url: 'https://example.com/' }),
+        });
+      } catch {
+        addDiagnosticEvent(run, 'send-error');
+      }
+      res.json(run);
+    }));
+    this.router.get('/diagnostics/:instanceName/:runId', auth, asyncRoute(async (req, res) => {
+      const instance = await adminInstance(req);
+      const run = getDiagnostic(instance.id, req.params.runId);
+      if (!run) throw new SicoobError('Teste expirado ou não encontrado', 404);
+      res.json(run);
+    }));
     this.router.get('/providers/:instanceName',auth,asyncRoute(async(req,res)=>{
       const instance=await adminInstance(req);
       const preference=await this.repository.pixProviderPreference.findUnique({where:{instanceId:instance.id}});

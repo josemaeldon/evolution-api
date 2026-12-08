@@ -124,6 +124,8 @@ export class Button {
 }
 
 export class SendButtonsDto extends Metadata {
+  /** Internal diagnostic run; validated against the instance registry. */
+  diagnosticId?: string;
   thumbnailUrl?: string;
   title: string;
   description?: string;

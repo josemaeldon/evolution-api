@@ -84,6 +84,7 @@ import { Boom } from '@hapi/boom';
 import { createId as cuid } from '@paralleldrive/cuid2';
 import { Instance, Message } from '@prisma/client';
 import { buttonFallbackText } from '@utils/buttonFallbackText';
+import { bindDiagnostic, diagnosticFromBody, diagnosticTitle, getDiagnostic, traceDiagnostic } from '@utils/interactive-diagnostics';
 import { createJid } from '@utils/createJid';
 import { fetchLatestWaWebVersion } from '@utils/fetchLatestWaWebVersion';
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
@@ -825,9 +826,11 @@ export class BaileysStartupService extends ChannelStartupService {
       this.sendDataWebhook(Events.CALL, payload, true, ['websocket']);
     });
 
-    if (process.env.WHATSAPP_INTERACTIVE_DIAGNOSTICS === 'true') {
+    {
       const logReceipt = (kind: string, packet: BinaryNode) => {
         const attrs = packet.attrs;
+        traceDiagnostic(this.instanceId, attrs.id, kind, attrs.type, attrs.error);
+        if (process.env.WHATSAPP_INTERACTIVE_DIAGNOSTICS !== 'true') return;
         this.logger.info(JSON.stringify({ event: 'whatsapp-delivery', kind, id: attrs.id, type: attrs.type, error: attrs.error,
           fromKind: attrs.from?.endsWith('@lid') ? 'lid' : attrs.from?.endsWith('@s.whatsapp.net') ? 'pn' : 'other',
           deviceReceipt: Boolean(attrs.participant), count: attrs.count }));
@@ -1824,6 +1827,7 @@ export class BaileysStartupService extends ChannelStartupService {
       for await (const { key: incomingKey, update } of args) {
         try {
           if (!incomingKey.id) continue;
+          if (update.status !== undefined) traceDiagnostic(this.instanceId, incomingKey.id, 'status', status[update.status] ?? String(update.status));
           // Batched device receipts may omit the remote JID. Recover only from the
           // original message in this instance, never from another receipt or tenant.
           let key = { ...incomingKey };
@@ -2468,6 +2472,8 @@ export class BaileysStartupService extends ChannelStartupService {
         quoted,
         ephemeralExpiration,
       });
+      const diagnostic = diagnosticFromBody(this.instanceId, interactiveMessage?.body?.text);
+      if (diagnostic && m.key.id) bindDiagnostic(diagnostic, m.key.id, sender.endsWith('@lid') ? 'lid' : sender.endsWith('@s.whatsapp.net') ? 'pn' : 'other');
       const id = await this.client.relayMessage(sender, m.message, {
         messageId: m.key.id,
         additionalNodes: message.listMessage
@@ -3765,6 +3771,8 @@ export class BaileysStartupService extends ChannelStartupService {
 
     const hasReplyButtons = data.buttons.some((btn) => btn.type === 'reply');
     const hasCopyButton = data.buttons.some((btn) => btn.type === 'copy');
+    const diagnostic = data.diagnosticId ? getDiagnostic(this.instanceId, data.diagnosticId) : undefined;
+    if (data.diagnosticId && (!diagnostic || diagnostic.messageId || data.title !== diagnosticTitle(diagnostic.id))) throw new BadRequestException('Teste inválido');
 
     const hasPixButton = data.buttons.some((btn) => btn.type === 'pix');
 
@@ -3841,15 +3849,15 @@ export class BaileysStartupService extends ChannelStartupService {
         })(),
         nativeFlowMessage: {
           buttons: buttons,
-          messageParamsJson: hasCopyButton ? '{}' : JSON.stringify({ from: 'api', templateId: v4() }),
-          messageVersion: hasCopyButton ? 1 : undefined,
+          messageParamsJson: hasCopyButton || diagnostic ? '{}' : JSON.stringify({ from: 'api', templateId: v4() }),
+          messageVersion: hasCopyButton || diagnostic ? 1 : undefined,
         },
       },
     };
 
     // Opt-in compatibility experiment: keep the iOS-confirmed envelope and relay nodes unchanged.
     // Only alter the two-button native-flow parameters, so results can be compared independently.
-    if (hasCopyButton && process.env.PIX_WHATSAPP_FORMAT === 'structured' &&
+    if (!diagnostic && hasCopyButton && process.env.PIX_WHATSAPP_FORMAT === 'structured' &&
       buttons.length === 2 && buttons.some((button) => button.name === 'cta_url')) {
       message.interactiveMessage.nativeFlowMessage.messageParamsJson = JSON.stringify({
         bottom_sheet: { in_thread_buttons_limit: 2, list_title: 'Opções de pagamento', button_title: 'Ver opções' },
@@ -3863,7 +3871,7 @@ export class BaileysStartupService extends ChannelStartupService {
     // Experimental action name observed in the Android native-flow registry.
     // The parameter schema and mixed-flow eligibility are not publicly established.
     // Keep the existing copy parameters intact and change only the action name.
-    if (hasCopyButton && process.env.PIX_WHATSAPP_FORMAT === 'pix-native' &&
+    if (!diagnostic && hasCopyButton && process.env.PIX_WHATSAPP_FORMAT === 'pix-native' &&
       buttons.length === 2 && buttons.some((button) => button.name === 'cta_url')) {
       for (const button of buttons) {
         if (button.name === 'cta_copy') button.name = 'cta_pix_code_copy';
@@ -3871,7 +3879,7 @@ export class BaileysStartupService extends ChannelStartupService {
     }
 
     const fallbackText = buttonFallbackText(data);
-    const outgoingMessage: proto.IMessage = hasCopyButton
+    const outgoingMessage: proto.IMessage = (diagnostic ? diagnostic.envelope === 'wrapped' : hasCopyButton)
       ? { viewOnceMessage: { message: { messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 }, ...message } } }
       : message;
     try {
@@ -3883,7 +3891,7 @@ export class BaileysStartupService extends ChannelStartupService {
         mentioned: data?.mentioned,
       });
     } catch (error) {
-      if (!fallbackText) throw error;
+      if (diagnostic || !fallbackText) throw error;
       this.logger.warn(`Copy button could not be sent as an interactive message: ${error}`);
       // Only send plain text when the interactive send actually fails.
       return await this.textMessage({ ...data, text: fallbackText, delay: 0 });
