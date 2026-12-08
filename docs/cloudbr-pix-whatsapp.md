@@ -159,3 +159,9 @@ The operator reported the review_and_pay candidate (34f90fc) showed an order car
 ### Direct text-only native flow candidate
 
 Following the rejected order-card experiment, use the direct interactiveMessage form for copy-button messages without media by default: no viewOnce wrapper, no header, omit empty footer, messageParamsJson empty string, messageVersion 1. The biz node uses current epoch seconds and quality_control, without bot. Reference: https://github.com/mrifqidaffaaditya/WA-AKG/issues/112 and fix f2d5e4c. That report shows text-only CTA combinations working on phone and Web, but it is not a test of CloudBR. Set PIX_WHATSAPP_FORMAT=legacy to restore the previously iOS-confirmed wrapped flow. Enable WHATSAPP_INTERACTIVE_DIAGNOSTICS=true to log message ACK and receipt IDs, types and errors without message payloads or JIDs; correlate with the sent ID. A receipt does not guarantee visual rendering. No automatic second message. Both recipient platforms and Web still need validation.
+
+### Direct native-flow candidate rejected
+
+The operator reported c2df090 did not appear on either iOS or Android. Restore the exact outgoing protocol at 1b91cfb (previous iOS-confirmed baseline) and retain opt-in passive diagnostics only, including the original generated message ID and button types for correlation with ACK and receipt logs. Do not change wire metadata again without actual evidence. Android/Web unresolved; iOS recovery must be retested. No fallback duplication, no new dependency patch, no banking changes.
+
+To diagnose, deploy the restored build with WHATSAPP_INTERACTIVE_DIAGNOSTICS=true, send a single low-value test charge, and collect lines containing whatsapp-delivery from the Evolution API service logs. Compare interactive-relay IDs with ack and receipt IDs. Missing receipt, negative ACK and delivery receipt without UI rendering are distinct outcomes. Do not assume receipt proves rendering. Disable diagnostics after testing.
