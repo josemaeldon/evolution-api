@@ -2421,10 +2421,7 @@ export class BaileysStartupService extends ChannelStartupService {
     if (messageId) option.messageId = messageId;
 
     if (message['viewOnceMessage'] || message['interactiveMessage'] || message['listMessage']) {
-      const interactiveMessage = normalizeMessageContent(message)?.interactiveMessage;
-      const hasCopyButton = interactiveMessage?.nativeFlowMessage?.buttons?.some(
-        (button: proto.Message.InteractiveMessage.NativeFlowMessage.INativeFlowButton) => button.name === 'cta_copy',
-      ) === true;
+      const interactiveMessage = message.interactiveMessage ?? message.viewOnceMessage?.message?.interactiveMessage;
       const m = generateWAMessageFromContent(sender, message, {
         timestamp: new Date(),
         userJid: this.instance.wuid,
@@ -2434,11 +2431,10 @@ export class BaileysStartupService extends ChannelStartupService {
       });
       const id = await this.client.relayMessage(sender, m.message, {
         messageId: m.key.id,
-        ...(interactiveMessage ? { useUserDevicesCache: false } : {}),
         additionalNodes: message.listMessage
           ? this.listRelayNodes()
           : interactiveMessage
-            ? this.interactiveRelayNodes(hasCopyButton && !isJidGroup(sender), hasCopyButton)
+            ? this.interactiveRelayNodes()
             : undefined,
       });
       m.key = { id, remoteJid: sender, participant: isPnUser(sender) ? sender : undefined, fromMe: true };
@@ -2564,11 +2560,12 @@ export class BaileysStartupService extends ChannelStartupService {
     );
   }
 
-  private interactiveRelayNodes(includeBotNode = false, includeQualityControl = false): BinaryNode[] {
+  private interactiveRelayNodes(includeBotNode = false): BinaryNode[] {
     return [
+      ...(includeBotNode ? [{ tag: 'bot', attrs: { biz_bot: '1' } } as BinaryNode] : []),
       {
         tag: 'biz',
-        attrs: includeBotNode || includeQualityControl
+        attrs: includeBotNode
           ? {
               actual_actors: '2',
               host_storage: '2',
@@ -2581,10 +2578,9 @@ export class BaileysStartupService extends ChannelStartupService {
             attrs: { type: 'native_flow', v: '1' },
             content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }],
           },
-          ...(includeBotNode || includeQualityControl ? [{ tag: 'quality_control', attrs: { source_type: 'third_party' } } as BinaryNode] : []),
+          ...(includeBotNode ? [{ tag: 'quality_control', attrs: { source_type: 'third_party' } } as BinaryNode] : []),
         ],
       },
-      ...(includeBotNode ? [{ tag: 'bot', attrs: { biz_bot: '1' } } as BinaryNode] : []),
     ];
   }
 
@@ -3784,7 +3780,7 @@ export class BaileysStartupService extends ChannelStartupService {
             return t;
           })(),
         },
-        footer: data?.footer ? { text: data.footer } : undefined,
+        footer: { text: data?.footer },
         header: (() => {
           if (generate?.message?.imageMessage) {
             return {
@@ -3792,7 +3788,6 @@ export class BaileysStartupService extends ChannelStartupService {
               imageMessage: generate.message.imageMessage,
             };
           }
-          return hasCopyButton ? { hasMediaAttachment: false } : undefined;
         })(),
         nativeFlowMessage: {
           buttons: buttons,

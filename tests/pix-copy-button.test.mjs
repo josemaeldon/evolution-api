@@ -30,11 +30,7 @@ test('PIX copy code and payment URL remain intact in the same message', async ()
     ],
   });
   const decoded = proto.Message.decode(proto.Message.encode(message).finish());
-  const wrapped = decoded.viewOnceMessage.message;
-  assert.equal(wrapped.messageContextInfo.deviceListMetadataVersion, 2);
-  assert.equal(wrapped.interactiveMessage.header.hasMediaAttachment, false);
-  assert.equal(wrapped.interactiveMessage.nativeFlowMessage.messageVersion, 1);
-  const buttons = wrapped.interactiveMessage.nativeFlowMessage.buttons;
+  const buttons = decoded.viewOnceMessage.message.interactiveMessage.nativeFlowMessage.buttons;
   assert.deepEqual(buttons.map((button) => button.name), ['cta_copy', 'cta_url']);
   assert.equal(JSON.parse(buttons[0].buttonParamsJson).copy_code, code);
   assert.equal(JSON.parse(buttons[1].buttonParamsJson).url, url);
@@ -52,25 +48,4 @@ test('PIX copy code and payment URL remain intact in the same message', async ()
     buttons: [{ type: 'copy', displayText: 'Copiar código Pix', copyCode: 'test-code' }],
   });
   assert.match(result, /test-code/);
-});
-
- test('copy relay includes quality control without the bot node', () => {
-  const service = Object.create(BaileysStartupService.prototype);
-  const nodes = service.interactiveRelayNodes(false, true);
-  assert.equal(nodes.length, 1);
-  assert.equal(nodes[0].tag, 'biz');
-  assert.equal(nodes[0].attrs.actual_actors, '2');
-  assert.equal(nodes[0].attrs.host_storage, '2');
-  assert.deepEqual(nodes[0].content[1], { tag: 'quality_control', attrs: { source_type: 'third_party' } });
-  assert.equal(service.interactiveRelayNodes()[0].content.length, 1);
-});
-
-test('private copy relay puts complete biz metadata before bot node', () => {
-  const service = Object.create(BaileysStartupService.prototype);
-  const nodes = service.interactiveRelayNodes(true, true);
-  assert.deepEqual(nodes.map(node => node.tag), ['biz', 'bot']);
-  assert.equal(nodes[0].attrs.actual_actors, '2');
-  assert.equal(nodes[0].attrs.host_storage, '2');
-  assert.match(nodes[0].attrs.privacy_mode_ts, /^\d+$/);
-  assert.deepEqual(nodes[1].attrs, { biz_bot: '1' });
 });
