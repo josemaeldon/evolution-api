@@ -68,7 +68,10 @@ export function ChatInteractiveComposer({ instanceName, token, integration, remo
   const [items, setItems] = useState<string[]>(["", ""]);
   const [flowId, setFlowId] = useState("");
   const [screenId, setScreenId] = useState("");
+  // Store integer cents as digits; format only for display and serialize without grouping.
   const [amount, setAmount] = useState("");
+  const formattedAmount = amount ? (Number(amount) / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) : "";
+  const apiAmount = amount ? (Number(amount) / 100).toFixed(2) : "";
   const [payerEmail, setPayerEmail] = useState("");
   const [selectableCount, setSelectableCount] = useState(1);
   const [sending, setSending] = useState(false);
@@ -87,7 +90,7 @@ export function ChatInteractiveComposer({ instanceName, token, integration, remo
       : kind === "flow"
         ? Boolean(flowId.trim() && body.trim() && cta.trim())
         : kind === "sicoob"
-          ? Boolean(/^\d{1,8}[.,]\d{2}$/.test(amount.trim()) && Number(amount.replace(",", ".")) > 0 && body.length <= 140 && title.trim().length > 0 && title.trim().length <= 60)
+          ? Boolean(/^\d{1,8}\.\d{2}$/.test(apiAmount) && Number(apiAmount) > 0 && body.length <= 140 && title.trim().length > 0 && title.trim().length <= 60)
           : kind === "poll"
             ? Boolean(title.trim() && entries.length >= 2 && selectableCount >= 1 && selectableCount <= entries.length)
             : kind === "list"
@@ -105,7 +108,7 @@ export function ChatInteractiveComposer({ instanceName, token, integration, remo
     const number = remoteJid.split("@")[0];
     try {
       if (kind === "sicoob") {
-        await api.post(`/pix/create-sicoob/${instanceName}`, { remoteJid, title: title.trim(), amount: amount.trim().replace(",", "."), description: body.trim(), payerEmail: payerEmail.trim() }, { headers: { apikey: token } });
+        await api.post(`/pix/create-sicoob/${instanceName}`, { remoteJid, title: title.trim(), amount: apiAmount, description: body.trim(), payerEmail: payerEmail.trim() }, { headers: { apikey: token } });
         pendingRequestRef.current = null;
         await Promise.all([queryClient.invalidateQueries({ queryKey: ["chats", "findMessages"] }), queryClient.invalidateQueries({ queryKey: ["chats", "findChats"] })]);
         setOpen(false);
@@ -240,7 +243,10 @@ export function ChatInteractiveComposer({ instanceName, token, integration, remo
           {(kind === "list" || kind === "flow" || kind === "portal") && <Input aria-label="Texto do botão" placeholder="Texto do botão" maxLength={20} value={cta} onChange={(event) => setCta(event.target.value)} />}
           {kind === "sicoob" && (
             <>
-              <Input aria-label="Valor da cobrança Pix" placeholder="Valor em reais (ex.: 25,00)" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} />
+              <Input aria-label="Valor da cobrança Pix" placeholder="R$ 0,00" inputMode="numeric" value={formattedAmount} onChange={(event) => {
+                const digits = event.target.value.replace(/\D/g, "").replace(/^0+(?=\d)/, "");
+                if (digits.length <= 10) setAmount(digits === "0" ? "" : digits);
+              }} />
               <Input type="email" aria-label="E-mail do pagador" placeholder="E-mail do pagador (Stripe/Mercado Pago)" value={payerEmail} onChange={e=>setPayerEmail(e.target.value)} />
               <p className="text-xs text-muted-foreground">O contato receberá um botão para copiar o código Pix e um link de pagamento do provedor padrão. Stripe e Mercado Pago exigem o e-mail do pagador.</p>
             </>
