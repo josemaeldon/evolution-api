@@ -220,6 +220,7 @@ export async function createSicoobCharge(
     {
       number,
       title,
+      pixCharge: { referenceId: id, amount, merchantName: config.merchantName, key: config.pixKey },
       description: [`Valor: R$ ${amount.replace('.', ',')}`, description].filter(Boolean).join('\n'),
       buttons: [
         { type: 'copy', displayText: 'Copiar código Pix', copyCode: code },

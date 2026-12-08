@@ -78,8 +78,11 @@ export function ChatInteractiveMessage({ message }: { message: Message }) {
       {asArray(buttons).map((button: any, index: number) => {
         const params = parse(button.buttonParamsJson);
         const label = params.display_text || button.buttonText?.displayText || button.displayText || `Opção ${index + 1}`;
-        const copyCode = params.copy_code;
-        const url = safeUrl(params.url);
+        const settings = asArray(params.payment_settings);
+        const dynamicPix = settings.find((setting: any) => setting.type === "pix_dynamic_code")?.pix_dynamic_code;
+        const paymentLink = settings.find((setting: any) => setting.type === "payment_link")?.payment_link;
+        const copyCode = params.copy_code || dynamicPix?.code;
+        const url = safeUrl(params.url || paymentLink?.uri);
         if (button.name === "payment_info") {
           const payment = asArray(params.payment_settings).find((setting: any) => setting.type === "pix_static_code")?.pix_static_code;
           const amount = params.total_amount?.value;
@@ -94,9 +97,10 @@ export function ChatInteractiveMessage({ message }: { message: Message }) {
           {copyCode && copyError === index && <textarea readOnly aria-label="Código para copiar" value={copyCode} onFocus={(event) => event.target.select()} className="h-20 w-full resize-none rounded-md border bg-background p-2 text-xs break-all" />}
           {copyCode ? <button type="button" className="w-full rounded-md border px-3 py-2 text-center text-sm font-medium hover:bg-muted" onClick={async () => {
             try { await navigator.clipboard.writeText(copyCode); setCopied(index); setCopyError(null); } catch { setCopied(null); setCopyError(index); }
-          }}>{copied === index ? "Código copiado" : label}</button>
+          }}>{copied === index ? "Código copiado" : dynamicPix ? "Copiar código Pix" : label}</button>
             : url ? <a className="block rounded-md border px-3 py-2 text-center text-sm font-medium hover:bg-muted" href={url} target="_blank" rel="noopener noreferrer">{label}</a>
               : <div className="rounded-md border px-3 py-2 text-center text-sm opacity-80">{label}</div>}
+          {dynamicPix && url && <a className="block rounded-md border px-3 py-2 text-center text-sm font-medium hover:bg-muted" href={url} target="_blank" rel="noopener noreferrer">Abrir e Pagar</a>}
           {copyCode && copyError === index && <p role="status" className="text-xs">Não foi possível copiar automaticamente. Selecione o código acima e copie manualmente.</p>}
         </div>;
       })}

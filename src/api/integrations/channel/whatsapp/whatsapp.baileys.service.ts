@@ -84,6 +84,7 @@ import { Boom } from '@hapi/boom';
 import { createId as cuid } from '@paralleldrive/cuid2';
 import { Instance, Message } from '@prisma/client';
 import { buttonFallbackText } from '@utils/buttonFallbackText';
+import { buildPixOrderParameters } from '@utils/pix-order';
 import { createJid } from '@utils/createJid';
 import { fetchLatestWaWebVersion } from '@utils/fetchLatestWaWebVersion';
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
@@ -2434,7 +2435,9 @@ export class BaileysStartupService extends ChannelStartupService {
         additionalNodes: message.listMessage
           ? this.listRelayNodes()
           : interactiveMessage
-            ? this.interactiveRelayNodes()
+            ? interactiveMessage.nativeFlowMessage?.buttons?.[0]?.name === 'review_and_pay'
+              ? [{ tag: 'biz', attrs: { native_flow_name: 'order_details' } }]
+              : this.interactiveRelayNodes()
             : undefined,
       });
       m.key = { id, remoteJid: sender, participant: isPnUser(sender) ? sender : undefined, fromMe: true };
@@ -3711,6 +3714,35 @@ export class BaileysStartupService extends ChannelStartupService {
       if (requiredFields[button.type].some((field) => !button[field])) {
         throw new BadRequestException(`Dados incompletos para o botão ${button.type}`);
       }
+    }
+
+    // Use the dedicated payment flow for bank charges only. Keep a reversible legacy mode.
+    if (data.pixCharge && process.env.PIX_WHATSAPP_FORMAT !== 'legacy') {
+      const copy = data.buttons.find((button) => button.type === 'copy');
+      const link = data.buttons.find((button) => button.type === 'url');
+      if (!copy?.copyCode || !link?.url) throw new BadRequestException('Cobrança Pix incompleta');
+      const parameters = buildPixOrderParameters(data.pixCharge, data.title, copy.copyCode, link.url);
+      const message: proto.IMessage = {
+        viewOnceMessage: {
+          message: {
+            messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
+            interactiveMessage: {
+              header: { hasMediaAttachment: false },
+              body: { text: [data.title, data.description].filter(Boolean).join('\n\n') },
+              nativeFlowMessage: {
+                buttons: [{ name: 'review_and_pay', buttonParamsJson: JSON.stringify(parameters) }],
+                messageParamsJson: '{}',
+                messageVersion: 1,
+              },
+            },
+          },
+        },
+      };
+      // No second send: a silent rejection cannot safely trigger an automatic duplicate.
+      return await this.sendMessageWithTyping(data.number, message, {
+        delay: data.delay, presence: 'composing', quoted: data.quoted,
+        mentionsEveryOne: data.mentionsEveryOne, mentioned: data.mentioned,
+      });
     }
 
     const hasReplyButtons = data.buttons.some((btn) => btn.type === 'reply');
