@@ -125,6 +125,7 @@ import makeWASocket, {
   MessageUserReceiptUpdate,
   MiscMessageGenerationOptions,
   normalizeMessageContent,
+  generateMessageIDV2,
   ParticipantAction,
   prepareWAMessageMedia,
   Product,
@@ -827,7 +828,9 @@ export class BaileysStartupService extends ChannelStartupService {
     if (process.env.WHATSAPP_INTERACTIVE_DIAGNOSTICS === 'true') {
       const logReceipt = (kind: string, packet: BinaryNode) => {
         const attrs = packet.attrs;
-        this.logger.info(JSON.stringify({ event: 'whatsapp-delivery', kind, id: attrs.id, type: attrs.type, error: attrs.error }));
+        this.logger.info(JSON.stringify({ event: 'whatsapp-delivery', kind, id: attrs.id, type: attrs.type, error: attrs.error,
+          fromKind: attrs.from?.endsWith('@lid') ? 'lid' : attrs.from?.endsWith('@s.whatsapp.net') ? 'pn' : 'other',
+          deviceReceipt: Boolean(attrs.participant), count: attrs.count }));
       };
       this.client.ws.on('CB:ack,class:message', (packet) => logReceipt('ack', packet));
       this.client.ws.on('CB:receipt', (packet) => logReceipt('receipt', packet));
@@ -2431,10 +2434,11 @@ export class BaileysStartupService extends ChannelStartupService {
 
     if (message['viewOnceMessage'] || message['interactiveMessage'] || message['listMessage']) {
       const interactiveMessage = message.interactiveMessage ?? message.viewOnceMessage?.message?.interactiveMessage;
+      const nativeCopy = interactiveMessage?.nativeFlowMessage?.buttons?.some((button: { name?: string }) => button.name === 'cta_copy');
       const m = generateWAMessageFromContent(sender, message, {
         timestamp: new Date(),
         userJid: this.instance.wuid,
-        messageId,
+        messageId: messageId || (nativeCopy ? generateMessageIDV2(this.client.user?.id || this.instance.wuid) : undefined),
         quoted,
         ephemeralExpiration,
       });
@@ -2450,9 +2454,13 @@ export class BaileysStartupService extends ChannelStartupService {
         this.logger.info(JSON.stringify({
           event: 'whatsapp-delivery', kind: 'interactive-relay', id: m.key.id,
           buttonTypes: interactiveMessage.nativeFlowMessage?.buttons?.map((button: { name?: string }) => button.name),
+          addressing: sender.endsWith('@lid') ? 'lid' : sender.endsWith('@s.whatsapp.net') ? 'pn' : 'other',
+          senderHasLid: Boolean(this.client.user?.lid),
+          envelope: message.viewOnceMessage ? 'viewOnce' : 'direct',
         }));
       }
-      m.key = { id, remoteJid: sender, participant: isPnUser(sender) ? sender : undefined, fromMe: true };
+      // Retain Baileys' generated key for native copy messages: participant is not the recipient in a direct chat.
+      m.key = nativeCopy ? { ...m.key, id } : { id, remoteJid: sender, participant: isPnUser(sender) ? sender : undefined, fromMe: true };
       for (const [key, value] of Object.entries(m)) {
         if (!value || (isArray(value) && value.length) === 0) {
           delete m[key];
