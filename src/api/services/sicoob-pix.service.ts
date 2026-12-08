@@ -163,6 +163,7 @@ export async function createSicoobCharge(
   amount: string,
   description: string,
   baseUrl: string,
+  title = 'Cobrança Pix',
 ) {
   const config = await prismaRepository.sicoobPixConfig.findFirst({ where: { instanceId: instance.id, selected: true } });
   if (!config) throw new SicoobError('Configure a integração Sicoob antes de criar cobranças');
@@ -218,7 +219,7 @@ export async function createSicoobCharge(
     { instanceName: instance.name },
     {
       number,
-      title: 'Cobrança Pix Sicoob',
+      title,
       description: [`Valor: R$ ${amount.replace('.', ',')}`, description].filter(Boolean).join('\n'),
       buttons: [
         { type: 'copy', displayText: 'Copiar código Pix', copyCode: code },

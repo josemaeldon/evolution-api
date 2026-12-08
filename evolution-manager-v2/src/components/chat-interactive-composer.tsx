@@ -87,7 +87,7 @@ export function ChatInteractiveComposer({ instanceName, token, integration, remo
       : kind === "flow"
         ? Boolean(flowId.trim() && body.trim() && cta.trim())
         : kind === "sicoob"
-          ? Boolean(/^\d{1,8}[.,]\d{2}$/.test(amount.trim()) && Number(amount.replace(",", ".")) > 0 && body.length <= 140)
+          ? Boolean(/^\d{1,8}[.,]\d{2}$/.test(amount.trim()) && Number(amount.replace(",", ".")) > 0 && body.length <= 140 && title.trim().length > 0 && title.trim().length <= 60)
           : kind === "poll"
             ? Boolean(title.trim() && entries.length >= 2 && selectableCount >= 1 && selectableCount <= entries.length)
             : kind === "list"
@@ -105,11 +105,12 @@ export function ChatInteractiveComposer({ instanceName, token, integration, remo
     const number = remoteJid.split("@")[0];
     try {
       if (kind === "sicoob") {
-        await api.post(`/pix/create-sicoob/${instanceName}`, { remoteJid, amount: amount.trim().replace(",", "."), description: body.trim(), payerEmail: payerEmail.trim() }, { headers: { apikey: token } });
+        await api.post(`/pix/create-sicoob/${instanceName}`, { remoteJid, title: title.trim(), amount: amount.trim().replace(",", "."), description: body.trim(), payerEmail: payerEmail.trim() }, { headers: { apikey: token } });
         pendingRequestRef.current = null;
         await Promise.all([queryClient.invalidateQueries({ queryKey: ["chats", "findMessages"] }), queryClient.invalidateQueries({ queryKey: ["chats", "findChats"] })]);
         setOpen(false);
         setAmount("");
+        setTitle("");
         setBody("");
         return;
       }
@@ -213,7 +214,7 @@ export function ChatInteractiveComposer({ instanceName, token, integration, remo
           {kind !== "flow" && kind !== "form" && (
             <Input
               aria-label={kind === "poll" ? "Pergunta da enquete" : "Título"}
-              placeholder={kind === "portal" ? "Título opcional (nome do portal)" : kind === "poll" ? "Pergunta da enquete" : "Título"}
+              placeholder={kind === "portal" ? "Título opcional (nome do portal)" : kind === "poll" ? "Pergunta da enquete" : kind === "sicoob" ? "Título da cobrança" : "Título"}
               maxLength={60}
               value={title}
               onChange={(event) => setTitle(event.target.value)}

@@ -309,12 +309,16 @@ export class PixRouter {
         const remoteJid = req.body?.remoteJid;
         const amount = req.body?.amount;
         const description = req.body?.description || '';
+        const rawTitle = req.body?.title;
+        if (rawTitle !== undefined && (typeof rawTitle !== 'string' || !rawTitle.trim() || rawTitle.trim().length > 60 || /[\r\n]/.test(rawTitle)))
+          throw new SicoobError('Informe um título válido de até 60 caracteres');
+        const title = typeof rawTitle === 'string' ? rawTitle.trim() : 'Cobrança Pix';
         if (typeof remoteJid !== 'string' || typeof amount !== 'string' || typeof description !== 'string')
           throw new SicoobError('Dados da cobrança inválidos');
         const baseUrl = configService.get('SERVER').URL || `${req.protocol}://${req.get('host')}`;
         const preference = await this.repository.pixProviderPreference.findUnique({where:{instanceId:instance.id}});
         const provider = preference?.provider || 'sicoob';
-        const result = provider === 'sicoob' ? await createSicoobCharge(instance, remoteJid, amount, description, baseUrl) : await createExternalCharge(instance, provider, remoteJid, amount, description, baseUrl, req.body.payerEmail);
+        const result = provider === 'sicoob' ? await createSicoobCharge(instance, remoteJid, amount, description, baseUrl, title) : await createExternalCharge(instance, provider, remoteJid, amount, description, baseUrl, req.body.payerEmail, title);
         res.status(201).json(result);
       }),
     );

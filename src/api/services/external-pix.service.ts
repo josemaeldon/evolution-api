@@ -12,7 +12,7 @@ function client(account: ExternalPixAccount) {
 export async function testExternal(account: ExternalPixAccount) {
   await client(account).get(account.provider === 'stripe' ? '/account' : '/users/me');
 }
-export async function createExternalCharge(instance: {id:string;name:string}, provider: string, remoteJid:string, amount:string, description:string, baseUrl:string, payerEmail:unknown) {
+export async function createExternalCharge(instance: {id:string;name:string}, provider: string, remoteJid:string, amount:string, description:string, baseUrl:string, payerEmail:unknown, title = 'Cobrança Pix') {
   if (!/^\d{1,8}\.\d{2}$/.test(amount) || Number(amount)<=0 || !/^\d{8,20}@s\.whatsapp\.net$/.test(remoteJid) || description.length>140) throw new SicoobError('Dados da cobrança inválidos');
   if (typeof payerEmail !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payerEmail) || payerEmail.length>254) throw new SicoobError('Informe o e-mail válido do pagador');
   const host = new URL(baseUrl);
@@ -39,7 +39,7 @@ export async function createExternalCharge(instance: {id:string;name:string}, pr
   const paymentUrl = new URL('/manager/payment/'+instance.id+'/'+id,host).toString();
   const charge = {key:'',code,amount,merchantName:account.merchantName,merchantCity:'',description,txid,expiresAt};
   await prismaRepository.pixPaymentLink.create({data:{id,instanceId:instance.id,provider,accountId:account.id,txid,remoteJid,charge}});
-  await sendMessageController.sendButtons({instanceName:instance.name},{number:remoteJid.split('@')[0],title:'Cobrança Pix '+externalLabel(provider),description:['Valor: R$ '+amount.replace('.',','),description].filter(Boolean).join('\n'),buttons:[{type:'copy',displayText:'Copiar código Pix',copyCode:code},{type:'url',displayText:'Abrir e Pagar',url:paymentUrl}]});
+  await sendMessageController.sendButtons({instanceName:instance.name},{number:remoteJid.split('@')[0],title,description:['Valor: R$ '+amount.replace('.',','),description].filter(Boolean).join('\n'),buttons:[{type:'copy',displayText:'Copiar código Pix',copyCode:code},{type:'url',displayText:'Abrir e Pagar',url:paymentUrl}]});
   return {id,txid,paymentUrl,amount};
 }
 export async function reconcileExternal(payment: PixPaymentLink) {
