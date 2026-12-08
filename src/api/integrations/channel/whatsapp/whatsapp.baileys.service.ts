@@ -2434,7 +2434,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
     if (message['viewOnceMessage'] || message['interactiveMessage'] || message['listMessage']) {
       const interactiveMessage = message.interactiveMessage ?? message.viewOnceMessage?.message?.interactiveMessage;
-      const nativeCopy = interactiveMessage?.nativeFlowMessage?.buttons?.some((button: { name?: string }) => button.name === 'cta_copy');
+      const nativeCopy = interactiveMessage?.nativeFlowMessage?.buttons?.some((button: { name?: string }) => ['cta_copy', 'cta_pix_code_copy'].includes(button.name || ''));
       const m = generateWAMessageFromContent(sender, message, {
         timestamp: new Date(),
         userJid: this.instance.wuid,
@@ -2457,7 +2457,7 @@ export class BaileysStartupService extends ChannelStartupService {
           addressing: sender.endsWith('@lid') ? 'lid' : sender.endsWith('@s.whatsapp.net') ? 'pn' : 'other',
           senderHasLid: Boolean(this.client.user?.lid),
           envelope: message.viewOnceMessage ? 'viewOnce' : 'direct',
-          flowParams: process.env.PIX_WHATSAPP_FORMAT === 'structured' ? 'structured-configured' : 'baseline',
+          flowParams: interactiveMessage.nativeFlowMessage?.buttons?.some((button: { name?: string }) => button.name === 'cta_pix_code_copy') ? 'pix-native' : process.env.PIX_WHATSAPP_FORMAT === 'structured' ? 'structured-configured' : 'baseline',
         }));
       }
       // Retain Baileys' generated key for native copy messages: participant is not the recipient in a direct chat.
@@ -3831,6 +3831,16 @@ export class BaileysStartupService extends ChannelStartupService {
       for (const [index, button] of buttons.entries()) {
         const params = JSON.parse(button.buttonParamsJson);
         button.buttonParamsJson = JSON.stringify({ ...params, id: button.name + '_' + index });
+      }
+    }
+
+    // Experimental action name observed in the Android native-flow registry.
+    // The parameter schema and mixed-flow eligibility are not publicly established.
+    // Keep the existing copy parameters intact and change only the action name.
+    if (hasCopyButton && process.env.PIX_WHATSAPP_FORMAT === 'pix-native' &&
+      buttons.length === 2 && buttons.some((button) => button.name === 'cta_url')) {
+      for (const button of buttons) {
+        if (button.name === 'cta_copy') button.name = 'cta_pix_code_copy';
       }
     }
 
