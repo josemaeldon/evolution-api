@@ -824,6 +824,15 @@ export class BaileysStartupService extends ChannelStartupService {
       this.sendDataWebhook(Events.CALL, payload, true, ['websocket']);
     });
 
+    if (process.env.WHATSAPP_INTERACTIVE_DIAGNOSTICS === 'true') {
+      const logReceipt = (kind: string, packet: BinaryNode) => {
+        const attrs = packet.attrs;
+        this.logger.info(JSON.stringify({ event: 'whatsapp-delivery', kind, id: attrs.id, type: attrs.type, error: attrs.error }));
+      };
+      this.client.ws.on('CB:ack,class:message', (packet) => logReceipt('ack', packet));
+      this.client.ws.on('CB:receipt', (packet) => logReceipt('receipt', packet));
+    }
+
     this.phoneNumber = number;
 
     return this.client;
@@ -2422,6 +2431,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
     if (message['viewOnceMessage'] || message['interactiveMessage'] || message['listMessage']) {
       const interactiveMessage = message.interactiveMessage ?? message.viewOnceMessage?.message?.interactiveMessage;
+      const directCopyFlow = !!message.interactiveMessage?.nativeFlowMessage?.buttons?.some((button: { name?: string }) => button.name === 'cta_copy');
       const m = generateWAMessageFromContent(sender, message, {
         timestamp: new Date(),
         userJid: this.instance.wuid,
@@ -2434,7 +2444,7 @@ export class BaileysStartupService extends ChannelStartupService {
         additionalNodes: message.listMessage
           ? this.listRelayNodes()
           : interactiveMessage
-            ? this.interactiveRelayNodes()
+            ? directCopyFlow ? this.directCopyRelayNodes() : this.interactiveRelayNodes()
             : undefined,
       });
       m.key = { id, remoteJid: sender, participant: isPnUser(sender) ? sender : undefined, fromMe: true };
@@ -2558,6 +2568,19 @@ export class BaileysStartupService extends ChannelStartupService {
       message as unknown as AnyMessageContent,
       option as unknown as MiscMessageGenerationOptions,
     );
+  }
+
+  private directCopyRelayNodes(): BinaryNode[] {
+    // Match the text-only native flow reported working in WA-AKG #112.
+    return [{
+      tag: 'biz',
+      attrs: { actual_actors: '2', host_storage: '2', privacy_mode_ts: String(Math.floor(Date.now() / 1000)) },
+      content: [
+        { tag: 'interactive', attrs: { type: 'native_flow', v: '1' },
+          content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }] },
+        { tag: 'quality_control', attrs: { source_type: 'third_party' } },
+      ],
+    }];
   }
 
   private interactiveRelayNodes(includeBotNode = false): BinaryNode[] {
@@ -3798,7 +3821,14 @@ export class BaileysStartupService extends ChannelStartupService {
     };
 
     const fallbackText = buttonFallbackText(data);
-    const outgoingMessage: proto.IMessage = hasCopyButton
+    const directCopyFlow = hasCopyButton && !generate?.message?.imageMessage && process.env.PIX_WHATSAPP_FORMAT !== 'legacy';
+    if (directCopyFlow) {
+      // Text-only direct flow: no view-once envelope, empty header or empty footer.
+      delete message.interactiveMessage.header;
+      if (!data.footer) delete message.interactiveMessage.footer;
+      message.interactiveMessage.nativeFlowMessage.messageParamsJson = '';
+    }
+    const outgoingMessage: proto.IMessage = hasCopyButton && !directCopyFlow
       ? { viewOnceMessage: { message: { messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 }, ...message } } }
       : message;
     try {

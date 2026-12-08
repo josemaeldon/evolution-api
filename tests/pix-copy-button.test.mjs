@@ -30,7 +30,11 @@ test('PIX copy code and payment URL remain intact in the same message', async ()
     ],
   });
   const decoded = proto.Message.decode(proto.Message.encode(message).finish());
-  const buttons = decoded.viewOnceMessage.message.interactiveMessage.nativeFlowMessage.buttons;
+  const interactive = decoded.interactiveMessage;
+  assert.ok(interactive);
+  assert.ok(!decoded.viewOnceMessage);
+  assert.equal(interactive.nativeFlowMessage.messageParamsJson, '');
+  const buttons = interactive.nativeFlowMessage.buttons;
   assert.deepEqual(buttons.map((button) => button.name), ['cta_copy', 'cta_url']);
   assert.equal(JSON.parse(buttons[0].buttonParamsJson).copy_code, code);
   assert.equal(JSON.parse(buttons[1].buttonParamsJson).url, url);
@@ -48,4 +52,13 @@ test('PIX copy code and payment URL remain intact in the same message', async ()
     buttons: [{ type: 'copy', displayText: 'Copiar código Pix', copyCode: 'test-code' }],
   });
   assert.match(result, /test-code/);
+});
+
+test('direct copy flow relay uses current timestamp and no bot node', () => {
+  const service = Object.create(BaileysStartupService.prototype);
+  const nodes = service.directCopyRelayNodes();
+  assert.deepEqual(nodes.map(node => node.tag), ['biz']);
+  assert.ok(Math.abs(Number(nodes[0].attrs.privacy_mode_ts) - Date.now() / 1000) < 5);
+  assert.equal(nodes[0].content[0].content[0].attrs.name, 'mixed');
+  assert.equal(nodes[0].content[1].tag, 'quality_control');
 });
