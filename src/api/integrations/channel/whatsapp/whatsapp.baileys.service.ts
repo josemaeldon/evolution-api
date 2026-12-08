@@ -3798,8 +3798,11 @@ export class BaileysStartupService extends ChannelStartupService {
     };
 
     const fallbackText = buttonFallbackText(data);
+    const outgoingMessage: proto.IMessage = hasCopyButton
+      ? { viewOnceMessage: { message: { messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 }, ...message } } }
+      : message;
     try {
-      return await this.sendMessageWithTyping(data.number, message, {
+      return await this.sendMessageWithTyping(data.number, outgoingMessage, {
         delay: data?.delay,
         presence: 'composing',
         quoted: data?.quoted,

@@ -30,7 +30,7 @@ test('PIX copy code and payment URL remain intact in the same message', async ()
     ],
   });
   const decoded = proto.Message.decode(proto.Message.encode(message).finish());
-  const buttons = decoded.interactiveMessage.nativeFlowMessage.buttons;
+  const buttons = decoded.viewOnceMessage.message.interactiveMessage.nativeFlowMessage.buttons;
   assert.deepEqual(buttons.map((button) => button.name), ['cta_copy', 'cta_url']);
   assert.equal(JSON.parse(buttons[0].buttonParamsJson).copy_code, code);
   assert.equal(JSON.parse(buttons[1].buttonParamsJson).url, url);
