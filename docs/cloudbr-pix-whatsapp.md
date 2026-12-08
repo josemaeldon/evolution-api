@@ -1,0 +1,133 @@
+# CloudBR Chat — validated Pix charges and WhatsApp native buttons
+
+## Baseline and evidence
+
+- Repository: `josemaeldon/evolution-api`, branch `main`.
+- Known working feature baseline: [66907ff](https://github.com/josemaeldon/evolution-api/commit/66907ff2022b052fedd489ee0b1cb87c67909d0d).
+- Validation date: 2026-12-08. The operator confirmed native copy and URL buttons in a real receiving WhatsApp screenshot (Sicoob), then confirmed the single-message/custom-title experience and BRL amount mask in follow-up messages. No independent automated run, cross-platform certification, or live Stripe/Mercado Pago receipt is established by this evidence.
+- Baileys dependency at baseline: `7.0.0-rc14`. This is a non-official WhatsApp Web integration; revalidate after dependency or protocol changes.
+
+## 1. Functional contract
+
+The chat sends a charge through the configured provider and selected account (Sicoob, Stripe or Mercado Pago). Preserve instance isolation, authentication, bank credentials, payment identifiers, existing reconciliation and payment-page behavior. The user enters a custom title, a positive BRL amount, and an optional description; email remains part of the external-provider flow as currently implemented. The same charge produces one normal interactive WhatsApp message, with title, value, optional description, then exactly these actions in order:
+
+1. **Copiar código Pix** — copies the complete unmodified EMV payload returned by the provider.
+2. **Abrir e Pagar** — opens the existing HTTPS public payment page, which offers QR Code and copy functionality.
+
+Do not replace a dynamic EMV code with the raw Pix key, reconstruct it, truncate it, change its CRC, or show the long code/link in the normal message body. Do not force a bank name into the title. Do not send a second message proactively. The fallback on an explicit send exception is a separate compatibility behavior; it may contain the code and URL in text.
+
+## 2. Known working Baileys protocol
+
+Source: `src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts`, methods `buttonMessage`, `toJSONString`, `sendMessage`, `interactiveRelayNodes`.
+
+The provider services call `sendMessageController.sendButtons` once, with these button definitions (illustrative values):
+
+```ts
+buttons: [
+  { type: 'copy', displayText: 'Copiar código Pix', copyCode: code },
+  { type: 'url', displayText: 'Abrir e Pagar', url: paymentUrl },
+]
+```
+
+The mapper serializes native-flow buttons as `cta_copy` with JSON keys `display_text`, `copy_code`, and `cta_url` with `display_text`, `url`, `merchant_url` (same URL). Keep `messageParamsJson: '{}'` and `messageVersion: 1` for copy-button messages. Preserve the existing body/header/footer construction. The critical envelope in the confirmed combination is:
+
+```ts
+const outgoingMessage: proto.IMessage = hasCopyButton
+  ? {
+      viewOnceMessage: {
+        message: {
+          messageContextInfo: {
+            deviceListMetadata: {},
+            deviceListMetadataVersion: 2,
+          },
+          ...message, // contains interactiveMessage.nativeFlowMessage
+        },
+      },
+    }
+  : message;
+```
+
+Pass this envelope to `sendMessageWithTyping`. In `sendMessage`, recognize both direct and wrapped interactive messages and use `generateWAMessageFromContent` followed by `client.relayMessage` with the generated message ID and `additionalNodes: this.interactiveRelayNodes()`. The validated call does **not** enable the optional bot node. The resulting metadata is:
+
+```ts
+[
+  {
+    tag: 'biz',
+    attrs: {},
+    content: [{
+      tag: 'interactive',
+      attrs: { type: 'native_flow', v: '1' },
+      content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }],
+    }],
+  },
+]
+```
+
+Do not assume any single attribute independently caused the fix: the wrapped message and relay settings were tested as a combination. Do not blindly apply this special envelope to unrelated button types or official Meta API paths.
+
+On successful interactive send, return immediately. Only on an explicit exception, and when `buttonFallbackText(data)` is non-null, log the failure and call `textMessage` with the fallback and delay 0. Otherwise rethrow. No server ACK or local database entry alone proves delivery. A silent drop may not throw; the fallback cannot guarantee recovery. Do not add automatic retries that create a new bank charge or duplicate a recipient message.
+
+## 3. Title and provider routing
+
+- Composer: `evolution-manager-v2/src/components/chat-interactive-composer.tsx`.
+- Endpoint: `POST /pix/create-sicoob/:instanceName` in `src/api/routes/pix.router.ts`. Despite its historical name, it routes to the selected provider.
+- Body: `remoteJid`, `title`, `amount` (decimal string with two places, e.g. "1500.00"), `description`, `payerEmail`.
+- Title is required in the chat, trimmed, maximum 60 characters. API rejects a provided empty/non-string/overlength/multiline title. For older clients omitting title, use generic `Cobrança Pix`.
+- Description is optional; the chat limits it to 140 characters. Sicoob and external services receive the title as an argument and pass it directly to sendButtons.
+- Sources: `src/api/services/sicoob-pix.service.ts`, `src/api/services/external-pix.service.ts`. Each generates/persists its charge before sending the single interactive message. Do not swallow send errors or reintroduce the removed preliminary sendText call.
+
+## 4. BRL input mask
+
+The working composer stores only integer-cent digits, not the formatted currency. Keep the display and API serialization separate:
+
+```tsx
+const [amount, setAmount] = useState("");
+const formattedAmount = amount
+  ? (Number(amount) / 100).toLocaleString("pt-BR", {
+      style: "currency", currency: "BRL",
+    })
+  : "";
+const apiAmount = amount ? (Number(amount) / 100).toFixed(2) : "";
+// Input: inputMode="numeric", placeholder="R$ 0,00", value={formattedAmount}
+const digits = event.target.value.replace(/\D/g, "").replace(/^0+(?=\d)/, "");
+if (digits.length <= 10) setAmount(digits === "0" ? "" : digits);
+```
+
+Validation uses the normalized API value: `/^\d{1,8}\.\d{2}$/`, greater than zero. Keep the API amount a string, without currency symbol, comma or thousands separator. Reset title, amount and body on successful submission. Retain the existing send guard against multiple simultaneous submissions.
+
+| Digits | Display | API |
+| --- | --- | --- |
+| 1 | R$ 0,01 | 0.01 |
+| 150 | R$ 1,50 | 1.50 |
+| 15000 | R$ 150,00 | 150.00 |
+| 150000 | R$ 1.500,00 | 1500.00 |
+
+Empty/zero is invalid. Check deletion, paste, mobile keyboard and upper bound when changing this mask.
+
+## 5. Rendering inside CloudBR Chat
+
+`evolution-manager-v2/src/components/chat-interactive-message.tsx` unwraps supported nested message envelopes before reading the native-flow payload. It reads `copy_code`, uses the clipboard API on click, and shows per-button success feedback. Keep the code hidden by default; on clipboard failure show a read-only selectable field and manual-copy guidance. Keep the payment URL action clickable, with HTTP(S) validation. Do not expose payment tokens or real customer data in documentation or logs.
+
+## 6. Lessons from failed attempts
+
+| Commit | Observation / decision |
+| --- | --- |
+| 55fdf66 | Provider copy button added; recipient received plain text because an unconditional fallback followed the interactive send. |
+| 4d2ac57 | Removed unconditional fallback; local chat showed buttons but recipient did not receive the interactive message. |
+| b6bf743 | Disabled optional bot relay metadata; recipient still did not receive the message. This alone was insufficient. |
+| c1c1869 | Added viewOnceMessage and device metadata; actual receiving WhatsApp showed native buttons. Temporary preliminary text message caused duplicate notifications. |
+| cf696d4 | Removed preliminary text send while preserving the working protocol. |
+| 2702c49 | Custom user title, generic legacy default, applied across providers. |
+| 66907ff | BRL input mask; operator confirmed it worked. |
+
+## 7. Regression and release checklist
+
+- Inspect the current repository state and diff before editing; never overwrite unrelated work.
+- Build backend (`npm run build`) and manager (`cd evolution-manager-v2 && npm run build`) with the required dependencies and generated Prisma client.
+- After backend build, run `node --test tests/pix-copy-button.test.mjs` (existing tests assert serialized copy code and URL, no fallback after success, fallback on explicit failure). Also inspect/run applicable `tests/pix-charge.test.mjs` and `tests/pix-route.test.mjs` using the project's test prerequisites.
+- Add regression assertions for envelope metadata, native-flow version, one send per provider, title propagation and BRL mask when modifying those paths.
+- Confirm GitHub Actions build and image publication, then update the deployed stack in Portainer using the intended image version.
+- With operator authorization, test a low-value charge in an appropriate test account. On the actual recipient device, verify one interactive message, custom title, correct formatted value, both buttons, exact copied EMV code, correct payment page/QR and no duplicate. Check Android/iOS/Web separately where supported.
+- Validate selected provider/account, tenant isolation, and paid-status reconciliation against the provider; do not infer success for Stripe/Mercado Pago from a Sicoob screenshot.
+- Record commit, dependency version, build result, deployment and device evidence separately. Never claim a live test or build succeeded without evidence. Update this guide if a new verified solution replaces the baseline.
+

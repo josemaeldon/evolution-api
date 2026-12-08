@@ -352,3 +352,7 @@ export DATABASE_PROVIDER=postgresql  # or psql_bouncer
 - **Health checks**: Instance status and connection monitoring
 - **Telemetry**: Usage analytics (non-sensitive data only)
 
+
+## CloudBR Chat: validated Pix and native WhatsApp buttons
+
+Before changing Pix charges, interactive buttons, Baileys relay metadata, the chat composer or payment message rendering, read [the validated implementation and regression checklist](docs/cloudbr-pix-whatsapp.md). Preserve the working native-flow envelope, exact provider Pix payload, one-message behavior, user-defined title and BRL cents mask. Do not treat a local chat entry or a successful relay call as proof of recipient delivery. Do not reintroduce unconditional plain-text fallback. Validate on a real receiving WhatsApp client after any protocol change; report separately what was committed, built, tested and deployed.
