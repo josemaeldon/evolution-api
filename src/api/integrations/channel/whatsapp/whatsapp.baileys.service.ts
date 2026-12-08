@@ -2422,9 +2422,6 @@ export class BaileysStartupService extends ChannelStartupService {
 
     if (message['viewOnceMessage'] || message['interactiveMessage'] || message['listMessage']) {
       const interactiveMessage = message.interactiveMessage ?? message.viewOnceMessage?.message?.interactiveMessage;
-      const hasCopyButton = interactiveMessage?.nativeFlowMessage?.buttons?.some(
-        (button) => button.name === 'cta_copy',
-      );
       const m = generateWAMessageFromContent(sender, message, {
         timestamp: new Date(),
         userJid: this.instance.wuid,
@@ -2437,7 +2434,7 @@ export class BaileysStartupService extends ChannelStartupService {
         additionalNodes: message.listMessage
           ? this.listRelayNodes()
           : interactiveMessage
-            ? this.interactiveRelayNodes(hasCopyButton && !isJidGroup(sender))
+            ? this.interactiveRelayNodes()
             : undefined,
       });
       m.key = { id, remoteJid: sender, participant: isPnUser(sender) ? sender : undefined, fromMe: true };
