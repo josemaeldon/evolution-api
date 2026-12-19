@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, GitBranch, Grip, LayoutGrid, Maximize2, MessageSquare, Minus, Plus, Save, Trash2, Workflow } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
 
 import { Button } from "@evoapi/design-system/button";
@@ -15,6 +15,7 @@ import { flowBounds, NODE_WIDTH, organizeFlow } from "./layout";
 
 const WORLD_WIDTH = 1800;
 const WORLD_HEIGHT = 1200;
+const PAN_PADDING = 800;
 const MIN_ZOOM = 0.01;
 const MAX_ZOOM = 2;
 const clampZoom = (value: number) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, value));
@@ -50,10 +51,12 @@ export function Automation() {
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const [isPanning, setIsPanning] = useState(false);
   const [connecting, setConnecting] = useState<{ source: string; buttonId: string; x: number; y: number } | null>(null);
   const isConnecting = Boolean(connecting);
   const canvasRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
+  const panRef = useRef<{ pointerId: number; clientX: number; clientY: number; scrollLeft: number; scrollTop: number } | null>(null);
   const dragRef = useRef<{ nodeId: string; clientX: number; clientY: number; x: number; y: number } | null>(null);
   const { data: flows = [], isLoading, isError } = useQuery<AutomationFlow[]>({
     queryKey: ["automations", instance?.name],
@@ -64,16 +67,23 @@ export function Automation() {
   const worldWidth = Math.max(WORLD_WIDTH, ...definition.nodes.map((node) => node.x + NODE_WIDTH + 120));
   const worldHeight = Math.max(WORLD_HEIGHT, ...definition.nodes.map((node) => node.y + 300));
 
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    viewport.scrollLeft = PAN_PADDING;
+    viewport.scrollTop = PAN_PADDING;
+  }, []);
+
   const zoomAroundCenter = (value: number) => {
     const viewport = viewportRef.current;
     const next = clampZoom(value);
     if (!viewport) return setZoom(next);
-    const centerX = (viewport.scrollLeft + viewport.clientWidth / 2) / zoom;
-    const centerY = (viewport.scrollTop + viewport.clientHeight / 2) / zoom;
+    const centerX = (viewport.scrollLeft - PAN_PADDING + viewport.clientWidth / 2) / zoom;
+    const centerY = (viewport.scrollTop - PAN_PADDING + viewport.clientHeight / 2) / zoom;
     setZoom(next);
     requestAnimationFrame(() => {
-      viewport.scrollLeft = centerX * next - viewport.clientWidth / 2;
-      viewport.scrollTop = centerY * next - viewport.clientHeight / 2;
+      viewport.scrollLeft = PAN_PADDING + centerX * next - viewport.clientWidth / 2;
+      viewport.scrollTop = PAN_PADDING + centerY * next - viewport.clientHeight / 2;
     });
   };
 
@@ -84,9 +94,34 @@ export function Automation() {
     const next = clampZoom(Math.min((viewport.clientWidth - 80) / bounds.width, (viewport.clientHeight - 80) / bounds.height));
     setZoom(next);
     requestAnimationFrame(() => {
-      viewport.scrollLeft = (bounds.left + bounds.width / 2) * next - viewport.clientWidth / 2;
-      viewport.scrollTop = (bounds.top + bounds.height / 2) * next - viewport.clientHeight / 2;
+      viewport.scrollLeft = PAN_PADDING + (bounds.left + bounds.width / 2) * next - viewport.clientWidth / 2;
+      viewport.scrollTop = PAN_PADDING + (bounds.top + bounds.height / 2) * next - viewport.clientHeight / 2;
     });
+  };
+
+  const startPan = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || connecting || (event.target instanceof Element && event.target.closest('[data-automation-node]'))) return;
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    event.preventDefault();
+    viewport.setPointerCapture(event.pointerId);
+    panRef.current = { pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY, scrollLeft: viewport.scrollLeft, scrollTop: viewport.scrollTop };
+    setIsPanning(true);
+  };
+
+  const movePan = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const pan = panRef.current;
+    const viewport = viewportRef.current;
+    if (!pan || pan.pointerId !== event.pointerId || !viewport) return;
+    viewport.scrollLeft = pan.scrollLeft - (event.clientX - pan.clientX);
+    viewport.scrollTop = pan.scrollTop - (event.clientY - pan.clientY);
+  };
+
+  const stopPan = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (panRef.current?.pointerId !== event.pointerId) return;
+    panRef.current = null;
+    if (viewportRef.current?.hasPointerCapture(event.pointerId)) viewportRef.current.releasePointerCapture(event.pointerId);
+    setIsPanning(false);
   };
 
   const organize = () => {
@@ -228,7 +263,7 @@ export function Automation() {
               <button type="button" draggable onDragStart={(event) => event.dataTransfer.setData("application/x-automation-kind", "text")} onClick={() => addNode("text")} className="flex w-full items-center gap-2 rounded-lg border border-dashed p-3 text-left text-sm hover:border-primary hover:bg-primary/5"><MessageSquare className="h-4 w-4" /> Mensagem final <Grip className="ml-auto h-4 w-4 text-muted-foreground" /></button>
             </div>
           </div>
-          <p className="text-xs text-muted-foreground">Arraste uma etapa para posicioná-la. Arraste o ponto de um botão até o ponto de entrada da próxima etapa.</p>
+          <p className="text-xs text-muted-foreground">Arraste o fundo para mover o palco. Arraste uma etapa para posicioná-la ou ligue um botão à próxima etapa.</p>
         </aside>
 
         <section className="min-w-0 space-y-2">
@@ -240,15 +275,15 @@ export function Automation() {
             <Button type="button" size="sm" variant="outline" onClick={() => fitToScreen()}><Maximize2 className="mr-2 h-4 w-4" /> Ajustar à tela</Button>
             <Button type="button" size="sm" variant="outline" onClick={organize}><LayoutGrid className="mr-2 h-4 w-4" /> Organizar fluxo</Button>
           </div>
-          <div ref={viewportRef} className="h-[min(68vh,720px)] overflow-auto rounded-xl border bg-muted/30" aria-label="Construtor visual de automação">
-            <div className="relative" style={{ width: worldWidth * zoom, height: worldHeight * zoom }}>
-            <div ref={canvasRef} className="absolute left-0 top-0 origin-top-left" style={{ width: worldWidth, height: worldHeight, transform: `scale(${zoom})`, backgroundImage: "radial-gradient(circle, var(--border) 1px, transparent 1px)", backgroundSize: "22px 22px" }} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const kind = event.dataTransfer.getData("application/x-automation-kind"); const rect = canvasRef.current?.getBoundingClientRect(); if (rect && (kind === "buttons" || kind === "text")) addNode(kind, Math.max(10, Math.min(worldWidth - NODE_WIDTH, (event.clientX - rect.left) / zoom)), Math.max(10, Math.min(worldHeight - 200, (event.clientY - rect.top) / zoom))); }}>
+          <div ref={viewportRef} className={`h-[min(68vh,720px)] touch-none overflow-auto rounded-xl border bg-muted/30 ${isPanning ? "cursor-grabbing" : "cursor-grab"}`} aria-label="Construtor visual de automação" onPointerDown={startPan} onPointerMove={movePan} onPointerUp={stopPan} onPointerCancel={stopPan}>
+            <div className="relative" style={{ width: worldWidth * zoom + PAN_PADDING * 2, height: worldHeight * zoom + PAN_PADDING * 2 }}>
+            <div ref={canvasRef} className="absolute origin-top-left" style={{ left: PAN_PADDING, top: PAN_PADDING, width: worldWidth, height: worldHeight, transform: `scale(${zoom})`, backgroundImage: "radial-gradient(circle, var(--border) 1px, transparent 1px)", backgroundSize: "22px 22px" }} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const kind = event.dataTransfer.getData("application/x-automation-kind"); const rect = canvasRef.current?.getBoundingClientRect(); if (rect && (kind === "buttons" || kind === "text")) addNode(kind, Math.max(10, Math.min(worldWidth - NODE_WIDTH, (event.clientX - rect.left) / zoom)), Math.max(10, Math.min(worldHeight - 200, (event.clientY - rect.top) / zoom))); }}>
               <svg className="pointer-events-none absolute inset-0" width={worldWidth} height={worldHeight} aria-hidden="true">
                 {definition.edges.map((edge) => { const source = definition.nodes.find((node) => node.id === edge.source); const target = definition.nodes.find((node) => node.id === edge.target); const index = source?.buttons.findIndex((button) => button.id === edge.buttonId) ?? -1; return source && target && index >= 0 ? <path key={`${edge.source}:${edge.buttonId}`} d={edgePath(source, index, target.x, target.y + 24)} fill="none" stroke="var(--primary)" strokeWidth="2.5" /> : null; })}
                 {connecting && (() => { const source = definition.nodes.find((node) => node.id === connecting.source); const index = source?.buttons.findIndex((button) => button.id === connecting.buttonId) ?? -1; return source && index >= 0 ? <path d={edgePath(source, index, connecting.x, connecting.y)} fill="none" stroke="var(--primary)" strokeWidth="2" strokeDasharray="7 5" /> : null; })()}
               </svg>
               {definition.nodes.map((node) => (
-                <div key={node.id} className={`absolute rounded-xl border bg-card shadow-md ${selectedNodeId === node.id ? "border-primary ring-2 ring-primary/20" : "border-border"}`} style={{ left: node.x, top: node.y, width: NODE_WIDTH }} onClick={() => setSelectedNodeId(node.id)}>
+                <div key={node.id} data-automation-node className={`absolute cursor-default rounded-xl border bg-card shadow-md ${selectedNodeId === node.id ? "border-primary ring-2 ring-primary/20" : "border-border"}`} style={{ left: node.x, top: node.y, width: NODE_WIDTH }} onClick={() => setSelectedNodeId(node.id)}>
                   <button type="button" className="absolute -left-3 top-3 z-10 h-6 w-6 rounded-full border-2 border-primary bg-background" title="Solte aqui a conexão de um botão" aria-label={`Conectar à etapa ${node.title}`} onPointerUp={(event) => { event.stopPropagation(); if (connecting) connect(connecting.source, connecting.buttonId, node.id); }} />
                   <div className="flex h-10 cursor-grab items-center gap-2 rounded-t-xl border-b bg-muted/40 px-3 text-sm font-semibold touch-none active:cursor-grabbing" onPointerDown={(event) => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); dragRef.current = { nodeId: node.id, clientX: event.clientX, clientY: event.clientY, x: node.x, y: node.y }; setSelectedNodeId(node.id); }} onPointerMove={(event) => { const drag = dragRef.current; if (!drag || drag.nodeId !== node.id) return; const x = Math.max(0, Math.min(worldWidth - NODE_WIDTH, drag.x + (event.clientX - drag.clientX) / zoom)); const y = Math.max(0, Math.min(worldHeight - 240, drag.y + (event.clientY - drag.clientY) / zoom)); changeNode(node.id, (current) => ({ ...current, x, y })); }} onPointerUp={() => { dragRef.current = null; }} onPointerCancel={() => { dragRef.current = null; }}><Grip className="h-4 w-4 text-muted-foreground" /> <span className="truncate">{node.title || (node.kind === "buttons" ? "Pergunta" : "Mensagem")}</span>{definition.startNodeId === node.id && <span className="ml-auto rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">INÍCIO</span>}</div>
                   <p className="flex h-16 items-center overflow-hidden px-3 text-xs text-muted-foreground">{node.body || "Sem texto"}</p>
