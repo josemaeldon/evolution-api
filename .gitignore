@@ -30,6 +30,7 @@ lerna-debug.log*
 !.vscode/extensions.json
 .nova/*
 .idea/*
+**/xcuserdata/
 
 # Project related
 /instances/*
