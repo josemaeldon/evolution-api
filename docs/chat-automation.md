@@ -1,6 +1,6 @@
 # Chat automation flows
 
-The **Automação** menu stores visual conversation flows per WhatsApp instance. A flow contains message nodes and button nodes. Each reply button has exactly one connection to a destination node. A text node ends that path. Operators can drag nodes on the canvas, drag a button connector to a destination, or select the destination in the step editor. The first node is configurable.
+The **Automação** menu stores visual conversation flows per WhatsApp instance. A flow contains message nodes and button nodes. Each reply button has exactly one connection to a destination node. A text node ends that path. Operators can drag nodes on the canvas, drag a button connector to a destination, or select the destination in the step editor. The first node is configurable. The canvas supports zoom in/out, reset to 100%, fit to screen, and automatic left-to-right organization based on button connections. Organizing changes node positions and must be saved to persist.
 
 In a contact conversation, open **Mensagem interativa → Automação**, select a saved flow, and send it. The first node is submitted to the configured WhatsApp channel. When the contact selects a reply button, its ID identifies the session and step; the server sends the connected node. A session is scoped to the instance and contact. Starting a new flow for the same contact replaces the prior session. Edits to a saved flow do not change sessions already running because each session holds a definition snapshot. Deleting a flow ends its sessions.
 

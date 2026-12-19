@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, GitBranch, Grip, MessageSquare, Plus, Save, Trash2, Workflow } from "lucide-react";
+import { ArrowRight, GitBranch, Grip, LayoutGrid, Maximize2, MessageSquare, Minus, Plus, Save, Trash2, Workflow } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
 
@@ -11,10 +11,13 @@ import { AutomationDefinition, AutomationFlow, AutomationNode } from "@/types/au
 
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { flowBounds, NODE_WIDTH, organizeFlow } from "./layout";
 
 const WORLD_WIDTH = 1800;
 const WORLD_HEIGHT = 1200;
-const NODE_WIDTH = 280;
+const MIN_ZOOM = 0.01;
+const MAX_ZOOM = 2;
+const clampZoom = (value: number) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, value));
 const newId = () => crypto.randomUUID().replace(/-/g, "").slice(0, 16);
 const emptyDefinition = (): AutomationDefinition => {
   const start = newId();
@@ -46,9 +49,11 @@ export function Automation() {
   const [selectedNodeId, setSelectedNodeId] = useState("");
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [zoom, setZoom] = useState(1);
   const [connecting, setConnecting] = useState<{ source: string; buttonId: string; x: number; y: number } | null>(null);
   const isConnecting = Boolean(connecting);
   const canvasRef = useRef<HTMLDivElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ nodeId: string; clientX: number; clientY: number; x: number; y: number } | null>(null);
   const { data: flows = [], isLoading, isError } = useQuery<AutomationFlow[]>({
     queryKey: ["automations", instance?.name],
@@ -56,6 +61,39 @@ export function Automation() {
     enabled: Boolean(instance?.name),
   });
   const selectedNode = definition.nodes.find((node) => node.id === selectedNodeId);
+  const worldWidth = Math.max(WORLD_WIDTH, ...definition.nodes.map((node) => node.x + NODE_WIDTH + 120));
+  const worldHeight = Math.max(WORLD_HEIGHT, ...definition.nodes.map((node) => node.y + 300));
+
+  const zoomAroundCenter = (value: number) => {
+    const viewport = viewportRef.current;
+    const next = clampZoom(value);
+    if (!viewport) return setZoom(next);
+    const centerX = (viewport.scrollLeft + viewport.clientWidth / 2) / zoom;
+    const centerY = (viewport.scrollTop + viewport.clientHeight / 2) / zoom;
+    setZoom(next);
+    requestAnimationFrame(() => {
+      viewport.scrollLeft = centerX * next - viewport.clientWidth / 2;
+      viewport.scrollTop = centerY * next - viewport.clientHeight / 2;
+    });
+  };
+
+  const fitToScreen = (nodes = definition.nodes) => {
+    const viewport = viewportRef.current;
+    if (!viewport || !nodes.length) return;
+    const bounds = flowBounds(nodes);
+    const next = clampZoom(Math.min((viewport.clientWidth - 80) / bounds.width, (viewport.clientHeight - 80) / bounds.height));
+    setZoom(next);
+    requestAnimationFrame(() => {
+      viewport.scrollLeft = (bounds.left + bounds.width / 2) * next - viewport.clientWidth / 2;
+      viewport.scrollTop = (bounds.top + bounds.height / 2) * next - viewport.clientHeight / 2;
+    });
+  };
+
+  const organize = () => {
+    const organized = organizeFlow(definition);
+    changeDefinition(() => organized);
+    fitToScreen(organized.nodes);
+  };
 
   useEffect(() => {
     if (!selectedNodeId) setSelectedNodeId(definition.startNodeId);
@@ -65,7 +103,7 @@ export function Automation() {
     if (!isConnecting) return;
     const move = (event: PointerEvent) => {
       const rect = canvasRef.current?.getBoundingClientRect();
-      if (rect) setConnecting((current) => current ? { ...current, x: event.clientX - rect.left, y: event.clientY - rect.top } : null);
+      if (rect) setConnecting((current) => current ? { ...current, x: (event.clientX - rect.left) / zoom, y: (event.clientY - rect.top) / zoom } : null);
     };
     const stop = () => setConnecting(null);
     window.addEventListener("pointermove", move);
@@ -74,7 +112,7 @@ export function Automation() {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", stop);
     };
-  }, [isConnecting]);
+  }, [isConnecting, zoom]);
 
   const changeDefinition = (update: (current: AutomationDefinition) => AutomationDefinition) => {
     setDefinition(update);
@@ -93,6 +131,7 @@ export function Automation() {
     setDefinition(next);
     setSelectedNodeId(next.startNodeId);
     setDirty(false);
+    fitToScreen(next.nodes);
   };
 
   const openFlow = (flow: AutomationFlow) => {
@@ -102,6 +141,7 @@ export function Automation() {
     setDefinition(flow.definition);
     setSelectedNodeId(flow.definition.startNodeId);
     setDirty(false);
+    fitToScreen(flow.definition.nodes);
   };
 
   const addNode = (kind: AutomationNode["kind"], x = 300, y = 300) => {
@@ -193,20 +233,29 @@ export function Automation() {
 
         <section className="min-w-0 space-y-2">
           <label className="block text-sm font-medium">Nome do fluxo <Input className="mt-1" maxLength={120} value={name} onChange={(event) => { setName(event.target.value); setDirty(true); }} /></label>
-          <div className="h-[min(68vh,720px)] overflow-auto rounded-xl border bg-muted/30" aria-label="Construtor visual de automação">
-            <div ref={canvasRef} className="relative" style={{ width: WORLD_WIDTH, height: WORLD_HEIGHT, backgroundImage: "radial-gradient(circle, var(--border) 1px, transparent 1px)", backgroundSize: "22px 22px" }} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const kind = event.dataTransfer.getData("application/x-automation-kind"); const rect = canvasRef.current?.getBoundingClientRect(); if (rect && (kind === "buttons" || kind === "text")) addNode(kind, Math.max(10, Math.min(WORLD_WIDTH - NODE_WIDTH, event.clientX - rect.left)), Math.max(10, Math.min(WORLD_HEIGHT - 200, event.clientY - rect.top))); }}>
-              <svg className="pointer-events-none absolute inset-0" width={WORLD_WIDTH} height={WORLD_HEIGHT} aria-hidden="true">
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-2" aria-label="Controles do construtor">
+            <Button type="button" size="sm" variant="outline" onClick={() => zoomAroundCenter(zoom / 1.25)} disabled={zoom <= MIN_ZOOM} aria-label="Diminuir zoom"><Minus className="h-4 w-4" /></Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => zoomAroundCenter(1)} title="Voltar ao zoom de 100%">{Math.round(zoom * 100)}%</Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => zoomAroundCenter(zoom * 1.25)} disabled={zoom >= MAX_ZOOM} aria-label="Aumentar zoom"><Plus className="h-4 w-4" /></Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => fitToScreen()}><Maximize2 className="mr-2 h-4 w-4" /> Ajustar à tela</Button>
+            <Button type="button" size="sm" variant="outline" onClick={organize}><LayoutGrid className="mr-2 h-4 w-4" /> Organizar fluxo</Button>
+          </div>
+          <div ref={viewportRef} className="h-[min(68vh,720px)] overflow-auto rounded-xl border bg-muted/30" aria-label="Construtor visual de automação">
+            <div className="relative" style={{ width: worldWidth * zoom, height: worldHeight * zoom }}>
+            <div ref={canvasRef} className="absolute left-0 top-0 origin-top-left" style={{ width: worldWidth, height: worldHeight, transform: `scale(${zoom})`, backgroundImage: "radial-gradient(circle, var(--border) 1px, transparent 1px)", backgroundSize: "22px 22px" }} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const kind = event.dataTransfer.getData("application/x-automation-kind"); const rect = canvasRef.current?.getBoundingClientRect(); if (rect && (kind === "buttons" || kind === "text")) addNode(kind, Math.max(10, Math.min(worldWidth - NODE_WIDTH, (event.clientX - rect.left) / zoom)), Math.max(10, Math.min(worldHeight - 200, (event.clientY - rect.top) / zoom))); }}>
+              <svg className="pointer-events-none absolute inset-0" width={worldWidth} height={worldHeight} aria-hidden="true">
                 {definition.edges.map((edge) => { const source = definition.nodes.find((node) => node.id === edge.source); const target = definition.nodes.find((node) => node.id === edge.target); const index = source?.buttons.findIndex((button) => button.id === edge.buttonId) ?? -1; return source && target && index >= 0 ? <path key={`${edge.source}:${edge.buttonId}`} d={edgePath(source, index, target.x, target.y + 24)} fill="none" stroke="var(--primary)" strokeWidth="2.5" /> : null; })}
                 {connecting && (() => { const source = definition.nodes.find((node) => node.id === connecting.source); const index = source?.buttons.findIndex((button) => button.id === connecting.buttonId) ?? -1; return source && index >= 0 ? <path d={edgePath(source, index, connecting.x, connecting.y)} fill="none" stroke="var(--primary)" strokeWidth="2" strokeDasharray="7 5" /> : null; })()}
               </svg>
               {definition.nodes.map((node) => (
                 <div key={node.id} className={`absolute rounded-xl border bg-card shadow-md ${selectedNodeId === node.id ? "border-primary ring-2 ring-primary/20" : "border-border"}`} style={{ left: node.x, top: node.y, width: NODE_WIDTH }} onClick={() => setSelectedNodeId(node.id)}>
                   <button type="button" className="absolute -left-3 top-3 z-10 h-6 w-6 rounded-full border-2 border-primary bg-background" title="Solte aqui a conexão de um botão" aria-label={`Conectar à etapa ${node.title}`} onPointerUp={(event) => { event.stopPropagation(); if (connecting) connect(connecting.source, connecting.buttonId, node.id); }} />
-                  <div className="flex h-10 cursor-grab items-center gap-2 rounded-t-xl border-b bg-muted/40 px-3 text-sm font-semibold touch-none active:cursor-grabbing" onPointerDown={(event) => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); dragRef.current = { nodeId: node.id, clientX: event.clientX, clientY: event.clientY, x: node.x, y: node.y }; setSelectedNodeId(node.id); }} onPointerMove={(event) => { const drag = dragRef.current; if (!drag || drag.nodeId !== node.id) return; const x = Math.max(0, Math.min(WORLD_WIDTH - NODE_WIDTH, drag.x + event.clientX - drag.clientX)); const y = Math.max(0, Math.min(WORLD_HEIGHT - 240, drag.y + event.clientY - drag.clientY)); changeNode(node.id, (current) => ({ ...current, x, y })); }} onPointerUp={() => { dragRef.current = null; }} onPointerCancel={() => { dragRef.current = null; }}><Grip className="h-4 w-4 text-muted-foreground" /> <span className="truncate">{node.title || (node.kind === "buttons" ? "Pergunta" : "Mensagem")}</span>{definition.startNodeId === node.id && <span className="ml-auto rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">INÍCIO</span>}</div>
+                  <div className="flex h-10 cursor-grab items-center gap-2 rounded-t-xl border-b bg-muted/40 px-3 text-sm font-semibold touch-none active:cursor-grabbing" onPointerDown={(event) => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); dragRef.current = { nodeId: node.id, clientX: event.clientX, clientY: event.clientY, x: node.x, y: node.y }; setSelectedNodeId(node.id); }} onPointerMove={(event) => { const drag = dragRef.current; if (!drag || drag.nodeId !== node.id) return; const x = Math.max(0, Math.min(worldWidth - NODE_WIDTH, drag.x + (event.clientX - drag.clientX) / zoom)); const y = Math.max(0, Math.min(worldHeight - 240, drag.y + (event.clientY - drag.clientY) / zoom)); changeNode(node.id, (current) => ({ ...current, x, y })); }} onPointerUp={() => { dragRef.current = null; }} onPointerCancel={() => { dragRef.current = null; }}><Grip className="h-4 w-4 text-muted-foreground" /> <span className="truncate">{node.title || (node.kind === "buttons" ? "Pergunta" : "Mensagem")}</span>{definition.startNodeId === node.id && <span className="ml-auto rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">INÍCIO</span>}</div>
                   <p className="flex h-16 items-center overflow-hidden px-3 text-xs text-muted-foreground">{node.body || "Sem texto"}</p>
-                  {node.kind === "buttons" ? <div>{node.buttons.map((button) => <div key={button.id} className="relative flex h-10 items-center justify-between border-t px-3 text-xs"><span className="truncate">{button.label || "Botão"}</span><ArrowRight className="mr-1 h-3 w-3 text-primary" /><button type="button" className="absolute -right-3 top-2 h-6 w-6 rounded-full border-2 border-primary bg-background" title={`Conectar o botão ${button.label}`} aria-label={`Conectar o botão ${button.label}`} onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); const rect = canvasRef.current?.getBoundingClientRect(); setConnecting({ source: node.id, buttonId: button.id, x: rect ? event.clientX - rect.left : node.x + NODE_WIDTH, y: rect ? event.clientY - rect.top : node.y + 124 }); }} /></div>)}</div> : <div className="flex h-10 items-center border-t px-3 text-xs text-muted-foreground">Fim do caminho</div>}
+                  {node.kind === "buttons" ? <div>{node.buttons.map((button) => <div key={button.id} className="relative flex h-10 items-center justify-between border-t px-3 text-xs"><span className="truncate">{button.label || "Botão"}</span><ArrowRight className="mr-1 h-3 w-3 text-primary" /><button type="button" className="absolute -right-3 top-2 h-6 w-6 rounded-full border-2 border-primary bg-background" title={`Conectar o botão ${button.label}`} aria-label={`Conectar o botão ${button.label}`} onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); const rect = canvasRef.current?.getBoundingClientRect(); setConnecting({ source: node.id, buttonId: button.id, x: rect ? (event.clientX - rect.left) / zoom : node.x + NODE_WIDTH, y: rect ? (event.clientY - rect.top) / zoom : node.y + 124 }); }} /></div>)}</div> : <div className="flex h-10 items-center border-t px-3 text-xs text-muted-foreground">Fim do caminho</div>}
                 </div>
               ))}
+            </div>
             </div>
           </div>
           <p className="text-xs text-muted-foreground">As linhas indicam o caminho seguido quando o contato escolhe cada botão. Fluxos salvos ficam disponíveis em Mensagens interativas no chat.</p>
