@@ -1,4 +1,3 @@
-import { reconcileExternal } from './external-pix.service';
 import { prismaRepository, sendMessageController } from '@api/server.module';
 import { Logger } from '@config/logger.config';
 import { PixPaymentLink, SicoobPixConfig } from '@prisma/client';
@@ -7,6 +6,8 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'crypto';
 import { Agent } from 'https';
 import PDFDocument from 'pdfkit';
 import { createSecureContext, rootCertificates } from 'tls';
+
+import { reconcileExternal } from './external-pix.service';
 
 const logger = new Logger('SicoobPix');
 const scopes =
@@ -165,7 +166,9 @@ export async function createSicoobCharge(
   baseUrl: string,
   title = 'Cobrança Pix',
 ) {
-  const config = await prismaRepository.sicoobPixConfig.findFirst({ where: { instanceId: instance.id, selected: true } });
+  const config = await prismaRepository.sicoobPixConfig.findFirst({
+    where: { instanceId: instance.id, selected: true },
+  });
   if (!config) throw new SicoobError('Configure a integração Sicoob antes de criar cobranças');
   if (!/^\d{1,8}\.\d{2}$/.test(amount) || Number(amount) <= 0) throw new SicoobError('Informe um valor válido');
   if (!/^\d{8,20}@s\.whatsapp\.net$/.test(remoteJid)) throw new SicoobError('Selecione uma conversa individual válida');
@@ -221,9 +224,7 @@ export async function createSicoobCharge(
       number,
       title,
       description: [`Valor: R$ ${amount.replace('.', ',')}`, description].filter(Boolean).join('\n'),
-      buttons: [
-        { type: 'url', displayText: 'Abrir e Pagar', url: paymentUrl },
-      ],
+      buttons: [{ type: 'url', displayText: 'Abrir e Pagar', url: paymentUrl }],
     },
   );
   return { id, txid, paymentUrl, amount };
@@ -261,7 +262,9 @@ function receiptPdf(payment: PixPaymentLink, pix: BankPix): Promise<Buffer> {
 
 export async function reconcileSicoobPayment(payment: PixPaymentLink): Promise<void> {
   if (payment.provider !== 'sicoob' || !payment.txid || !payment.remoteJid || payment.notifiedAt) return;
-  const config = await prismaRepository.sicoobPixConfig.findFirst({ where: { instanceId: payment.instanceId, id: payment.accountId || payment.instanceId } });
+  const config = await prismaRepository.sicoobPixConfig.findFirst({
+    where: { instanceId: payment.instanceId, id: payment.accountId || payment.instanceId },
+  });
   if (!config) return;
   const bank = await bankRequest<BankCharge>(config, 'GET', `cob/${payment.txid}`);
   const charge = payment.charge as { amount: string };
@@ -325,13 +328,20 @@ export function startSicoobReconciliation(): void {
     running = true;
     try {
       const payments = await prismaRepository.pixPaymentLink.findMany({
-        where: { OR: [{provider:'sicoob',notifiedAt:null},{provider:{in:['stripe','mercadopago']},status:'pending'}], createdAt: { gte: new Date(Date.now() - 30 * 24 * 3600_000) } },
+        where: {
+          OR: [
+            { provider: 'sicoob', notifiedAt: null },
+            { provider: { in: ['stripe', 'mercadopago'] }, status: 'pending' },
+          ],
+          createdAt: { gte: new Date(Date.now() - 30 * 24 * 3600_000) },
+        },
         orderBy: { createdAt: 'asc' },
         take: 100,
       });
       for (const payment of payments) {
         try {
-          if (payment.provider === 'sicoob') await reconcileSicoobPayment(payment); else await reconcileExternal(payment);
+          if (payment.provider === 'sicoob') await reconcileSicoobPayment(payment);
+          else await reconcileExternal(payment);
         } catch (error) {
           logger.error(`Sicoob reconciliation failed for ${payment.id}: ${String(error)}`);
         }

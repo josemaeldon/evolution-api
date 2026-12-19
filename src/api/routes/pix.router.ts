@@ -1,7 +1,6 @@
-import { sendMessageController } from '@api/server.module';
-import { addDiagnosticEvent, diagnosticCases, diagnosticTitle, getDiagnostic, startDiagnostic, parseDiagnosticOptions, type DiagnosticCase } from '@utils/interactive-diagnostics';
-import { createExternalCharge, externalProviders, testExternal } from '@api/services/external-pix.service';
 import type { PrismaRepository } from '@api/repository/repository.service';
+import { sendMessageController } from '@api/server.module';
+import { createExternalCharge, externalProviders, testExternal } from '@api/services/external-pix.service';
 import { getManagerPrincipal } from '@api/services/manager-saas.service';
 import {
   clearSicoobToken,
@@ -16,6 +15,15 @@ import {
   validateSicoobUrl,
 } from '@api/services/sicoob-pix.service';
 import { Auth, configService } from '@config/env.config';
+import {
+  addDiagnosticEvent,
+  type DiagnosticCase,
+  diagnosticCases,
+  diagnosticTitle,
+  getDiagnostic,
+  parseDiagnosticOptions,
+  startDiagnostic,
+} from '@utils/interactive-diagnostics';
 import { createPixCharge, PixCharge, PixRequestError } from '@utils/pix';
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
@@ -43,87 +51,200 @@ export class PixRouter {
   ) {
     const adminInstance = async (req: Request) => {
       const principal = getManagerPrincipal(req);
-      if (!principal || principal.role === 'user') throw new SicoobError('Acesso restrito ao administrador',403);
-      const instance = await this.repository.instance.findFirst({where:{name:req.params.instanceName,companyId:principal.companyId}});
-      if (!instance) throw new SicoobError('Instância não encontrada',404);
+      if (!principal || principal.role === 'user') throw new SicoobError('Acesso restrito ao administrador', 403);
+      const instance = await this.repository.instance.findFirst({
+        where: { name: req.params.instanceName, companyId: principal.companyId },
+      });
+      if (!instance) throw new SicoobError('Instância não encontrada', 404);
       return instance;
     };
-    this.router.post('/diagnostics/:instanceName', auth, asyncRoute(async (req, res) => {
-      const instance = await adminInstance(req);
-      if (instance.integration !== 'WHATSAPP-BAILEYS') throw new SicoobError('Diagnóstico disponível apenas para Baileys');
-      const { number, scenario, envelope } = req.body || {};
-      if (typeof number !== 'string' || !/^\d{8,15}$/.test(number) ||
-          typeof scenario !== 'string' || !Object.prototype.hasOwnProperty.call(diagnosticCases, scenario) ||
-          !['wrapped', 'direct'].includes(envelope)) throw new SicoobError('Dados do teste inválidos');
-      const options = parseDiagnosticOptions(req.body?.options);
-      if (!options) throw new SicoobError('Parâmetros de diagnóstico inválidos');
-      const run = startDiagnostic(instance.id, scenario as DiagnosticCase, envelope, options);
-      if (!run) throw new SicoobError('Limite de testes atingido. Tente novamente mais tarde.', 429);
-      try {
-        await sendMessageController.sendButtons({ instanceName: instance.name }, {
-          number, title: diagnosticTitle(run.id), description: 'TESTE TÉCNICO — não é uma cobrança. Não realize pagamentos.',
-          diagnosticId: run.id,
-          buttons: diagnosticCases[scenario as DiagnosticCase].map(type => type === 'copy'
-            ? { type: 'copy' as const, displayText: 'Copiar código de teste', copyCode: options.copyPayload === 'emv' ? createPixCharge({ key: 'diagnostico@example.invalid', amount: '1.00', merchantName: 'TESTE NAO PAGAR', merchantCity: 'BELEM' }).code : 'CLOUDBR-TESTE-SEM-VALOR' }
-            : { type: 'url' as const, displayText: 'Abrir link de teste', url: 'https://example.com/' }),
+    this.router.post(
+      '/diagnostics/:instanceName',
+      auth,
+      asyncRoute(async (req, res) => {
+        const instance = await adminInstance(req);
+        if (instance.integration !== 'WHATSAPP-BAILEYS')
+          throw new SicoobError('Diagnóstico disponível apenas para Baileys');
+        const { number, scenario, envelope } = req.body || {};
+        if (
+          typeof number !== 'string' ||
+          !/^\d{8,15}$/.test(number) ||
+          typeof scenario !== 'string' ||
+          !Object.prototype.hasOwnProperty.call(diagnosticCases, scenario) ||
+          !['wrapped', 'direct'].includes(envelope)
+        )
+          throw new SicoobError('Dados do teste inválidos');
+        const options = parseDiagnosticOptions(req.body?.options);
+        if (!options) throw new SicoobError('Parâmetros de diagnóstico inválidos');
+        const run = startDiagnostic(instance.id, scenario as DiagnosticCase, envelope, options);
+        if (!run) throw new SicoobError('Limite de testes atingido. Tente novamente mais tarde.', 429);
+        try {
+          await sendMessageController.sendButtons(
+            { instanceName: instance.name },
+            {
+              number,
+              title: diagnosticTitle(run.id),
+              description: 'TESTE TÉCNICO — não é uma cobrança. Não realize pagamentos.',
+              diagnosticId: run.id,
+              buttons: diagnosticCases[scenario as DiagnosticCase].map((type) =>
+                type === 'copy'
+                  ? {
+                      type: 'copy' as const,
+                      displayText: 'Copiar código de teste',
+                      copyCode:
+                        options.copyPayload === 'emv'
+                          ? createPixCharge({
+                              key: 'diagnostico@example.invalid',
+                              amount: '1.00',
+                              merchantName: 'TESTE NAO PAGAR',
+                              merchantCity: 'BELEM',
+                            }).code
+                          : 'CLOUDBR-TESTE-SEM-VALOR',
+                    }
+                  : { type: 'url' as const, displayText: 'Abrir link de teste', url: 'https://example.com/' },
+              ),
+            },
+          );
+        } catch {
+          addDiagnosticEvent(run, 'send-error');
+        }
+        res.json(run);
+      }),
+    );
+    this.router.get(
+      '/diagnostics/:instanceName/:runId',
+      auth,
+      asyncRoute(async (req, res) => {
+        const instance = await adminInstance(req);
+        const run = getDiagnostic(instance.id, req.params.runId);
+        if (!run) throw new SicoobError('Teste expirado ou não encontrado', 404);
+        res.json(run);
+      }),
+    );
+    this.router.get(
+      '/providers/:instanceName',
+      auth,
+      asyncRoute(async (req, res) => {
+        const instance = await adminInstance(req);
+        const preference = await this.repository.pixProviderPreference.findUnique({
+          where: { instanceId: instance.id },
         });
-      } catch {
-        addDiagnosticEvent(run, 'send-error');
-      }
-      res.json(run);
-    }));
-    this.router.get('/diagnostics/:instanceName/:runId', auth, asyncRoute(async (req, res) => {
-      const instance = await adminInstance(req);
-      const run = getDiagnostic(instance.id, req.params.runId);
-      if (!run) throw new SicoobError('Teste expirado ou não encontrado', 404);
-      res.json(run);
-    }));
-    this.router.get('/providers/:instanceName',auth,asyncRoute(async(req,res)=>{
-      const instance=await adminInstance(req);
-      const preference=await this.repository.pixProviderPreference.findUnique({where:{instanceId:instance.id}});
-      const accounts=await this.repository.externalPixAccount.findMany({where:{instanceId:instance.id},select:{id:true,provider:true,accountName:true,merchantName:true,selected:true}});
-      res.json({provider:preference?.provider || 'sicoob',accounts});
-    }));
-    this.router.post('/providers/:instanceName',auth,asyncRoute(async(req,res)=>{
-      const instance=await adminInstance(req);
-      const {provider}=req.body;
-      if (!['sicoob',...externalProviders].includes(provider)) throw new SicoobError('Provedor inválido');
-      const ready=provider==='sicoob' ? await this.repository.sicoobPixConfig.count({where:{instanceId:instance.id,selected:true}}) : await this.repository.externalPixAccount.count({where:{instanceId:instance.id,provider,selected:true}});
-      if (!ready) throw new SicoobError('Configure uma conta primeiro');
-      await this.repository.pixProviderPreference.upsert({where:{instanceId:instance.id},create:{instanceId:instance.id,provider},update:{provider}});
-      res.json({saved:true});
-    }));
-    this.router.post('/accounts/:instanceName',auth,asyncRoute(async(req,res)=>{
-      const instance=await adminInstance(req);
-      const {id,provider,accountName,merchantName,credential}=req.body;
-      if (!externalProviders.includes(provider) || typeof accountName!=='string' || !accountName.trim() || accountName.length>100 || typeof merchantName!=='string' || !merchantName.trim() || merchantName.length>100) throw new SicoobError('Dados da conta inválidos');
-      const previous=typeof id==='string' ? await this.repository.externalPixAccount.findFirst({where:{id,instanceId:instance.id,provider}}) : null;
-      if (id && !previous) throw new SicoobError('Conta não encontrada',404);
-      if (previous && credential) throw new SicoobError('Para trocar credenciais, cadastre uma nova conta');
-      if (!previous && (typeof credential!=='string' || !credential.trim() || credential.length>1000)) throw new SicoobError('Informe a credencial');
-      const selected=!(await this.repository.externalPixAccount.count({where:{instanceId:instance.id,provider,selected:true}}));
-      const account=previous ? {...previous,accountName,merchantName} : {id:randomBytes(16).toString('hex'),instanceId:instance.id,provider,accountName,merchantName,credential:encryptSecret(credential.trim()),selected};
-      try { await testExternal(account); } catch { throw new SicoobError('Falha na autenticação do provedor',502); }
-      await this.repository.externalPixAccount.upsert({where:{id:account.id},create:account,update:{accountName,merchantName}});
-      res.json({saved:true});
-    }));
-    this.router.post('/accounts/:instanceName/select',auth,asyncRoute(async(req,res)=>{
-      const instance=await adminInstance(req);
-      const account=await this.repository.externalPixAccount.findFirst({where:{id:typeof req.body.id==='string'?req.body.id:'',instanceId:instance.id}});
-      if (!account) throw new SicoobError('Conta não encontrada',404);
-      await this.repository.$transaction([
-        this.repository.externalPixAccount.updateMany({where:{instanceId:instance.id,provider:account.provider,selected:true},data:{selected:false}}),
-        this.repository.externalPixAccount.update({where:{id:account.id},data:{selected:true}})
-      ]);
-      res.json({selected:true});
-    }));
-    this.router.post('/accounts/:instanceName/test',auth,asyncRoute(async(req,res)=>{
-      const instance=await adminInstance(req);
-      const account=await this.repository.externalPixAccount.findFirst({where:{id:typeof req.body.id==='string'?req.body.id:'',instanceId:instance.id}});
-      if (!account) throw new SicoobError('Conta não encontrada',404);
-      try { await testExternal(account); } catch { throw new SicoobError('Falha na autenticação do provedor',502); }
-      res.json({connected:true});
-    }));
+        const accounts = await this.repository.externalPixAccount.findMany({
+          where: { instanceId: instance.id },
+          select: { id: true, provider: true, accountName: true, merchantName: true, selected: true },
+        });
+        res.json({ provider: preference?.provider || 'sicoob', accounts });
+      }),
+    );
+    this.router.post(
+      '/providers/:instanceName',
+      auth,
+      asyncRoute(async (req, res) => {
+        const instance = await adminInstance(req);
+        const { provider } = req.body;
+        if (!['sicoob', ...externalProviders].includes(provider)) throw new SicoobError('Provedor inválido');
+        const ready =
+          provider === 'sicoob'
+            ? await this.repository.sicoobPixConfig.count({ where: { instanceId: instance.id, selected: true } })
+            : await this.repository.externalPixAccount.count({
+                where: { instanceId: instance.id, provider, selected: true },
+              });
+        if (!ready) throw new SicoobError('Configure uma conta primeiro');
+        await this.repository.pixProviderPreference.upsert({
+          where: { instanceId: instance.id },
+          create: { instanceId: instance.id, provider },
+          update: { provider },
+        });
+        res.json({ saved: true });
+      }),
+    );
+    this.router.post(
+      '/accounts/:instanceName',
+      auth,
+      asyncRoute(async (req, res) => {
+        const instance = await adminInstance(req);
+        const { id, provider, accountName, merchantName, credential } = req.body;
+        if (
+          !externalProviders.includes(provider) ||
+          typeof accountName !== 'string' ||
+          !accountName.trim() ||
+          accountName.length > 100 ||
+          typeof merchantName !== 'string' ||
+          !merchantName.trim() ||
+          merchantName.length > 100
+        )
+          throw new SicoobError('Dados da conta inválidos');
+        const previous =
+          typeof id === 'string'
+            ? await this.repository.externalPixAccount.findFirst({ where: { id, instanceId: instance.id, provider } })
+            : null;
+        if (id && !previous) throw new SicoobError('Conta não encontrada', 404);
+        if (previous && credential) throw new SicoobError('Para trocar credenciais, cadastre uma nova conta');
+        if (!previous && (typeof credential !== 'string' || !credential.trim() || credential.length > 1000))
+          throw new SicoobError('Informe a credencial');
+        const selected = !(await this.repository.externalPixAccount.count({
+          where: { instanceId: instance.id, provider, selected: true },
+        }));
+        const account = previous
+          ? { ...previous, accountName, merchantName }
+          : {
+              id: randomBytes(16).toString('hex'),
+              instanceId: instance.id,
+              provider,
+              accountName,
+              merchantName,
+              credential: encryptSecret(credential.trim()),
+              selected,
+            };
+        try {
+          await testExternal(account);
+        } catch {
+          throw new SicoobError('Falha na autenticação do provedor', 502);
+        }
+        await this.repository.externalPixAccount.upsert({
+          where: { id: account.id },
+          create: account,
+          update: { accountName, merchantName },
+        });
+        res.json({ saved: true });
+      }),
+    );
+    this.router.post(
+      '/accounts/:instanceName/select',
+      auth,
+      asyncRoute(async (req, res) => {
+        const instance = await adminInstance(req);
+        const account = await this.repository.externalPixAccount.findFirst({
+          where: { id: typeof req.body.id === 'string' ? req.body.id : '', instanceId: instance.id },
+        });
+        if (!account) throw new SicoobError('Conta não encontrada', 404);
+        await this.repository.$transaction([
+          this.repository.externalPixAccount.updateMany({
+            where: { instanceId: instance.id, provider: account.provider, selected: true },
+            data: { selected: false },
+          }),
+          this.repository.externalPixAccount.update({ where: { id: account.id }, data: { selected: true } }),
+        ]);
+        res.json({ selected: true });
+      }),
+    );
+    this.router.post(
+      '/accounts/:instanceName/test',
+      auth,
+      asyncRoute(async (req, res) => {
+        const instance = await adminInstance(req);
+        const account = await this.repository.externalPixAccount.findFirst({
+          where: { id: typeof req.body.id === 'string' ? req.body.id : '', instanceId: instance.id },
+        });
+        if (!account) throw new SicoobError('Conta não encontrada', 404);
+        try {
+          await testExternal(account);
+        } catch {
+          throw new SicoobError('Falha na autenticação do provedor', 502);
+        }
+        res.json({ connected: true });
+      }),
+    );
 
     this.router.get(
       '/sicoob-settings/:instanceName',
@@ -135,12 +256,17 @@ export class PixRouter {
           where: { name: req.params.instanceName, companyId: principal.companyId },
         });
         if (!instance) throw new SicoobError('Instância não encontrada', 404);
-        const accounts = await this.repository.sicoobPixConfig.findMany({ where: { instanceId: instance.id }, orderBy: { id: 'asc' } });
+        const accounts = await this.repository.sicoobPixConfig.findMany({
+          where: { instanceId: instance.id },
+          orderBy: { id: 'asc' },
+        });
         if (req.query.list === 'true') {
           res.json(accounts.map(({ id, accountName, selected }) => ({ id, accountName, selected })));
           return;
         }
-        const settings = accounts.find((item) => req.query.accountId ? item.id === req.query.accountId : item.selected);
+        const settings = accounts.find((item) =>
+          req.query.accountId ? item.id === req.query.accountId : item.selected,
+        );
         res.json(
           settings
             ? {
@@ -181,7 +307,12 @@ export class PixRouter {
         });
         if (!instance) throw new SicoobError('Instância não encontrada', 404);
         const accountId = typeof req.body.accountId === 'string' ? req.body.accountId : '';
-        const previous = accountId === 'new' ? null : await this.repository.sicoobPixConfig.findFirst({ where: { instanceId: instance.id, ...(accountId ? { id: accountId } : { selected: true }) } });
+        const previous =
+          accountId === 'new'
+            ? null
+            : await this.repository.sicoobPixConfig.findFirst({
+                where: { instanceId: instance.id, ...(accountId ? { id: accountId } : { selected: true }) },
+              });
         if (accountId && accountId !== 'new' && !previous) throw new SicoobError('Conta não encontrada', 404);
         const value = (key: string, max: number) => {
           const field = req.body[key];
@@ -218,9 +349,13 @@ export class PixRouter {
             ca || (caPem ? decryptSicoobSecret(caPem) : undefined),
           );
         }
-        const accountName = req.body.accountName ? value('accountName', 100) : previous?.accountName || 'Conta principal';
+        const accountName = req.body.accountName
+          ? value('accountName', 100)
+          : previous?.accountName || 'Conta principal';
         const id = previous?.id || randomBytes(16).toString('hex');
-        const selected = !(await this.repository.sicoobPixConfig.count({ where: { instanceId: instance.id, selected: true } }));
+        const selected = !(await this.repository.sicoobPixConfig.count({
+          where: { instanceId: instance.id, selected: true },
+        }));
         const saved = await this.repository.sicoobPixConfig.upsert({
           where: { id },
           create: {
@@ -277,14 +412,19 @@ export class PixRouter {
       asyncRoute(async (req, res) => {
         const principal = getManagerPrincipal(req);
         if (!principal || principal.role === 'user') throw new SicoobError('Acesso restrito ao administrador', 403);
-        const instance = await this.repository.instance.findFirst({ where: { name: req.params.instanceName, companyId: principal.companyId } });
+        const instance = await this.repository.instance.findFirst({
+          where: { name: req.params.instanceName, companyId: principal.companyId },
+        });
         if (!instance) throw new SicoobError('Instância não encontrada', 404);
         const id = req.body?.accountId;
         if (typeof id !== 'string') throw new SicoobError('Conta inválida');
         const account = await this.repository.sicoobPixConfig.findFirst({ where: { id, instanceId: instance.id } });
         if (!account) throw new SicoobError('Conta não encontrada', 404);
         await this.repository.$transaction([
-          this.repository.sicoobPixConfig.updateMany({ where: { instanceId: instance.id, selected: true }, data: { selected: false } }),
+          this.repository.sicoobPixConfig.updateMany({
+            where: { instanceId: instance.id, selected: true },
+            data: { selected: false },
+          }),
           this.repository.sicoobPixConfig.update({ where: { id }, data: { selected: true } }),
         ]);
         res.json({ selected: true });
@@ -301,7 +441,12 @@ export class PixRouter {
           where: { name: req.params.instanceName, companyId: principal.companyId },
         });
         if (!instance) throw new SicoobError('Instância não encontrada', 404);
-        const config = await this.repository.sicoobPixConfig.findFirst({ where: { instanceId: instance.id, ...(typeof req.body?.accountId === 'string' ? { id: req.body.accountId } : { selected: true }) } });
+        const config = await this.repository.sicoobPixConfig.findFirst({
+          where: {
+            instanceId: instance.id,
+            ...(typeof req.body?.accountId === 'string' ? { id: req.body.accountId } : { selected: true }),
+          },
+        });
         if (!config) throw new SicoobError('Configure o Sicoob primeiro');
         try {
           await testSicoobConfiguration(config);
@@ -342,15 +487,32 @@ export class PixRouter {
         const amount = req.body?.amount;
         const description = req.body?.description || '';
         const rawTitle = req.body?.title;
-        if (rawTitle !== undefined && (typeof rawTitle !== 'string' || !rawTitle.trim() || rawTitle.trim().length > 60 || /[\r\n]/.test(rawTitle)))
+        if (
+          rawTitle !== undefined &&
+          (typeof rawTitle !== 'string' || !rawTitle.trim() || rawTitle.trim().length > 60 || /[\r\n]/.test(rawTitle))
+        )
           throw new SicoobError('Informe um título válido de até 60 caracteres');
         const title = typeof rawTitle === 'string' ? rawTitle.trim() : 'Cobrança Pix';
         if (typeof remoteJid !== 'string' || typeof amount !== 'string' || typeof description !== 'string')
           throw new SicoobError('Dados da cobrança inválidos');
         const baseUrl = configService.get('SERVER').URL || `${req.protocol}://${req.get('host')}`;
-        const preference = await this.repository.pixProviderPreference.findUnique({where:{instanceId:instance.id}});
+        const preference = await this.repository.pixProviderPreference.findUnique({
+          where: { instanceId: instance.id },
+        });
         const provider = preference?.provider || 'sicoob';
-        const result = provider === 'sicoob' ? await createSicoobCharge(instance, remoteJid, amount, description, baseUrl, title) : await createExternalCharge(instance, provider, remoteJid, amount, description, baseUrl, req.body.payerEmail, title);
+        const result =
+          provider === 'sicoob'
+            ? await createSicoobCharge(instance, remoteJid, amount, description, baseUrl, title)
+            : await createExternalCharge(
+                instance,
+                provider,
+                remoteJid,
+                amount,
+                description,
+                baseUrl,
+                req.body.payerEmail,
+                title,
+              );
         res.status(201).json(result);
       }),
     );

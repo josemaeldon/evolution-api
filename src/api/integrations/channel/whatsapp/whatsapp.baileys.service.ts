@@ -84,9 +84,16 @@ import { Boom } from '@hapi/boom';
 import { createId as cuid } from '@paralleldrive/cuid2';
 import { Instance, Message } from '@prisma/client';
 import { buttonFallbackText } from '@utils/buttonFallbackText';
-import { addDiagnosticEvent, bindDiagnostic, diagnosticFromBody, diagnosticTitle, getDiagnostic, traceDiagnostic } from '@utils/interactive-diagnostics';
 import { createJid } from '@utils/createJid';
 import { fetchLatestWaWebVersion } from '@utils/fetchLatestWaWebVersion';
+import {
+  addDiagnosticEvent,
+  bindDiagnostic,
+  diagnosticFromBody,
+  diagnosticTitle,
+  getDiagnostic,
+  traceDiagnostic,
+} from '@utils/interactive-diagnostics';
 import { makeProxyAgent, makeProxyAgentUndici } from '@utils/makeProxyAgent';
 import { getOnWhatsappCache, saveOnWhatsappCache } from '@utils/onWhatsappCache';
 import { status } from '@utils/renderStatus';
@@ -110,6 +117,7 @@ import makeWASocket, {
   DisconnectReason,
   downloadContentFromMessage,
   downloadMediaMessage,
+  generateMessageIDV2,
   generateWAMessageFromContent,
   getAggregateVotesInPollMessage,
   GetCatalogOptions,
@@ -126,7 +134,6 @@ import makeWASocket, {
   MessageUserReceiptUpdate,
   MiscMessageGenerationOptions,
   normalizeMessageContent,
-  generateMessageIDV2,
   ParticipantAction,
   prepareWAMessageMedia,
   Product,
@@ -831,9 +838,18 @@ export class BaileysStartupService extends ChannelStartupService {
         const attrs = packet.attrs;
         traceDiagnostic(this.instanceId, attrs.id, kind, attrs.type, attrs.error);
         if (process.env.WHATSAPP_INTERACTIVE_DIAGNOSTICS !== 'true') return;
-        this.logger.info(JSON.stringify({ event: 'whatsapp-delivery', kind, id: attrs.id, type: attrs.type, error: attrs.error,
-          fromKind: attrs.from?.endsWith('@lid') ? 'lid' : attrs.from?.endsWith('@s.whatsapp.net') ? 'pn' : 'other',
-          deviceReceipt: Boolean(attrs.participant), count: attrs.count }));
+        this.logger.info(
+          JSON.stringify({
+            event: 'whatsapp-delivery',
+            kind,
+            id: attrs.id,
+            type: attrs.type,
+            error: attrs.error,
+            fromKind: attrs.from?.endsWith('@lid') ? 'lid' : attrs.from?.endsWith('@s.whatsapp.net') ? 'pn' : 'other',
+            deviceReceipt: Boolean(attrs.participant),
+            count: attrs.count,
+          }),
+        );
       };
       this.client.ws.on('CB:ack,class:message', (packet) => logReceipt('ack', packet));
       this.client.ws.on('CB:receipt', (packet) => logReceipt('receipt', packet));
@@ -1827,7 +1843,8 @@ export class BaileysStartupService extends ChannelStartupService {
       for await (const { key: incomingKey, update } of args) {
         try {
           if (!incomingKey.id) continue;
-          if (update.status !== undefined) traceDiagnostic(this.instanceId, incomingKey.id, 'status', status[update.status] ?? String(update.status));
+          if (update.status !== undefined)
+            traceDiagnostic(this.instanceId, incomingKey.id, 'status', status[update.status] ?? String(update.status));
           // Batched device receipts may omit the remote JID. Recover only from the
           // original message in this instance, never from another receipt or tenant.
           let key = { ...incomingKey };
@@ -1845,8 +1862,12 @@ export class BaileysStartupService extends ChannelStartupService {
               this.logger.warn(`Skipping receipt without resolvable remoteJid: ${key.id}`);
               continue;
             }
-            key = { ...key, remoteJid: original.remoteJid, fromMe: key.fromMe ?? original.fromMe,
-              participant: key.participant ?? original.participant };
+            key = {
+              ...key,
+              remoteJid: original.remoteJid,
+              fromMe: key.fromMe ?? original.fromMe,
+              participant: key.participant ?? original.participant,
+            };
           }
           if (settings?.groupsIgnore && key.remoteJid?.includes('@g.us')) {
             continue;
@@ -2013,7 +2034,9 @@ export class BaileysStartupService extends ChannelStartupService {
           }
         } catch (error) {
           // A malformed receipt must not abort subsequent updates in the batch.
-          this.logger.error(`Failed to process message update ${incomingKey.id || 'unknown'}: ${error instanceof Error ? error.name : 'unknown error'}`);
+          this.logger.error(
+            `Failed to process message update ${incomingKey.id || 'unknown'}: ${error instanceof Error ? error.name : 'unknown error'}`,
+          );
         }
       }
 
@@ -2170,24 +2193,32 @@ export class BaileysStartupService extends ChannelStartupService {
     const client = this.client;
     let presenceQueue = Promise.resolve();
     client.ev.on('presence.update', (payload) => {
-      presenceQueue = presenceQueue.then(async () => {
-        if (this.endSession || this.client !== client || (this.localSettings.groupsIgnore && payload.id.includes('@g.us'))) {
-          return;
-        }
-
-        let idAlt: string | null = null;
-        if (isLidUser(payload.id) || isPnUser(payload.id)) {
-          try {
-            idAlt = isLidUser(payload.id)
-              ? await client.signalRepository.lidMapping.getPNForLID(payload.id)
-              : await client.signalRepository.lidMapping.getLIDForPN(payload.id);
-          } catch (error) {
-            this.logger.error(error);
+      presenceQueue = presenceQueue
+        .then(async () => {
+          if (
+            this.endSession ||
+            this.client !== client ||
+            (this.localSettings.groupsIgnore && payload.id.includes('@g.us'))
+          ) {
+            return;
           }
-        }
-        if (this.endSession || this.client !== client) return;
-        void this.sendDataWebhook(Events.PRESENCE_UPDATE, { ...payload, idAlt }).catch((error) => this.logger.error(error));
-      }).catch((error) => this.logger.error(error));
+
+          let idAlt: string | null = null;
+          if (isLidUser(payload.id) || isPnUser(payload.id)) {
+            try {
+              idAlt = isLidUser(payload.id)
+                ? await client.signalRepository.lidMapping.getPNForLID(payload.id)
+                : await client.signalRepository.lidMapping.getLIDForPN(payload.id);
+            } catch (error) {
+              this.logger.error(error);
+            }
+          }
+          if (this.endSession || this.client !== client) return;
+          void this.sendDataWebhook(Events.PRESENCE_UPDATE, { ...payload, idAlt }).catch((error) =>
+            this.logger.error(error),
+          );
+        })
+        .catch((error) => this.logger.error(error));
     });
 
     this.client.ev.process(async (events) => {
@@ -2464,7 +2495,9 @@ export class BaileysStartupService extends ChannelStartupService {
 
     if (message['viewOnceMessage'] || message['interactiveMessage'] || message['listMessage']) {
       const interactiveMessage = message.interactiveMessage ?? message.viewOnceMessage?.message?.interactiveMessage;
-      const nativeCopy = interactiveMessage?.nativeFlowMessage?.buttons?.some((button: { name?: string }) => ['cta_copy', 'cta_pix_code_copy'].includes(button.name || ''));
+      const nativeCopy = interactiveMessage?.nativeFlowMessage?.buttons?.some((button: { name?: string }) =>
+        ['cta_copy', 'cta_pix_code_copy'].includes(button.name || ''),
+      );
       const diagnostic = diagnosticFromBody(this.instanceId, interactiveMessage?.body?.text);
       if (diagnostic) {
         const mode = diagnostic.options.addressMode;
@@ -2483,37 +2516,69 @@ export class BaileysStartupService extends ChannelStartupService {
           }
           sender = mapped;
         }
-        if (!(mode === 'lid' ? isLidUser(sender) : isPnUser(sender))) throw new BadRequestException('Endereço de teste inválido');
+        if (!(mode === 'lid' ? isLidUser(sender) : isPnUser(sender)))
+          throw new BadRequestException('Endereço de teste inválido');
       }
       const m = generateWAMessageFromContent(sender, message, {
         timestamp: new Date(),
         userJid: this.instance.wuid,
-        messageId: messageId || (nativeCopy || diagnostic ? generateMessageIDV2(this.client.user?.id || this.instance.wuid) : undefined),
+        messageId:
+          messageId ||
+          (nativeCopy || diagnostic ? generateMessageIDV2(this.client.user?.id || this.instance.wuid) : undefined),
         quoted,
         ephemeralExpiration,
       });
-      if (diagnostic && m.key.id) bindDiagnostic(diagnostic, m.key.id, sender.endsWith('@lid') ? 'lid' : sender.endsWith('@s.whatsapp.net') ? 'pn' : 'other');
+      if (diagnostic && m.key.id)
+        bindDiagnostic(
+          diagnostic,
+          m.key.id,
+          sender.endsWith('@lid') ? 'lid' : sender.endsWith('@s.whatsapp.net') ? 'pn' : 'other',
+        );
       const id = await this.client.relayMessage(sender, m.message, {
         messageId: m.key.id,
-        ...(diagnostic ? { additionalAttributes: { type: diagnostic.options.wireType, ...(diagnostic.options.mediaType === 'native_flow' ? { cloudbr_diag_mediatype: 'native_flow' } : {}) } } : {}),
-        additionalNodes: diagnostic ? (diagnostic.options.biz === 'on' ? this.interactiveRelayNodes(false, diagnostic.options.flowName) : []) : message.listMessage
-          ? this.listRelayNodes()
-          : interactiveMessage
-            ? this.interactiveRelayNodes()
-            : undefined,
+        ...(diagnostic
+          ? {
+              additionalAttributes: {
+                type: diagnostic.options.wireType,
+                ...(diagnostic.options.mediaType === 'native_flow' ? { cloudbr_diag_mediatype: 'native_flow' } : {}),
+              },
+            }
+          : {}),
+        additionalNodes: diagnostic
+          ? diagnostic.options.biz === 'on'
+            ? this.interactiveRelayNodes(false, diagnostic.options.flowName)
+            : []
+          : message.listMessage
+            ? this.listRelayNodes()
+            : interactiveMessage
+              ? this.interactiveRelayNodes()
+              : undefined,
       });
       if (interactiveMessage && process.env.WHATSAPP_INTERACTIVE_DIAGNOSTICS === 'true') {
-        this.logger.info(JSON.stringify({
-          event: 'whatsapp-delivery', kind: 'interactive-relay', id: m.key.id,
-          buttonTypes: interactiveMessage.nativeFlowMessage?.buttons?.map((button: { name?: string }) => button.name),
-          addressing: sender.endsWith('@lid') ? 'lid' : sender.endsWith('@s.whatsapp.net') ? 'pn' : 'other',
-          senderHasLid: Boolean(this.client.user?.lid),
-          envelope: message.viewOnceMessage ? 'viewOnce' : 'direct',
-          flowParams: interactiveMessage.nativeFlowMessage?.buttons?.some((button: { name?: string }) => button.name === 'cta_pix_code_copy') ? 'pix-native' : process.env.PIX_WHATSAPP_FORMAT === 'structured' ? 'structured-configured' : 'baseline',
-        }));
+        this.logger.info(
+          JSON.stringify({
+            event: 'whatsapp-delivery',
+            kind: 'interactive-relay',
+            id: m.key.id,
+            buttonTypes: interactiveMessage.nativeFlowMessage?.buttons?.map((button: { name?: string }) => button.name),
+            addressing: sender.endsWith('@lid') ? 'lid' : sender.endsWith('@s.whatsapp.net') ? 'pn' : 'other',
+            senderHasLid: Boolean(this.client.user?.lid),
+            envelope: message.viewOnceMessage ? 'viewOnce' : 'direct',
+            flowParams: interactiveMessage.nativeFlowMessage?.buttons?.some(
+              (button: { name?: string }) => button.name === 'cta_pix_code_copy',
+            )
+              ? 'pix-native'
+              : process.env.PIX_WHATSAPP_FORMAT === 'structured'
+                ? 'structured-configured'
+                : 'baseline',
+          }),
+        );
       }
       // Retain Baileys' generated key for native copy messages: participant is not the recipient in a direct chat.
-      m.key = nativeCopy || diagnostic ? { ...m.key, id } : { id, remoteJid: sender, participant: isPnUser(sender) ? sender : undefined, fromMe: true };
+      m.key =
+        nativeCopy || diagnostic
+          ? { ...m.key, id }
+          : { id, remoteJid: sender, participant: isPnUser(sender) ? sender : undefined, fromMe: true };
       for (const [key, value] of Object.entries(m)) {
         if (!value || (isArray(value) && value.length) === 0) {
           delete m[key];
@@ -3792,7 +3857,8 @@ export class BaileysStartupService extends ChannelStartupService {
     const hasReplyButtons = data.buttons.some((btn) => btn.type === 'reply');
     const hasCopyButton = data.buttons.some((btn) => btn.type === 'copy');
     const diagnostic = data.diagnosticId ? getDiagnostic(this.instanceId, data.diagnosticId) : undefined;
-    if (data.diagnosticId && (!diagnostic || diagnostic.messageId || data.title !== diagnosticTitle(diagnostic.id))) throw new BadRequestException('Teste inválido');
+    if (data.diagnosticId && (!diagnostic || diagnostic.messageId || data.title !== diagnosticTitle(diagnostic.id)))
+      throw new BadRequestException('Teste inválido');
 
     const hasPixButton = data.buttons.some((btn) => btn.type === 'pix');
 
@@ -3877,8 +3943,13 @@ export class BaileysStartupService extends ChannelStartupService {
 
     // Opt-in compatibility experiment: keep the iOS-confirmed envelope and relay nodes unchanged.
     // Only alter the two-button native-flow parameters, so results can be compared independently.
-    if (!diagnostic && hasCopyButton && process.env.PIX_WHATSAPP_FORMAT === 'structured' &&
-      buttons.length === 2 && buttons.some((button) => button.name === 'cta_url')) {
+    if (
+      !diagnostic &&
+      hasCopyButton &&
+      process.env.PIX_WHATSAPP_FORMAT === 'structured' &&
+      buttons.length === 2 &&
+      buttons.some((button) => button.name === 'cta_url')
+    ) {
       message.interactiveMessage.nativeFlowMessage.messageParamsJson = JSON.stringify({
         bottom_sheet: { in_thread_buttons_limit: 2, list_title: 'Opções de pagamento', button_title: 'Ver opções' },
       });
@@ -3891,8 +3962,13 @@ export class BaileysStartupService extends ChannelStartupService {
     // Experimental action name observed in the Android native-flow registry.
     // The parameter schema and mixed-flow eligibility are not publicly established.
     // Keep the existing copy parameters intact and change only the action name.
-    if (!diagnostic && hasCopyButton && process.env.PIX_WHATSAPP_FORMAT === 'pix-native' &&
-      buttons.length === 2 && buttons.some((button) => button.name === 'cta_url')) {
+    if (
+      !diagnostic &&
+      hasCopyButton &&
+      process.env.PIX_WHATSAPP_FORMAT === 'pix-native' &&
+      buttons.length === 2 &&
+      buttons.some((button) => button.name === 'cta_url')
+    ) {
       for (const button of buttons) {
         if (button.name === 'cta_copy') button.name = 'cta_pix_code_copy';
       }
@@ -3900,7 +3976,11 @@ export class BaileysStartupService extends ChannelStartupService {
 
     const fallbackText = buttonFallbackText(data);
     const outgoingMessage: proto.IMessage = (diagnostic ? diagnostic.envelope === 'wrapped' : hasCopyButton)
-      ? { viewOnceMessage: { message: { messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 }, ...message } } }
+      ? {
+          viewOnceMessage: {
+            message: { messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 }, ...message },
+          },
+        }
       : message;
     try {
       return await this.sendMessageWithTyping(data.number, outgoingMessage, {
