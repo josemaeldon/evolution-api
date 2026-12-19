@@ -81,6 +81,7 @@ model Instance {
   Chat                    Chat[]
   Contact                 Contact[]
   ManagerLabel            ManagerLabel[]
+  QuickMessage            QuickMessage[]
   BulkCampaign            BulkCampaign[]
   Message                 Message[]
   Webhook                 Webhook?
@@ -707,6 +708,18 @@ model Template {
   updatedAt  DateTime  @updatedAt @db.Timestamp
   Instance   Instance  @relation(fields: [instanceId], references: [id], onDelete: Cascade)
   instanceId String
+}
+
+model QuickMessage {
+  id         String   @id @default(cuid())
+  instanceId String
+  title      String   @db.VarChar(80)
+  text       String   @db.Text
+  createdAt  DateTime @default(now()) @db.Timestamp
+  updatedAt  DateTime @updatedAt @db.Timestamp
+  Instance   Instance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+
+  @@index([instanceId, title])
 }
 
 model Dify {

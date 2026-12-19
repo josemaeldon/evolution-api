@@ -21,6 +21,7 @@ import { ChatInteractiveComposer } from "@/components/chat-interactive-composer"
 import { ChatInteractiveMessage } from "@/components/chat-interactive-message";
 import { ChatEmojiPicker } from "@/components/chat-emoji-picker";
 import { ChatContactMessage } from "@/components/chat-contact-message";
+import { ChatQuickMessages } from "@/components/chat-quick-messages";
 
 import { useInstance } from "@/contexts/InstanceContext";
 
@@ -1834,6 +1835,21 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
               {!recordingActive && <div className="chat-composer-tools flex min-w-0 shrink-0 items-center gap-1 flex-wrap">
               <div className="flex flex-shrink-0 items-center">{instance && <MediaOptions instance={instance} setSelectedMedia={setSelectedMedia} />}</div>
               {!recordingActive && <ChatEmojiPicker label="Inserir emoji" onSelect={insertEmoji} disabled={isSending} />}
+              {!recordingActive && instance?.name && (
+                <ChatQuickMessages
+                  instanceName={instance.name}
+                  currentText={messageText}
+                  disabled={isSending || Boolean(selectedMedia)}
+                  onSelect={(text) => {
+                    setMessageText(text);
+                    updateTyping(text);
+                    requestAnimationFrame(() => {
+                      textareaRef.current?.focus();
+                      handleTextareaChange();
+                    });
+                  }}
+                />
+              )}
               {!recordingActive && instance?.token && remoteJid && (
                 <ChatInteractiveComposer
                   key={remoteJid}

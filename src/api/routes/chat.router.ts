@@ -21,7 +21,7 @@ import {
 } from '@api/dto/chat.dto';
 import { InstanceDto } from '@api/dto/instance.dto';
 import { Query } from '@api/repository/repository.service';
-import { chatController } from '@api/server.module';
+import { chatController, prismaRepository } from '@api/server.module';
 import { managerSender, recordManagerSender, runIdempotentSend } from '@api/services/manager-message.service';
 import { Contact, Message, MessageUpdate } from '@prisma/client';
 import {
@@ -54,6 +54,73 @@ export class ChatRouter extends RouterBroker {
   constructor(...guards: RequestHandler[]) {
     super();
     this.router
+      .get(this.routerPath('quickMessages'), ...guards, async (req, res) => {
+        const instance = await prismaRepository.instance.findUnique({
+          where: { name: req.params.instanceName },
+          select: { id: true },
+        });
+        if (!instance) return res.status(HttpStatus.NOT_FOUND).json({ error: 'Instância não encontrada' });
+        const messages = await prismaRepository.quickMessage.findMany({
+          where: { instanceId: instance.id },
+          orderBy: [{ title: 'asc' }, { createdAt: 'asc' }],
+          select: { id: true, title: true, text: true },
+        });
+        return res.status(HttpStatus.OK).json(messages);
+      })
+      .post(this.routerPath('quickMessages'), ...guards, async (req, res) => {
+        const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+        const messageText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+        if (!title || title.length > 80 || !messageText || messageText.length > 10000) {
+          return res
+            .status(HttpStatus.BAD_REQUEST)
+            .json({ error: 'Informe um título de até 80 caracteres e uma mensagem de até 10.000 caracteres' });
+        }
+        const instance = await prismaRepository.instance.findUnique({
+          where: { name: req.params.instanceName },
+          select: { id: true },
+        });
+        if (!instance) return res.status(HttpStatus.NOT_FOUND).json({ error: 'Instância não encontrada' });
+        if ((await prismaRepository.quickMessage.count({ where: { instanceId: instance.id } })) >= 200) {
+          return res.status(HttpStatus.BAD_REQUEST).json({ error: 'Limite de 200 mensagens rápidas por instância' });
+        }
+        const message = await prismaRepository.quickMessage.create({
+          data: { instanceId: instance.id, title, text: messageText },
+          select: { id: true, title: true, text: true },
+        });
+        return res.status(HttpStatus.CREATED).json(message);
+      })
+      .put('/quickMessages/:instanceName/:messageId', ...guards, async (req, res) => {
+        const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+        const messageText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+        if (!title || title.length > 80 || !messageText || messageText.length > 10000) {
+          return res
+            .status(HttpStatus.BAD_REQUEST)
+            .json({ error: 'Informe um título de até 80 caracteres e uma mensagem de até 10.000 caracteres' });
+        }
+        const instance = await prismaRepository.instance.findUnique({
+          where: { name: req.params.instanceName },
+          select: { id: true },
+        });
+        if (!instance) return res.status(HttpStatus.NOT_FOUND).json({ error: 'Instância não encontrada' });
+        const changed = await prismaRepository.quickMessage.updateMany({
+          where: { id: req.params.messageId, instanceId: instance.id },
+          data: { title, text: messageText },
+        });
+        if (!changed.count) return res.status(HttpStatus.NOT_FOUND).json({ error: 'Mensagem rápida não encontrada' });
+        return res.status(HttpStatus.OK).json({ id: req.params.messageId, title, text: messageText });
+      })
+      .delete('/quickMessages/:instanceName/:messageId', ...guards, async (req, res) => {
+        const instance = await prismaRepository.instance.findUnique({
+          where: { name: req.params.instanceName },
+          select: { id: true },
+        });
+        if (!instance) return res.status(HttpStatus.NOT_FOUND).json({ error: 'Instância não encontrada' });
+        const changed = await prismaRepository.quickMessage.deleteMany({
+          where: { id: req.params.messageId, instanceId: instance.id },
+        });
+        if (!changed.count) return res.status(HttpStatus.NOT_FOUND).json({ error: 'Mensagem rápida não encontrada' });
+        return res.status(204).send();
+      })
       .post(this.routerPath('whatsappNumbers'), ...guards, async (req, res) => {
         try {
           const response = await this.dataValidate<WhatsAppNumberDto>({

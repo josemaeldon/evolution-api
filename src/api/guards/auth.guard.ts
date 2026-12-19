@@ -14,6 +14,7 @@ const USER_CHAT_ACTIONS = new Set([
   'markChatUnread',
   'deleteMessageForEveryone',
   'forwardMessage',
+  'quickMessages',
   'fetchProfilePictureUrl',
   'getBase64FromMediaMessage',
   'updateMessage',
