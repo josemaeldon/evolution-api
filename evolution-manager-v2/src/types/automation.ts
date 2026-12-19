@@ -9,5 +9,6 @@ export type AutomationNode = {
   buttons: AutomationButton[];
 };
 export type AutomationEdge = { source: string; buttonId: string; target: string };
-export type AutomationDefinition = { startNodeId: string; nodes: AutomationNode[]; edges: AutomationEdge[] };
+export type AutomationDefinition = { startNodeId: string; nodes: AutomationNode[]; edges: AutomationEdge[]; finishConversation?: boolean };
 export type AutomationFlow = { id: string; name: string; definition: AutomationDefinition; updatedAt: string };
+export type AutomationSettings = { defaultFlowId: string | null; triggerMode: "off" | "new_conversation" | "keyword"; keyword: string | null };

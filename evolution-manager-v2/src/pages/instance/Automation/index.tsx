@@ -7,7 +7,7 @@ import { Button } from "@evoapi/design-system/button";
 
 import { useInstance } from "@/contexts/InstanceContext";
 import { api } from "@/lib/queries/api";
-import { AutomationDefinition, AutomationFlow, AutomationNode } from "@/types/automation";
+import { AutomationDefinition, AutomationFlow, AutomationNode, AutomationSettings } from "@/types/automation";
 
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -26,6 +26,7 @@ const emptyDefinition = (): AutomationDefinition => {
   const button = newId();
   return {
     startNodeId: start,
+    finishConversation: false,
     nodes: [
       { id: start, kind: "buttons", title: "Boas-vindas", body: "Como podemos ajudar?", x: 80, y: 180, buttons: [{ id: button, label: "Continuar" }] },
       { id: end, kind: "text", title: "Encerramento", body: "Obrigado! Em breve entraremos em contato.", x: 550, y: 180, buttons: [] },
@@ -50,6 +51,9 @@ export function Automation() {
   const [selectedNodeId, setSelectedNodeId] = useState("");
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [settings, setSettings] = useState<AutomationSettings>({ defaultFlowId: null, triggerMode: "off", keyword: null });
+  const settingsLoadedFor = useRef<string | null>(null);
   const [zoom, setZoom] = useState(1);
   const [isPanning, setIsPanning] = useState(false);
   const [connecting, setConnecting] = useState<{ source: string; buttonId: string; x: number; y: number } | null>(null);
@@ -63,9 +67,20 @@ export function Automation() {
     queryFn: async () => (await api.get(`/automations/${instance!.name}`)).data,
     enabled: Boolean(instance?.name),
   });
+  const { data: savedSettings } = useQuery<AutomationSettings>({
+    queryKey: ["automationSettings", instance?.name],
+    queryFn: async () => (await api.get(`/automations/${instance!.name}/settings`)).data,
+    enabled: Boolean(instance?.name),
+  });
   const selectedNode = definition.nodes.find((node) => node.id === selectedNodeId);
   const worldWidth = Math.max(WORLD_WIDTH, ...definition.nodes.map((node) => node.x + NODE_WIDTH + 120));
   const worldHeight = Math.max(WORLD_HEIGHT, ...definition.nodes.map((node) => node.y + 300));
+
+  useEffect(() => {
+    if (!instance?.name || !savedSettings || settingsLoadedFor.current === instance.name) return;
+    setSettings(savedSettings);
+    settingsLoadedFor.current = instance.name;
+  }, [instance?.name, savedSettings]);
 
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
@@ -226,11 +241,29 @@ export function Automation() {
     }
   };
 
+  const saveSettings = async () => {
+    if (!instance?.name || savingSettings) return;
+    if (settings.triggerMode !== "off" && !settings.defaultFlowId) return toast.error("Selecione o fluxo padrão.");
+    if (settings.triggerMode === "keyword" && !settings.keyword?.trim()) return toast.error("Informe a palavra-chave.");
+    setSavingSettings(true);
+    try {
+      const response = await api.put<AutomationSettings>(`/automations/${instance.name}/settings`, settings);
+      setSettings(response.data);
+      await queryClient.invalidateQueries({ queryKey: ["automationSettings", instance.name] });
+      toast.success("Disparo automático configurado.");
+    } catch (cause: any) {
+      toast.error(cause?.response?.data?.error || "Não foi possível salvar o disparo automático.");
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
   const removeFlow = async () => {
     if (!instance?.name || !flowId || !window.confirm(`Excluir “${name}” e encerrar suas execuções?`)) return;
     try {
       await api.delete(`/automations/${instance.name}/${flowId}`);
       await queryClient.invalidateQueries({ queryKey: ["automations", instance.name] });
+      if (settings.defaultFlowId === flowId) setSettings({ defaultFlowId: null, triggerMode: "off", keyword: null });
       setFlowId(null);
       setName("Novo fluxo");
       setDefinition(emptyDefinition());
@@ -248,6 +281,13 @@ export function Automation() {
         <div><h1 className="flex items-center gap-2 text-2xl font-semibold"><Workflow className="h-6 w-6 text-primary" /> Automação</h1><p className="mt-1 text-sm text-muted-foreground">Monte conversas com botões e conecte cada escolha à próxima etapa.</p></div>
         <div className="flex gap-2"><Button type="button" variant="outline" onClick={resetNew}><Plus className="mr-2 h-4 w-4" /> Novo fluxo</Button><Button type="button" disabled={saving} onClick={save}><Save className="mr-2 h-4 w-4" /> {saving ? "Salvando…" : "Salvar fluxo"}</Button></div>
       </div>
+      <section className="grid gap-3 rounded-xl border bg-card p-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] md:items-end" aria-label="Disparo automático">
+        <div className="space-y-1"><label htmlFor="automation-default-flow" className="text-sm font-medium">Fluxo padrão</label><select id="automation-default-flow" className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={settings.defaultFlowId || ""} onChange={(event) => setSettings((current) => ({ ...current, defaultFlowId: event.target.value || null }))}><option value="">Selecione um fluxo salvo</option>{flows.map((flow) => <option key={flow.id} value={flow.id}>{flow.name}</option>)}</select></div>
+        <div className="space-y-1"><label htmlFor="automation-trigger" className="text-sm font-medium">Quando disparar</label><select id="automation-trigger" className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={settings.triggerMode} onChange={(event) => setSettings((current) => ({ ...current, triggerMode: event.target.value as AutomationSettings["triggerMode"] }))}><option value="off">Somente envio manual no chat</option><option value="new_conversation">Nova conversa</option><option value="keyword">Palavra-chave</option></select></div>
+        <Button type="button" disabled={savingSettings} onClick={saveSettings}>{savingSettings ? "Salvando…" : "Salvar disparo"}</Button>
+        {settings.triggerMode === "keyword" && <label className="space-y-1 md:col-span-3"><span className="text-sm font-medium">Palavra-chave</span><Input maxLength={100} value={settings.keyword || ""} onChange={(event) => setSettings((current) => ({ ...current, keyword: event.target.value }))} placeholder="Ex.: atendimento" /><span className="block text-xs text-muted-foreground">O texto recebido deve corresponder à palavra-chave, sem diferenciar maiúsculas de minúsculas.</span></label>}
+        <p className="text-xs text-muted-foreground md:col-span-3">O envio manual de qualquer fluxo continua disponível nas mensagens interativas do chat.</p>
+      </section>
       <div className="grid gap-4 xl:grid-cols-[220px_minmax(0,1fr)_300px]">
         <aside className="space-y-4 rounded-xl border bg-card p-3">
           <div><h2 className="text-sm font-semibold">Fluxos salvos</h2><p className="text-xs text-muted-foreground">Selecione um fluxo para editar.</p></div>
@@ -268,6 +308,7 @@ export function Automation() {
 
         <section className="min-w-0 space-y-2">
           <label className="block text-sm font-medium">Nome do fluxo <Input className="mt-1" maxLength={120} value={name} onChange={(event) => { setName(event.target.value); setDirty(true); }} /></label>
+          <label className="flex items-center gap-2 rounded-lg border bg-card p-3 text-sm"><input type="checkbox" checked={Boolean(definition.finishConversation)} onChange={(event) => changeDefinition((current) => ({ ...current, finishConversation: event.target.checked }))} /> Marcar a conversa como finalizada ao chegar a uma mensagem final</label>
           <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-2" aria-label="Controles do construtor">
             <Button type="button" size="sm" variant="outline" onClick={() => zoomAroundCenter(zoom / 1.25)} disabled={zoom <= MIN_ZOOM} aria-label="Diminuir zoom"><Minus className="h-4 w-4" /></Button>
             <Button type="button" size="sm" variant="ghost" onClick={() => zoomAroundCenter(1)} title="Voltar ao zoom de 100%">{Math.round(zoom * 100)}%</Button>

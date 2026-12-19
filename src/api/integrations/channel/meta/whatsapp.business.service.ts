@@ -18,7 +18,7 @@ import * as s3Service from '@api/integrations/storage/s3/libs/minio.server';
 import { ProviderFiles } from '@api/provider/sessions';
 import { PrismaRepository } from '@api/repository/repository.service';
 import { chatbotController } from '@api/server.module';
-import { handleAutomationReply } from '@api/services/automation.service';
+import { handleAutomationInbound } from '@api/services/automation.service';
 import { CacheService } from '@api/services/cache.service';
 import { ChannelStartupService } from '@api/services/channel.service';
 import { getCompanyStorageTarget, hasCompanyStorageCapacity } from '@api/services/manager-storage.service';
@@ -670,14 +670,15 @@ export class BusinessStartupService extends ChannelStartupService {
         let automationHandled = false;
         const inbound = received.messages[0];
         const replyId = inbound.interactive?.button_reply?.id || inbound.button?.payload;
-        if (!messageRaw.key.fromMe && replyId) {
+        if (!messageRaw.key.fromMe) {
           try {
-            automationHandled = await handleAutomationReply({
+            automationHandled = await handleAutomationInbound({
               instanceName: this.instance.name,
               instanceId: this.instanceId,
               remoteJid: messageRaw.key.remoteJid,
               inboundId: inbound.id,
               replyId,
+              text: inbound.text?.body,
               contextMessageId: inbound.context?.id,
               business: true,
             });

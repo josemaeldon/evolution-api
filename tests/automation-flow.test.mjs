@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { nextAutomationNode, parseAutomationDefinition } from '../src/api/services/automation.definition.ts';
+import { matchesAutomationKeyword, nextAutomationNode, parseAutomationDefinition } from '../src/api/services/automation.definition.ts';
 import { baileysAutomationReply, parseAutomationButtonId } from '../src/api/services/automation-reply.ts';
 
 const graph = () => ({
@@ -49,4 +49,12 @@ test('extracts Baileys native reply ID and original message ID', () => {
   assert.equal(baileysAutomationReply({ message: { conversation: 'Sim' } }).replyId, undefined);
   assert.deepEqual(parseAutomationButtonId('af_session_1_yes'), { sessionId: 'session', step: 1, buttonId: 'yes' });
   assert.equal(parseAutomationButtonId('af_session_1_yes extra'), null);
+});
+
+test('accepts finalization only as a boolean and matches keywords exactly', () => {
+  assert.equal(parseAutomationDefinition({ ...graph(), finishConversation: true })?.finishConversation, true);
+  assert.equal(parseAutomationDefinition({ ...graph(), finishConversation: 'true' }), null);
+  assert.equal(matchesAutomationKeyword('  ATENDIMENTO ', 'atendimento'), true);
+  assert.equal(matchesAutomationKeyword('quero atendimento', 'atendimento'), false);
+  assert.equal(matchesAutomationKeyword('', 'atendimento'), false);
 });

@@ -27,6 +27,57 @@ export class AutomationRouter {
       return res.json(flows);
     });
 
+    this.router.get('/:instanceName/settings', async (req, res) => {
+      const instance = await prismaRepository.instance.findUnique({
+        where: { name: req.params.instanceName },
+        select: { automationDefaultFlowId: true, automationTriggerMode: true, automationKeyword: true },
+      });
+      if (!instance) return res.status(404).json(error('Instância não encontrada'));
+      return res.json({
+        defaultFlowId: instance.automationDefaultFlowId,
+        triggerMode: instance.automationTriggerMode,
+        keyword: instance.automationKeyword,
+      });
+    });
+
+    this.router.put('/:instanceName/settings', async (req, res) => {
+      const instance = await prismaRepository.instance.findUnique({
+        where: { name: req.params.instanceName },
+        select: { id: true },
+      });
+      if (!instance) return res.status(404).json(error('Instância não encontrada'));
+      const triggerMode = req.body?.triggerMode;
+      const defaultFlowId = req.body?.defaultFlowId;
+      const keyword = typeof req.body?.keyword === 'string' ? req.body.keyword.trim() : '';
+      if (!['off', 'new_conversation', 'keyword'].includes(triggerMode))
+        return res.status(400).json(error('Selecione um gatilho válido'));
+      if (triggerMode !== 'off' && (typeof defaultFlowId !== 'string' || !defaultFlowId))
+        return res.status(400).json(error('Selecione o fluxo padrão'));
+      if (triggerMode === 'keyword' && (!keyword || keyword.length > 100))
+        return res.status(400).json(error('Informe uma palavra-chave de até 100 caracteres'));
+      if (triggerMode !== 'off') {
+        const flow = await prismaRepository.automationFlow.findFirst({
+          where: { id: defaultFlowId, instanceId: instance.id },
+          select: { id: true },
+        });
+        if (!flow) return res.status(400).json(error('Fluxo padrão não encontrado nesta instância'));
+      }
+      const updated = await prismaRepository.instance.update({
+        where: { id: instance.id },
+        data: {
+          automationDefaultFlowId: triggerMode === 'off' ? null : defaultFlowId,
+          automationTriggerMode: triggerMode,
+          automationKeyword: triggerMode === 'keyword' ? keyword : null,
+        },
+        select: { automationDefaultFlowId: true, automationTriggerMode: true, automationKeyword: true },
+      });
+      return res.json({
+        defaultFlowId: updated.automationDefaultFlowId,
+        triggerMode: updated.automationTriggerMode,
+        keyword: updated.automationKeyword,
+      });
+    });
+
     this.router.post('/:instanceName', async (req, res) => {
       const instance = await prismaRepository.instance.findUnique({
         where: { name: req.params.instanceName },
@@ -75,6 +126,10 @@ export class AutomationRouter {
         where: { id: req.params.flowId, instanceId: instance.id },
       });
       if (!changed.count) return res.status(404).json(error('Fluxo não encontrado'));
+      await prismaRepository.instance.updateMany({
+        where: { id: instance.id, automationDefaultFlowId: req.params.flowId },
+        data: { automationDefaultFlowId: null, automationTriggerMode: 'off', automationKeyword: null },
+      });
       return res.status(204).send();
     });
 

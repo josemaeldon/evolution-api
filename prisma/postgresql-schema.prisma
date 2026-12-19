@@ -69,6 +69,9 @@ model Instance {
   profileName             String?                  @db.VarChar(100)
   profilePicUrl           String?                  @db.VarChar(500)
   integration             String?                  @db.VarChar(100)
+  automationDefaultFlowId String?
+  automationTriggerMode   String                   @default("off") @db.VarChar(20)
+  automationKeyword       String?                  @db.VarChar(100)
   number                  String?                  @db.VarChar(100)
   businessId              String?                  @db.VarChar(100)
   token                   String?                  @db.VarChar(255)
@@ -266,6 +269,8 @@ model Chat {
   Instance       Instance  @relation(fields: [instanceId], references: [id], onDelete: Cascade)
   instanceId     String
   unreadMessages Int       @default(0)
+  finalizedAt       DateTime? @db.Timestamp
+  automationOpenedAt DateTime? @db.Timestamp
 
   @@unique([instanceId, remoteJid])
   @@index([instanceId])

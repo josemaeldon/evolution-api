@@ -59,7 +59,7 @@ import * as s3Service from '@api/integrations/storage/s3/libs/minio.server';
 import { ProviderFiles } from '@api/provider/sessions';
 import { PrismaRepository, Query } from '@api/repository/repository.service';
 import { chatbotController, waMonitor } from '@api/server.module';
-import { handleAutomationReply } from '@api/services/automation.service';
+import { handleAutomationInbound } from '@api/services/automation.service';
 import { baileysAutomationReply } from '@api/services/automation-reply';
 import { CacheService } from '@api/services/cache.service';
 import { ChannelStartupService } from '@api/services/channel.service';
@@ -1751,15 +1751,16 @@ export class BaileysStartupService extends ChannelStartupService {
           this.sendDataWebhook(Events.MESSAGES_UPSERT, messageRaw);
 
           let automationHandled = false;
-          if (!received.key.fromMe && !isJidGroup(messageRaw.key.remoteJid)) {
+          if (type === 'notify' && !received.key.fromMe && !isJidGroup(messageRaw.key.remoteJid)) {
             const reply = baileysAutomationReply(received);
             try {
-              automationHandled = await handleAutomationReply({
+              automationHandled = await handleAutomationInbound({
                 instanceName: this.instance.name,
                 instanceId: this.instanceId,
                 remoteJid: messageRaw.key.remoteJid,
                 remoteJidAlt: messageRaw.key.remoteJidAlt,
                 inboundId: received.key.id,
+                text: normalizedReceivedContent?.conversation || normalizedReceivedContent?.extendedTextMessage?.text,
                 ...reply,
               });
             } catch (error) {

@@ -528,6 +528,7 @@ function Chat() {
                         )}
                       </div>
                       <p className="truncate text-sm text-muted-foreground">{formatJid(chat.remoteJid)}</p>
+                      {chat.finalizedAt && <span className="mt-1 inline-block rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">Finalizada</span>}
                       {contactLabelsByJid.get(chat.remoteJid)?.length ? (
                         <div className="mt-1 flex flex-wrap gap-1">
                           {contactLabelsByJid.get(chat.remoteJid)?.map((label) => (

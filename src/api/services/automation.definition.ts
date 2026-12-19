@@ -9,7 +9,12 @@ export type AutomationNode = {
   buttons: AutomationButton[];
 };
 export type AutomationEdge = { source: string; buttonId: string; target: string };
-export type AutomationDefinition = { startNodeId: string; nodes: AutomationNode[]; edges: AutomationEdge[] };
+export type AutomationDefinition = {
+  startNodeId: string;
+  nodes: AutomationNode[];
+  edges: AutomationEdge[];
+  finishConversation: boolean;
+};
 
 const validId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value);
 
@@ -17,6 +22,7 @@ export function parseAutomationDefinition(value: unknown): AutomationDefinition 
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
   if (!validId(raw.startNodeId) || !Array.isArray(raw.nodes) || !Array.isArray(raw.edges)) return null;
+  if (raw.finishConversation !== undefined && typeof raw.finishConversation !== 'boolean') return null;
   if (!raw.nodes.length || raw.nodes.length > 50 || raw.edges.length > 150) return null;
   const nodes: AutomationNode[] = [];
   const nodeIds = new Set<string>();
@@ -92,7 +98,7 @@ export function parseAutomationDefinition(value: unknown): AutomationDefinition 
     edges.push({ source: edge.source as string, buttonId: edge.buttonId as string, target: edge.target as string });
   }
   if (nodes.some((node) => node.buttons.some((button) => !sourceButtons.has(`${node.id}:${button.id}`)))) return null;
-  return { startNodeId: raw.startNodeId as string, nodes, edges };
+  return { startNodeId: raw.startNodeId as string, nodes, edges, finishConversation: raw.finishConversation === true };
 }
 
 export function nextAutomationNode(
@@ -104,4 +110,10 @@ export function nextAutomationNode(
   if (!current?.buttons.some((button) => button.id === buttonId)) return null;
   const edge = definition.edges.find((item) => item.source === currentNodeId && item.buttonId === buttonId);
   return definition.nodes.find((node) => node.id === edge?.target) || null;
+}
+
+export function matchesAutomationKeyword(text: string | undefined, keyword: string | null): boolean {
+  return Boolean(
+    text?.trim() && keyword && text.trim().toLocaleLowerCase('pt-BR') === keyword.toLocaleLowerCase('pt-BR'),
+  );
 }

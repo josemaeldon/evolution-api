@@ -65,6 +65,7 @@ export type Chat = {
   updatedAt: string;
   instanceId: string;
   unreadCount?: number;
+  finalizedAt?: string | null;
 };
 
 export type Key = {
