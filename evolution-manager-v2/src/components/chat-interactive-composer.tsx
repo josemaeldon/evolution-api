@@ -9,8 +9,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/queries/api";
 import { ContentPortal } from "@/types/portal";
 import { ChatForm } from "@/types/chat-form";
+import { AutomationFlow } from "@/types/automation";
 
-type Kind = "buttons" | "sicoob" | "list" | "poll" | "flow" | "form" | "portal";
+type Kind = "buttons" | "sicoob" | "list" | "poll" | "flow" | "form" | "portal" | "automation";
 
 type Props = {
   instanceName: string;
@@ -28,6 +29,7 @@ const routes: Record<Kind, string> = {
   flow: "sendFlow",
   form: "sendButtons",
   portal: "sendButtons",
+  automation: "sendButtons",
 };
 
 const labels: Record<Kind, string> = {
@@ -38,16 +40,23 @@ const labels: Record<Kind, string> = {
   flow: "Flow do WhatsApp",
   form: "Formulário",
   portal: "Portal",
+  automation: "Automação",
 };
 
 export function ChatInteractiveComposer({ instanceName, token, integration, remoteJid }: Props) {
   const business = integration === "WHATSAPP-BUSINESS";
   const supported = business || integration === "WHATSAPP-BAILEYS";
   const group = remoteJid.endsWith("@g.us");
-  const kinds: Kind[] = group ? ["poll"] : business ? ["buttons", "list", "flow", "form", "portal"] : ["buttons", "sicoob", "list", "poll", "form", "portal"];
+  const kinds: Kind[] = group ? ["poll"] : business ? ["buttons", "list", "flow", "form", "portal", "automation"] : ["buttons", "sicoob", "list", "poll", "form", "portal", "automation"];
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [formId, setFormId] = useState("");
+  const [automationId, setAutomationId] = useState("");
+  const { data: automations = [] } = useQuery<AutomationFlow[]>({
+    queryKey: ["automations", instanceName],
+    queryFn: async () => (await api.get(`/automations/${instanceName}`)).data,
+    enabled: open && !!instanceName,
+  });
   const { data: forms = [] } = useQuery<ChatForm[]>({
     queryKey: ["chatForms", instanceName],
     queryFn: async () => (await api.get(`/forms/${instanceName}`)).data,
@@ -83,7 +92,9 @@ export function ChatInteractiveComposer({ instanceName, token, integration, remo
 
   const entries = items.map((item) => item.trim()).filter(Boolean);
   const valid =
-    kind === "portal"
+    kind === "automation"
+      ? Boolean(automations.some((flow) => flow.id === automationId))
+      : kind === "portal"
       ? Boolean(portal?.published && !portalError && !portalLoading)
       : kind === "form"
       ? Boolean(selectedForm)
@@ -100,13 +111,21 @@ export function ChatInteractiveComposer({ instanceName, token, integration, remo
   const send = async () => {
     if (!valid || sendingRef.current) return;
     sendingRef.current = true;
-    const signature = JSON.stringify({ remoteJid, kind, title, body, cta, items, flowId, screenId, formId, amount, selectableCount });
+    const signature = JSON.stringify({ remoteJid, kind, title, body, cta, items, flowId, screenId, formId, automationId, amount, selectableCount });
     const clientRequestId = pendingRequestRef.current?.signature === signature ? pendingRequestRef.current.id : crypto.randomUUID();
     pendingRequestRef.current = { signature, id: clientRequestId };
     setSending(true);
     setError("");
     const number = remoteJid.split("@")[0];
     try {
+      if (kind === "automation") {
+        await api.post(`/automations/${instanceName}/${automationId}/start`, { remoteJid, clientRequestId }, { headers: { apikey: token } });
+        pendingRequestRef.current = null;
+        await Promise.all([queryClient.invalidateQueries({ queryKey: ["chats", "findMessages"] }), queryClient.invalidateQueries({ queryKey: ["chats", "findChats"] })]);
+        setOpen(false);
+        setAutomationId("");
+        return;
+      }
       if (kind === "sicoob") {
         await api.post(`/pix/create-sicoob/${instanceName}`, { remoteJid, title: title.trim(), amount: apiAmount, description: body.trim(), payerEmail: payerEmail.trim() }, { headers: { apikey: token } });
         pendingRequestRef.current = null;
@@ -156,6 +175,7 @@ export function ChatInteractiveComposer({ instanceName, token, integration, remo
       setFlowId("");
       setScreenId("");
       setFormId("");
+      setAutomationId("");
       setAmount("");
     } catch (cause: any) {
       setError(cause?.response?.data?.response?.message || cause?.response?.data?.message || cause?.message || "Não foi possível enviar a mensagem.");
@@ -209,12 +229,23 @@ export function ChatInteractiveComposer({ instanceName, token, integration, remo
               {!forms.length && <p className="text-sm text-muted-foreground">Crie um formulário no menu Formulários do chat.</p>}
             </div>
           )}
+          {kind === "automation" && (
+            <div className="space-y-2">
+              <label htmlFor="saved-automation" className="text-sm font-medium">Fluxo de automação</label>
+              <select id="saved-automation" value={automationId} onChange={(event) => setAutomationId(event.target.value)} className="h-10 w-full rounded-md border bg-background px-3 text-sm">
+                <option value="">Selecione um fluxo</option>
+                {automations.map((flow) => <option key={flow.id} value={flow.id}>{flow.name}</option>)}
+              </select>
+              {!automations.length && <p className="text-sm text-muted-foreground">Crie um fluxo no menu Automação.</p>}
+              <p className="text-xs text-muted-foreground">A primeira etapa será enviada agora. As respostas do contato seguirão as conexões dos botões.</p>
+            </div>
+          )}
           {kind === "portal" && (
             <div className="space-y-2 rounded-lg border p-3 text-sm">
               {portalLoading ? <p>Carregando portal...</p> : portalError ? <p role="alert">Não foi possível consultar o portal.</p> : portal?.published ? <><p className="font-medium">{portal.title}</p><p className="break-all text-muted-foreground">{portalUrl}</p><p>O contato receberá um botão para acessar o portal público.</p></> : <p>Publique o portal no menu Portal antes de enviar.</p>}
             </div>
           )}
-          {kind !== "flow" && kind !== "form" && (
+          {kind !== "flow" && kind !== "form" && kind !== "automation" && (
             <Input
               aria-label={kind === "poll" ? "Pergunta da enquete" : "Título"}
               placeholder={kind === "portal" ? "Título opcional (nome do portal)" : kind === "poll" ? "Pergunta da enquete" : kind === "sicoob" ? "Título da cobrança" : "Título"}
@@ -251,7 +282,7 @@ export function ChatInteractiveComposer({ instanceName, token, integration, remo
               <p className="text-xs text-muted-foreground">O contato receberá um botão para copiar o código Pix e um link de pagamento do provedor padrão. Stripe e Mercado Pago exigem o e-mail do pagador.</p>
             </>
           )}
-          {kind !== "flow" && kind !== "sicoob" && kind !== "form" && kind !== "portal" && (
+          {kind !== "flow" && kind !== "sicoob" && kind !== "form" && kind !== "portal" && kind !== "automation" && (
             <div className="grid gap-2">
               <span className="text-sm font-medium">{kind === "poll" ? "Opções" : kind === "list" ? "Itens da lista" : "Botões"}</span>
               {items.map((item, index) => (

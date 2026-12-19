@@ -82,6 +82,8 @@ model Instance {
   Contact                 Contact[]
   ManagerLabel            ManagerLabel[]
   QuickMessage            QuickMessage[]
+  AutomationFlow          AutomationFlow[]
+  AutomationSession       AutomationSession[]
   BulkCampaign            BulkCampaign[]
   Message                 Message[]
   Webhook                 Webhook?
@@ -722,6 +724,41 @@ model QuickMessage {
   Instance   Instance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
 
   @@index([instanceId, title])
+}
+
+model AutomationFlow {
+  id         String              @id @default(cuid())
+  instanceId String
+  name       String              @db.VarChar(120)
+  definition Json                @db.JsonB
+  createdAt  DateTime            @default(now()) @db.Timestamp
+  updatedAt  DateTime            @updatedAt @db.Timestamp
+  Instance   Instance            @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+  sessions   AutomationSession[]
+
+  @@index([instanceId, name])
+}
+
+model AutomationSession {
+  id            String         @id @default(cuid())
+  instanceId    String
+  flowId        String
+  remoteJid     String         @db.VarChar(255)
+  definition    Json           @db.JsonB
+  currentNodeId String         @db.VarChar(64)
+  step          Int            @default(0) @db.Integer
+  messageId     String?        @db.VarChar(255)
+  requestId     String?        @db.VarChar(64)
+  status        String         @db.VarChar(20)
+  lastInboundId String?        @db.VarChar(255)
+  createdAt     DateTime       @default(now()) @db.Timestamp
+  updatedAt     DateTime       @updatedAt @db.Timestamp
+  Instance      Instance       @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+  flow          AutomationFlow @relation(fields: [flowId], references: [id], onDelete: Cascade)
+
+  @@unique([instanceId, remoteJid])
+  @@unique([instanceId, requestId])
+  @@index([flowId, status])
 }
 
 model Dify {

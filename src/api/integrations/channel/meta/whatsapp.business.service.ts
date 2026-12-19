@@ -18,6 +18,7 @@ import * as s3Service from '@api/integrations/storage/s3/libs/minio.server';
 import { ProviderFiles } from '@api/provider/sessions';
 import { PrismaRepository } from '@api/repository/repository.service';
 import { chatbotController } from '@api/server.module';
+import { handleAutomationReply } from '@api/services/automation.service';
 import { CacheService } from '@api/services/cache.service';
 import { ChannelStartupService } from '@api/services/channel.service';
 import { getCompanyStorageTarget, hasCompanyStorageCapacity } from '@api/services/manager-storage.service';
@@ -666,12 +667,32 @@ export class BusinessStartupService extends ChannelStartupService {
 
         this.sendDataWebhook(Events.MESSAGES_UPSERT, messageRaw);
 
-        await chatbotController.emit({
-          instance: { instanceName: this.instance.name, instanceId: this.instanceId },
-          remoteJid: messageRaw.key.remoteJid,
-          msg: messageRaw,
-          pushName: messageRaw.pushName,
-        });
+        let automationHandled = false;
+        const inbound = received.messages[0];
+        const replyId = inbound.interactive?.button_reply?.id || inbound.button?.payload;
+        if (!messageRaw.key.fromMe && replyId) {
+          try {
+            automationHandled = await handleAutomationReply({
+              instanceName: this.instance.name,
+              instanceId: this.instanceId,
+              remoteJid: messageRaw.key.remoteJid,
+              inboundId: inbound.id,
+              replyId,
+              contextMessageId: inbound.context?.id,
+              business: true,
+            });
+          } catch (error) {
+            this.logger.error(`Automation reply failed: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
+        if (!automationHandled) {
+          await chatbotController.emit({
+            instance: { instanceName: this.instance.name, instanceId: this.instanceId },
+            remoteJid: messageRaw.key.remoteJid,
+            msg: messageRaw,
+            pushName: messageRaw.pushName,
+          });
+        }
 
         if (this.configService.get<Chatwoot>('CHATWOOT').ENABLED && this.localChatwoot?.enabled) {
           const chatwootSentMessage = await this.chatwootService.eventWhatsapp(
