@@ -889,7 +889,7 @@ router.get('/instance/:instanceId/groups', async (req, res) => {
   const instance = await managedInstance(req, res);
   if (!instance) return;
   if (instance.integration !== 'WHATSAPP-BAILEYS') {
-    return res.status(400).json(fail('O envio para participantes de grupos está disponível em instâncias Baileys'));
+    return res.status(400).json(fail('A seleção de grupos está disponível em instâncias Baileys'));
   }
   const waInstance = waMonitor.waInstances[instance.name];
   if (!waInstance) return res.status(409).json(fail('Conecte a instância para carregar os grupos'));
@@ -914,6 +914,7 @@ router.get('/instance/:instanceId/campaigns', async (req, res) => {
     where: { instanceId: instance.id },
     select: {
       id: true,
+      targetType: true,
       status: true,
       message: true,
       mediaFileName: true,
@@ -950,6 +951,8 @@ router.post('/instance/:instanceId/campaigns', async (req, res) => {
   const groupJids: string[] = Array.isArray(req.body?.groupJids)
     ? [...new Set<string>(req.body.groupJids.map((id: unknown) => String(id)))]
     : [];
+  const targetType = req.body?.targetType ?? 'contacts';
+  const groupTarget = targetType === 'groups';
   const confirmedConsent = req.body?.confirmedConsent === true;
   const birthdayDate = birthdaySelected ? parseCalendarDate(req.body?.birthdayDate) : null;
   const randomCount = Number(req.body?.randomCount || 0);
@@ -973,8 +976,10 @@ router.post('/instance/:instanceId/campaigns', async (req, res) => {
     labelIds.length > 50 ||
     groupJids.length > 50 ||
     groupJids.some((jid) => !jid.endsWith('@g.us')) ||
+    !['contacts', 'groups'].includes(targetType) ||
     !confirmedConsent ||
     (groupJids.length > 0 && (labelIds.length > 0 || randomCount > 0)) ||
+    (groupTarget && (!groupJids.length || labelIds.length > 0 || randomCount > 0)) ||
     (birthdaySelected && !birthdayDate) ||
     !Number.isInteger(intervalSeconds) ||
     intervalSeconds < 20 ||
@@ -989,7 +994,9 @@ router.post('/instance/:instanceId/campaigns', async (req, res) => {
         !/^[A-Za-z0-9+/]+={0,2}$/.test(mediaData))) ||
     (randomCount && (!Number.isInteger(randomCount) || randomCount < 1 || randomCount > 500))
   ) {
-    return res.status(400).json(fail('Informe mensagem e seleção válidas (limite de 500 contatos por campanha)'));
+    return res
+      .status(400)
+      .json(fail('Informe mensagem e seleção válidas (até 500 contatos ou 50 grupos por campanha)'));
   }
   if (
     selectedLabelIds.length &&
@@ -1003,10 +1010,10 @@ router.post('/instance/:instanceId/campaigns', async (req, res) => {
   let groupParticipantContacts: { remoteJid: string }[] = [];
   if (groupJids.length) {
     if (instance.integration !== 'WHATSAPP-BAILEYS') {
-      return res.status(400).json(fail('O envio para participantes de grupos está disponível em instâncias Baileys'));
+      return res.status(400).json(fail('O envio para grupos está disponível em instâncias Baileys'));
     }
     const waInstance = waMonitor.waInstances[instance.name];
-    if (!waInstance) return res.status(409).json(fail('Conecte a instância para consultar os participantes'));
+    if (!waInstance) return res.status(409).json(fail('Conecte a instância para consultar os grupos'));
 
     const participants = new Map<string, string>();
     try {
@@ -1015,22 +1022,42 @@ router.post('/instance/:instanceId/campaigns', async (req, res) => {
       if (groupJids.some((groupJid) => !availableGroupIds.has(groupJid))) {
         return res.status(400).json(fail('Um ou mais grupos não pertencem à instância'));
       }
-      for (const groupJid of groupJids) {
-        const result = await waInstance.findParticipants({ groupJid });
-        for (const participant of result?.participants || []) {
-          const rawJid = String(participant.phoneNumber || participant.id || '');
-          const remoteJid = rawJid.endsWith('@s.whatsapp.net')
-            ? rawJid
-            : rawJid.includes('@')
-              ? ''
-              : `${rawJid.replace(/\D/g, '')}@s.whatsapp.net`;
-          if (remoteJid !== '@s.whatsapp.net' && remoteJid) {
-            participants.set(remoteJid, String(participant.name || ''));
+      if (!groupTarget) {
+        for (const groupJid of groupJids) {
+          const result = await waInstance.findParticipants({ groupJid });
+          for (const participant of result?.participants || []) {
+            const rawJid = String(participant.phoneNumber || participant.id || '');
+            const remoteJid = rawJid.endsWith('@s.whatsapp.net')
+              ? rawJid
+              : rawJid.includes('@')
+                ? ''
+                : `${rawJid.replace(/\D/g, '')}@s.whatsapp.net`;
+            if (remoteJid !== '@s.whatsapp.net' && remoteJid) {
+              participants.set(remoteJid, String(participant.name || ''));
+            }
           }
         }
       }
     } catch {
-      return res.status(502).json(fail('Não foi possível consultar os participantes dos grupos'));
+      return res.status(502).json(fail('Não foi possível consultar os grupos selecionados'));
+    }
+
+    if (groupTarget) {
+      const campaign = await prismaRepository.bulkCampaign.create({
+        data: {
+          instanceId: instance.id,
+          targetType: 'groups',
+          message,
+          mediaData,
+          mediaMimeType,
+          mediaFileName,
+          status: 'queued',
+          intervalSeconds,
+          Recipients: { create: groupJids.map((remoteJid) => ({ remoteJid })) },
+        },
+        include: { _count: { select: { Recipients: true } } },
+      });
+      return res.status(201).json(campaign);
     }
 
     const participantJids = [...participants.keys()];
@@ -1167,52 +1194,74 @@ export async function processBulkCampaignQueue() {
     if (!claimed.count) return;
     await prismaRepository.bulkCampaign.update({ where: { id: recipient.campaignId }, data: { status: 'processing' } });
     try {
-      const optedIn = await prismaRepository.contact.findFirst({
-        where: { instanceId: recipient.Campaign.instanceId, remoteJid: recipient.remoteJid, marketingOptIn: true },
-        select: {
-          id: true,
-          pushName: true,
-          customName: true,
-          birthDate: true,
-          ManagerLabels: { select: { Label: { select: { name: true } } } },
-        },
-      });
-      if (!optedIn) throw new Error('Consentimento removido antes do envio');
-      const phone = recipient.remoteJid.split('@')[0];
-      const name = optedIn.customName?.trim() || optedIn.pushName?.trim() || phone;
-      const birthDate = optedIn.birthDate ? new Date(optedIn.birthDate) : null;
-      const birthDateText = birthDate ? new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC' }).format(birthDate) : '';
-      const age = birthDate ? String(new Date().getUTCFullYear() - birthDate.getUTCFullYear()) : '';
-      const variables: Record<string, string> = {
-        nome: name,
-        primeiro_nome: name.split(/\s+/)[0] || phone,
-        telefone: phone,
-        etiquetas: optedIn.ManagerLabels.map(({ Label }) => Label.name).join(', '),
-        data_nascimento: birthDateText,
-        aniversario: birthDate ? birthDate.toISOString().slice(5, 10).split('-').reverse().join('/') : '',
-        idade: age,
-      };
-      const personalizedMessage = recipient.Campaign.message.replace(
-        /{{\s*(nome|primeiro_nome|telefone|etiquetas|data_nascimento|aniversario|idade)\s*}}/gi,
-        (_, key: string) => variables[key.toLowerCase()] || '',
-      );
-      if (recipient.Campaign.mediaData && recipient.Campaign.mediaMimeType) {
-        await sendMessageController.sendMedia(
-          { instanceName: recipient.Campaign.Instance.name },
-          {
-            number: phone,
-            mediatype: 'image',
-            mimetype: recipient.Campaign.mediaMimeType,
-            fileName: recipient.Campaign.mediaFileName || 'imagem-campanha',
-            caption: personalizedMessage,
-            media: recipient.Campaign.mediaData,
-          },
-        );
+      if (recipient.Campaign.targetType === 'groups') {
+        if (!recipient.remoteJid.endsWith('@g.us')) throw new Error('Destinatário não é um grupo');
+        if (recipient.Campaign.mediaData && recipient.Campaign.mediaMimeType) {
+          await sendMessageController.sendMedia(
+            { instanceName: recipient.Campaign.Instance.name },
+            {
+              number: recipient.remoteJid,
+              mediatype: 'image',
+              mimetype: recipient.Campaign.mediaMimeType,
+              fileName: recipient.Campaign.mediaFileName || 'imagem-campanha',
+              caption: recipient.Campaign.message,
+              media: recipient.Campaign.mediaData,
+            },
+          );
+        } else {
+          await sendMessageController.sendText(
+            { instanceName: recipient.Campaign.Instance.name },
+            { number: recipient.remoteJid, text: recipient.Campaign.message },
+          );
+        }
       } else {
-        await sendMessageController.sendText(
-          { instanceName: recipient.Campaign.Instance.name },
-          { number: phone, text: personalizedMessage },
+        const optedIn = await prismaRepository.contact.findFirst({
+          where: { instanceId: recipient.Campaign.instanceId, remoteJid: recipient.remoteJid, marketingOptIn: true },
+          select: {
+            id: true,
+            pushName: true,
+            customName: true,
+            birthDate: true,
+            ManagerLabels: { select: { Label: { select: { name: true } } } },
+          },
+        });
+        if (!optedIn) throw new Error('Consentimento removido antes do envio');
+        const phone = recipient.remoteJid.split('@')[0];
+        const name = optedIn.customName?.trim() || optedIn.pushName?.trim() || phone;
+        const birthDate = optedIn.birthDate ? new Date(optedIn.birthDate) : null;
+        const birthDateText = birthDate ? new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC' }).format(birthDate) : '';
+        const age = birthDate ? String(new Date().getUTCFullYear() - birthDate.getUTCFullYear()) : '';
+        const variables: Record<string, string> = {
+          nome: name,
+          primeiro_nome: name.split(/\s+/)[0] || phone,
+          telefone: phone,
+          etiquetas: optedIn.ManagerLabels.map(({ Label }) => Label.name).join(', '),
+          data_nascimento: birthDateText,
+          aniversario: birthDate ? birthDate.toISOString().slice(5, 10).split('-').reverse().join('/') : '',
+          idade: age,
+        };
+        const personalizedMessage = recipient.Campaign.message.replace(
+          /{{\s*(nome|primeiro_nome|telefone|etiquetas|data_nascimento|aniversario|idade)\s*}}/gi,
+          (_, key: string) => variables[key.toLowerCase()] || '',
         );
+        if (recipient.Campaign.mediaData && recipient.Campaign.mediaMimeType) {
+          await sendMessageController.sendMedia(
+            { instanceName: recipient.Campaign.Instance.name },
+            {
+              number: phone,
+              mediatype: 'image',
+              mimetype: recipient.Campaign.mediaMimeType,
+              fileName: recipient.Campaign.mediaFileName || 'imagem-campanha',
+              caption: personalizedMessage,
+              media: recipient.Campaign.mediaData,
+            },
+          );
+        } else {
+          await sendMessageController.sendText(
+            { instanceName: recipient.Campaign.Instance.name },
+            { number: phone, text: personalizedMessage },
+          );
+        }
       }
       await prismaRepository.bulkCampaignRecipient.update({
         where: { id: recipient.id },

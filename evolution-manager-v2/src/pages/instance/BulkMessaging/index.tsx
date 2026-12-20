@@ -11,7 +11,7 @@ import { saasApi } from "@/lib/queries/saas";
 
 type Label = { id: string; name: string; color: string };
 type Group = { id: string; subject: string; size: number };
-type Campaign = { id: string; status: string; message: string; mediaFileName?: string | null; intervalSeconds: number; createdAt: string; counts: Record<string, number> };
+type Campaign = { id: string; targetType: "contacts" | "groups"; status: string; message: string; mediaFileName?: string | null; intervalSeconds: number; createdAt: string; counts: Record<string, number> };
 type Organization = { labels: Label[] };
 
 const statusLabel: Record<string, string> = { queued: "Na fila", processing: "Em andamento", paused: "Pausada", completed: "Concluída" };
@@ -43,9 +43,14 @@ export default function BulkMessaging() {
   const imageInputRef = useRef<HTMLInputElement>(null);
   const [selectedLabels, setSelectedLabels] = useState<string[]>([]);
   const [selectedGroups, setSelectedGroups] = useState<string[]>([]);
+  const [selectedTargetGroups, setSelectedTargetGroups] = useState<string[]>([]);
   const [randomCount, setRandomCount] = useState("");
-  const [mode, setMode] = useState<"labels" | "random" | "groups">("labels");
+  const [mode, setMode] = useState<"labels" | "random" | "groups" | "groupChats">("labels");
   const [confirmedConsent, setConfirmedConsent] = useState(false);
+  const selectMode = (nextMode: typeof mode) => {
+    if (nextMode !== mode) setConfirmedConsent(false);
+    setMode(nextMode);
+  };
   const localDate = getLocalDate();
   useEffect(() => {
     if (!image) {
@@ -92,7 +97,8 @@ export default function BulkMessaging() {
         ...(image && imageData ? { image: { data: imageData, mimetype: image.type, fileName: image.name } } : {}),
         labelIds: mode === "labels" ? selectedLabels : [],
         ...(mode === "labels" && selectedLabels.includes(BIRTHDAY_LABEL_ID) ? { birthdayDate: localDate } : {}),
-        groupJids: mode === "groups" ? selectedGroups : [],
+        groupJids: mode === "groups" ? selectedGroups : mode === "groupChats" ? selectedTargetGroups : [],
+        targetType: mode === "groupChats" ? "groups" : "contacts",
         randomCount: mode === "random" ? Number(randomCount) : 0,
         intervalSeconds,
         confirmedConsent: true,
@@ -103,6 +109,7 @@ export default function BulkMessaging() {
       setConfirmedConsent(false);
       setSelectedLabels([]);
       setSelectedGroups([]);
+      setSelectedTargetGroups([]);
       setRandomCount("");
       invalidate();
       toast.success("Campanha adicionada à fila");
@@ -159,22 +166,25 @@ export default function BulkMessaging() {
     <section className="mx-auto max-w-5xl space-y-6">
       <header>
         <h1 className="text-2xl font-bold">Envio em Massa</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Envie uma mensagem por vez para contatos que autorizaram receber comunicações.</p>
+        <p className="mt-1 text-sm text-muted-foreground">Crie campanhas para contatos ou envie uma mensagem diretamente aos grupos selecionados.</p>
       </header>
       <div className="space-y-4 rounded-lg border bg-card p-4">
         <div>
           <h2 className="font-semibold">Nova campanha</h2>
           <p className="mt-1 text-xs text-muted-foreground">A fila respeita o intervalo fixo escolhido entre 20 e 60 segundos. A cadência não garante que o WhatsApp não aplique restrições.</p>
         </div>
-        <div className="flex gap-2">
-          <Button type="button" variant={mode === "labels" ? "default" : "outline"} onClick={() => setMode("labels")}>
+        <div role="tablist" aria-label="Destinatários da campanha" className="flex flex-wrap gap-2">
+          <Button type="button" role="tab" aria-selected={mode === "labels"} variant={mode === "labels" ? "default" : "outline"} onClick={() => selectMode("labels")}>
             Por etiquetas
           </Button>
-          <Button type="button" variant={mode === "random" ? "default" : "outline"} onClick={() => setMode("random")}>
+          <Button type="button" role="tab" aria-selected={mode === "random"} variant={mode === "random" ? "default" : "outline"} onClick={() => selectMode("random")}>
             Seleção aleatória
           </Button>
-          <Button type="button" variant={mode === "groups" ? "default" : "outline"} onClick={() => setMode("groups")}>
+          <Button type="button" role="tab" aria-selected={mode === "groups"} variant={mode === "groups" ? "default" : "outline"} onClick={() => selectMode("groups")}>
             Participantes de grupos
+          </Button>
+          <Button type="button" role="tab" aria-selected={mode === "groupChats"} variant={mode === "groupChats" ? "default" : "outline"} onClick={() => selectMode("groupChats")}>
+            Grupos
           </Button>
         </div>
         <div className="max-w-xs">
@@ -221,9 +231,10 @@ export default function BulkMessaging() {
           </div>
         ) : (
           <div className="space-y-2">
-            <p className="text-sm font-medium">Selecione um ou mais grupos</p>
+            <p className="text-sm font-medium">{mode === "groupChats" ? "Selecione os grupos que receberão a mensagem" : "Selecione um ou mais grupos"}</p>
+            {mode === "groupChats" && <p className="text-xs text-muted-foreground">{selectedTargetGroups.length}/50 grupos selecionados</p>}
             {instance?.integration !== "WHATSAPP-BAILEYS" ? (
-              <p className="text-sm text-muted-foreground">O envio para participantes de grupos está disponível em instâncias Baileys.</p>
+              <p className="text-sm text-muted-foreground">O envio para grupos está disponível em instâncias Baileys.</p>
             ) : groups.isPending ? (
               <p className="text-sm text-muted-foreground">Carregando grupos...</p>
             ) : groups.isError ? (
@@ -234,8 +245,13 @@ export default function BulkMessaging() {
                   <label key={group.id} className="inline-flex items-center gap-2 rounded-md px-2 py-2 text-sm hover:bg-muted/50">
                     <input
                       type="checkbox"
-                      checked={selectedGroups.includes(group.id)}
-                      onChange={(event) => setSelectedGroups(event.target.checked ? [...selectedGroups, group.id] : selectedGroups.filter((id) => id !== group.id))}
+                      checked={mode === "groupChats" ? selectedTargetGroups.includes(group.id) : selectedGroups.includes(group.id)}
+                      disabled={mode === "groupChats" && selectedTargetGroups.length >= 50 && !selectedTargetGroups.includes(group.id)}
+                      onChange={(event) => {
+                        const selected = mode === "groupChats" ? selectedTargetGroups : selectedGroups;
+                        const update = mode === "groupChats" ? setSelectedTargetGroups : setSelectedGroups;
+                        update(event.target.checked ? [...selected, group.id] : selected.filter((id) => id !== group.id));
+                      }}
                     />
                     <span className="min-w-0 flex-1 truncate">{group.subject || group.id}</span>
                     <span className="text-xs text-muted-foreground">{group.size} participantes</span>
@@ -245,7 +261,7 @@ export default function BulkMessaging() {
             ) : (
               <p className="text-sm text-muted-foreground">Nenhum grupo encontrado na instância.</p>
             )}
-            <p className="text-xs text-muted-foreground">Os participantes já desautorizados serão ignorados. Confirme a autorização antes de iniciar a campanha.</p>
+            <p className="text-xs text-muted-foreground">{mode === "groupChats" ? "Uma mensagem será enviada em cada grupo selecionado. Nenhum participante receberá mensagem privada." : "Os participantes já desautorizados serão ignorados. Confirme a autorização antes de iniciar a campanha."}</p>
           </div>
         )}
         <div>
@@ -306,33 +322,33 @@ export default function BulkMessaging() {
               </>
             )}
           </div>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
+          {mode !== "groupChats" && <div className="mt-2 flex flex-wrap items-center gap-2">
             <span className="text-xs text-muted-foreground">Inserir variável:</span>
             {messageVariables.map((variable) => (
               <Button key={variable.token} type="button" size="sm" variant="outline" onClick={() => insertVariable(variable.token)} title={`${variable.label}: ${variable.token}`}>
                 {variable.label}
               </Button>
             ))}
-          </div>
-          <p className="mt-2 text-xs text-muted-foreground">As variáveis são substituídas para cada destinatário. Para etiquetas múltiplas, os nomes aparecem separados por vírgula.</p>
+          </div>}
+          {mode !== "groupChats" && <p className="mt-2 text-xs text-muted-foreground">As variáveis são substituídas para cada destinatário. Para etiquetas múltiplas, os nomes aparecem separados por vírgula.</p>}
           {message && (
             <div className="mt-3 rounded-md bg-muted/60 p-3">
-              <p className="mb-1 text-xs font-medium text-muted-foreground">Prévia com dados de exemplo</p>
-              <p className="whitespace-pre-wrap break-words text-sm">{previewMessage}</p>
+              <p className="mb-1 text-xs font-medium text-muted-foreground">{mode === "groupChats" ? "Prévia da mensagem para os grupos" : "Prévia com dados de exemplo"}</p>
+              <p className="whitespace-pre-wrap break-words text-sm">{mode === "groupChats" ? message : previewMessage}</p>
             </div>
           )}
           <div className="mt-1 text-right text-xs text-muted-foreground">{message.length}/4000</div>
         </div>
         <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" checked={confirmedConsent} onChange={(event) => setConfirmedConsent(event.target.checked)} className="mt-1" />
-          <span>Confirmo que os contatos selecionados autorizaram receber esta mensagem.</span>
+          <span>{mode === "groupChats" ? "Confirmo que posso publicar esta mensagem nos grupos selecionados." : "Confirmo que os contatos selecionados autorizaram receber esta mensagem."}</span>
         </label>
         <Button
           onClick={createCampaign}
           disabled={
             (!message.trim() && !image) ||
             !confirmedConsent ||
-            (mode === "labels" ? !selectedLabels.length : mode === "random" ? !Number(randomCount) || Number(randomCount) > 500 : !selectedGroups.length)
+            (mode === "labels" ? !selectedLabels.length : mode === "random" ? !Number(randomCount) || Number(randomCount) > 500 : mode === "groupChats" ? !selectedTargetGroups.length : !selectedGroups.length)
           }>
           <Send className="mr-2 h-4 w-4" />
           Adicionar à fila
@@ -350,6 +366,7 @@ export default function BulkMessaging() {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium">{statusLabel[campaign.status] || campaign.status}</span>
+                    <span className="text-xs text-muted-foreground">· {campaign.targetType === "groups" ? "Grupos" : "Contatos"}</span>
                     <span className="text-xs text-muted-foreground">
                       {campaign.counts?.sent || 0}/{total} enviados · {campaign.counts?.failed || 0} falhas · a cada{" "}
                       {campaign.intervalSeconds < 60 ? `${campaign.intervalSeconds}s` : `${campaign.intervalSeconds / 60} min`}
