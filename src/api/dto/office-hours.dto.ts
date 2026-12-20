@@ -5,4 +5,6 @@ export class OfficeHoursDto {
   timezone: string;
   schedule: OfficeDay[];
   message: string;
+  responseMode?: 'message' | 'flow';
+  flowId?: string | null;
 }

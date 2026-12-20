@@ -130,6 +130,10 @@ export class AutomationRouter {
         where: { id: instance.id, automationDefaultFlowId: req.params.flowId },
         data: { automationDefaultFlowId: null, automationTriggerMode: 'off', automationKeyword: null },
       });
+      await prismaRepository.setting.updateMany({
+        where: { instanceId: instance.id, officeFlowId: req.params.flowId },
+        data: { officeEnabled: false, officeResponseMode: 'message', officeFlowId: null },
+      });
       return res.status(204).send();
     });
 

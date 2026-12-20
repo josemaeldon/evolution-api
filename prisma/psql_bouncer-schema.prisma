@@ -485,6 +485,8 @@ model Setting {
   officeTimezone  String    @default("America/Belem") @db.VarChar(100)
   officeSchedule  Json      @default("[]") @db.JsonB
   officeMessage   String    @default("") @db.Text
+  officeResponseMode String @default("message") @db.VarChar(20)
+  officeFlowId    String?   @db.VarChar(100)
   createdAt       DateTime? @default(now()) @db.Timestamp
   updatedAt       DateTime  @updatedAt @db.Timestamp
   Instance        Instance  @relation(fields: [instanceId], references: [id], onDelete: Cascade)

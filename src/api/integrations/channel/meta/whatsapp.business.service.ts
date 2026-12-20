@@ -668,9 +668,19 @@ export class BusinessStartupService extends ChannelStartupService {
 
         this.sendDataWebhook(Events.MESSAGES_UPSERT, messageRaw);
 
+        const inbound = received.messages[0];
+        const replyId = inbound.interactive?.button_reply?.id || inbound.button?.payload;
+        let officeHandled = false;
         if (!messageRaw.key.fromMe && !received.messages[0].reaction) {
           try {
-            await sendOutsideOfficeHours(this.instance.name, this.instanceId, messageRaw.key.remoteJid);
+            officeHandled = await sendOutsideOfficeHours(
+              this.instance.name,
+              this.instanceId,
+              messageRaw.key.remoteJid,
+              received.messages[0].id,
+              true,
+              replyId,
+            );
           } catch (error) {
             this.logger.error(
               `Outside office hours reply failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -678,10 +688,8 @@ export class BusinessStartupService extends ChannelStartupService {
           }
         }
 
-        let automationHandled = false;
-        const inbound = received.messages[0];
-        const replyId = inbound.interactive?.button_reply?.id || inbound.button?.payload;
-        if (!messageRaw.key.fromMe) {
+        let automationHandled = officeHandled;
+        if (!automationHandled && !messageRaw.key.fromMe) {
           try {
             automationHandled = await handleAutomationInbound({
               instanceName: this.instance.name,

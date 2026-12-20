@@ -1,5 +1,7 @@
 import { Plus, Trash2 } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { toast } from "react-toastify";
 
 import { Button } from "@evoapi/design-system/button";
@@ -9,7 +11,8 @@ import { api } from "@/lib/queries/api";
 
 type Period = { start: string; end: string };
 type Day = { day: number; periods: Period[] };
-type Config = { enabled: boolean; timezone: string; schedule: Day[]; message: string };
+type Config = { enabled: boolean; timezone: string; schedule: Day[]; message: string; responseMode: "message" | "flow"; flowId: string | null };
+type Flow = { id: string; name: string };
 
 const WEEKDAYS = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
 const DEFAULT_CONFIG: Config = {
@@ -17,6 +20,8 @@ const DEFAULT_CONFIG: Config = {
   timezone: "America/Belem",
   schedule: [],
   message: "Olá! Recebemos sua mensagem fora do nosso horário de atendimento. Responderemos assim que possível.",
+  responseMode: "message",
+  flowId: null,
 };
 
 export function OfficeHours() {
@@ -24,13 +29,19 @@ export function OfficeHours() {
   const [config, setConfig] = useState<Config>(DEFAULT_CONFIG);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const supportsFlow = ["WHATSAPP-BAILEYS", "WHATSAPP-BUSINESS"].includes(instance?.integration || "");
+  const flows = useQuery<Flow[]>({
+    queryKey: ["automations", instance?.name],
+    queryFn: async () => (await api.get<Flow[]>(`/automations/${instance!.name}`)).data,
+    enabled: !!instance?.name && supportsFlow,
+  });
 
   useEffect(() => {
     if (!instance) return;
     let active = true;
     setLoading(true);
     api.get<Config>(`/office-hours/find/${instance.name}`, { headers: { apikey: instance.token } })
-      .then(({ data }) => { if (active) setConfig(data); })
+      .then(({ data }) => { if (active) setConfig({ ...DEFAULT_CONFIG, ...data }); })
       .catch(() => toast.error("Não foi possível carregar o expediente."))
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
@@ -45,8 +56,12 @@ export function OfficeHours() {
 
   const save = async () => {
     if (!instance) return;
-    if (config.enabled && !config.message.trim()) {
+    if (config.enabled && config.responseMode === "message" && !config.message.trim()) {
       toast.error("Informe a mensagem fora do expediente.");
+      return;
+    }
+    if (config.enabled && config.responseMode === "flow" && !config.flowId) {
+      toast.error("Selecione um fluxo de Automação.");
       return;
     }
     setSaving(true);
@@ -110,10 +125,35 @@ export function OfficeHours() {
           })}
         </div>
 
-        <div className="rounded-lg border p-5 space-y-2">
-          <label htmlFor="office-message" className="font-semibold">Mensagem fora do expediente</label>
-          <textarea id="office-message" className="w-full min-h-32 rounded-md border bg-background p-3 text-sm" maxLength={4000} value={config.message} onChange={(event) => setConfig({ ...config, message: event.target.value })} placeholder="Escreva a mensagem automática" />
-          <p className="text-xs text-muted-foreground">Enviada a contatos individuais que escreverem fora dos horários definidos.</p>
+        <div className="rounded-lg border p-5 space-y-4">
+          <div>
+            <h2 className="font-semibold">Resposta fora do expediente</h2>
+            <p className="text-xs text-muted-foreground">Aplicada somente a conversas individuais. Mensagens em grupos não acionam esta resposta.</p>
+          </div>
+          <div className="space-y-2">
+            <label htmlFor="office-response-mode" className="block text-sm font-medium">Tipo de resposta</label>
+            <select id="office-response-mode" className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={config.responseMode} onChange={(event) => setConfig({ ...config, responseMode: event.target.value as Config["responseMode"] })}>
+              <option value="message">Enviar mensagem automática</option>
+              {supportsFlow && <option value="flow">Iniciar fluxo de Automação</option>}
+            </select>
+          </div>
+          {config.responseMode === "flow" ? (
+            <div className="space-y-2">
+              <label htmlFor="office-flow" className="block text-sm font-medium">Fluxo de Automação</label>
+              <select id="office-flow" className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={config.flowId || ""} onChange={(event) => setConfig({ ...config, flowId: event.target.value || null })} disabled={!supportsFlow || flows.isLoading || flows.isError}>
+                <option value="">Selecione um fluxo salvo</option>
+                {(flows.data || []).map((flow) => <option key={flow.id} value={flow.id}>{flow.name}</option>)}
+              </select>
+              {flows.isError && <p className="text-xs text-destructive">Não foi possível carregar os fluxos.</p>}
+              {!flows.isLoading && !flows.isError && !flows.data?.length && <p className="text-xs text-muted-foreground">Nenhum fluxo salvo. <Link className="underline" to={`/manager/instance/${instance?.id}/automation`}>Crie um em Automação</Link>.</p>}
+              <p className="text-xs text-muted-foreground">O fluxo começa quando um contato escreve fora do horário. Respostas aos botões seguem o fluxo em andamento.</p>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <label htmlFor="office-message" className="block text-sm font-medium">Mensagem automática</label>
+              <textarea id="office-message" className="w-full min-h-32 rounded-md border bg-background p-3 text-sm" maxLength={4000} value={config.message} onChange={(event) => setConfig({ ...config, message: event.target.value })} placeholder="Escreva a mensagem automática" />
+            </div>
+          )}
         </div>
         <div className="flex justify-end"><Button onClick={save} disabled={saving}>{saving ? "Salvando..." : "Salvar expediente"}</Button></div>
       </>}

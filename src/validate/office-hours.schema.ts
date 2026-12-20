@@ -7,6 +7,8 @@ export const officeHoursSchema: JSONSchema7 = {
     enabled: { type: 'boolean' },
     timezone: { type: 'string', minLength: 1, maxLength: 100 },
     message: { type: 'string', maxLength: 4000 },
+    responseMode: { type: 'string', enum: ['message', 'flow'] },
+    flowId: { type: ['string', 'null'], maxLength: 100 },
     schedule: {
       type: 'array',
       maxItems: 7,

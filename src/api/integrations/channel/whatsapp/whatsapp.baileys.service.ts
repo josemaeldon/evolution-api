@@ -1751,6 +1751,8 @@ export class BaileysStartupService extends ChannelStartupService {
 
           this.sendDataWebhook(Events.MESSAGES_UPSERT, messageRaw);
 
+          const automationReply = baileysAutomationReply(received);
+          let officeHandled = false;
           if (
             type === 'notify' &&
             !received.key.fromMe &&
@@ -1760,7 +1762,14 @@ export class BaileysStartupService extends ChannelStartupService {
             !received.message.reactionMessage
           ) {
             try {
-              await sendOutsideOfficeHours(this.instance.name, this.instanceId, messageRaw.key.remoteJid);
+              officeHandled = await sendOutsideOfficeHours(
+                this.instance.name,
+                this.instanceId,
+                messageRaw.key.remoteJid,
+                received.key.id,
+                false,
+                automationReply.replyId,
+              );
             } catch (error) {
               this.logger.error(
                 `Outside office hours reply failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -1768,9 +1777,13 @@ export class BaileysStartupService extends ChannelStartupService {
             }
           }
 
-          let automationHandled = false;
-          if (type === 'notify' && !received.key.fromMe && !isJidGroup(messageRaw.key.remoteJid)) {
-            const reply = baileysAutomationReply(received);
+          let automationHandled = officeHandled;
+          if (
+            !automationHandled &&
+            type === 'notify' &&
+            !received.key.fromMe &&
+            !isJidGroup(messageRaw.key.remoteJid)
+          ) {
             try {
               automationHandled = await handleAutomationInbound({
                 instanceName: this.instance.name,
@@ -1779,7 +1792,7 @@ export class BaileysStartupService extends ChannelStartupService {
                 remoteJidAlt: messageRaw.key.remoteJidAlt,
                 inboundId: received.key.id,
                 text: normalizedReceivedContent?.conversation || normalizedReceivedContent?.extendedTextMessage?.text,
-                ...reply,
+                ...automationReply,
               });
             } catch (error) {
               this.logger.error(`Automation reply failed: ${error instanceof Error ? error.message : String(error)}`);
