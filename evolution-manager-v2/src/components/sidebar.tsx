@@ -195,6 +195,7 @@ function InstanceSidebar() {
         children: [
           { id: "settings", title: t("sidebar.settings"), path: "settings" },
           { id: "proxy", title: t("sidebar.proxy"), path: "proxy" },
+          { id: "officeHours", title: "Expediente", path: "office-hours" },
         ],
       },
       {

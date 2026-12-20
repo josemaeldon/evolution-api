@@ -1,0 +1,37 @@
+import { JSONSchema7 } from 'json-schema';
+
+export const officeHoursSchema: JSONSchema7 = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    enabled: { type: 'boolean' },
+    timezone: { type: 'string', minLength: 1, maxLength: 100 },
+    message: { type: 'string', maxLength: 4000 },
+    schedule: {
+      type: 'array',
+      maxItems: 7,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          day: { type: 'integer', minimum: 0, maximum: 6 },
+          periods: {
+            type: 'array',
+            maxItems: 12,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                start: { type: 'string' },
+                end: { type: 'string' },
+              },
+              required: ['start', 'end'],
+            },
+          },
+        },
+        required: ['day', 'periods'],
+      },
+    },
+  },
+  required: ['enabled', 'timezone', 'schedule', 'message'],
+};

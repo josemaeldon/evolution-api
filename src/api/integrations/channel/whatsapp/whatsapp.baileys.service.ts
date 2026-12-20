@@ -64,6 +64,7 @@ import { baileysAutomationReply } from '@api/services/automation-reply';
 import { CacheService } from '@api/services/cache.service';
 import { ChannelStartupService } from '@api/services/channel.service';
 import { getCompanyStorageTarget, hasCompanyStorageCapacity } from '@api/services/manager-storage.service';
+import { sendOutsideOfficeHours } from '@api/services/office-hours.service';
 import { Events, MessageSubtype, TypeMediaMessage, wa } from '@api/types/wa.types';
 import { CacheEngine } from '@cache/cacheengine';
 import {
@@ -1749,6 +1750,23 @@ export class BaileysStartupService extends ChannelStartupService {
           console.log(messageRaw);
 
           this.sendDataWebhook(Events.MESSAGES_UPSERT, messageRaw);
+
+          if (
+            type === 'notify' &&
+            !received.key.fromMe &&
+            !isJidGroup(received.key.remoteJid) &&
+            received.message &&
+            !received.message.protocolMessage &&
+            !received.message.reactionMessage
+          ) {
+            try {
+              await sendOutsideOfficeHours(this.instance.name, this.instanceId, messageRaw.key.remoteJid);
+            } catch (error) {
+              this.logger.error(
+                `Outside office hours reply failed: ${error instanceof Error ? error.message : String(error)}`,
+              );
+            }
+          }
 
           let automationHandled = false;
           if (type === 'notify' && !received.key.fromMe && !isJidGroup(messageRaw.key.remoteJid)) {

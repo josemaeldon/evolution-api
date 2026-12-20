@@ -22,6 +22,7 @@ import { handleAutomationInbound } from '@api/services/automation.service';
 import { CacheService } from '@api/services/cache.service';
 import { ChannelStartupService } from '@api/services/channel.service';
 import { getCompanyStorageTarget, hasCompanyStorageCapacity } from '@api/services/manager-storage.service';
+import { sendOutsideOfficeHours } from '@api/services/office-hours.service';
 import { Events, wa } from '@api/types/wa.types';
 import { AudioConverter, Chatwoot, ConfigService, Database, Openai, S3, WaBusiness } from '@config/env.config';
 import { BadRequestException, InternalServerErrorException } from '@exceptions';
@@ -666,6 +667,16 @@ export class BusinessStartupService extends ChannelStartupService {
         sendTelemetry(`received.message.${messageRaw.messageType ?? 'unknown'}`);
 
         this.sendDataWebhook(Events.MESSAGES_UPSERT, messageRaw);
+
+        if (!messageRaw.key.fromMe && !received.messages[0].reaction) {
+          try {
+            await sendOutsideOfficeHours(this.instance.name, this.instanceId, messageRaw.key.remoteJid);
+          } catch (error) {
+            this.logger.error(
+              `Outside office hours reply failed: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          }
+        }
 
         let automationHandled = false;
         const inbound = received.messages[0];

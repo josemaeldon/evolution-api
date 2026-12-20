@@ -9,6 +9,7 @@ export const FEATURES = {
   settings: { api: true, go: true },
   charges: { api: true, go: false },
   proxy: { api: true, go: true },
+  officeHours: { api: true, go: false },
   webhook: { api: true, go: true },
   websocket: { api: true, go: false },
   rabbitmq: { api: true, go: false },

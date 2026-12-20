@@ -20,6 +20,7 @@ import { Flowise } from "@/pages/instance/Flowise";
 import { N8n } from "@/pages/instance/N8n";
 import { Openai } from "@/pages/instance/Openai";
 import { Proxy } from "@/pages/instance/Proxy";
+import { OfficeHours } from "@/pages/instance/OfficeHours";
 import { Rabbitmq } from "@/pages/instance/Rabbitmq";
 import { Settings } from "@/pages/instance/Settings";
 import { Sqs } from "@/pages/instance/Sqs";
@@ -418,6 +419,16 @@ const router = createBrowserRouter([
       <ProtectedRoute feature="proxy">
         <InstanceLayout>
           <Proxy />
+        </InstanceLayout>
+      </ProtectedRoute>
+    ),
+  },
+  {
+    path: "/manager/instance/:instanceId/office-hours",
+    element: (
+      <ProtectedRoute feature="officeHours">
+        <InstanceLayout>
+          <OfficeHours />
         </InstanceLayout>
       </ProtectedRoute>
     ),

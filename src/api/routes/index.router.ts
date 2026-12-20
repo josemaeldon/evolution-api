@@ -23,6 +23,7 @@ import { ChatFormRouter } from './chat-form.router';
 import { GroupRouter } from './group.router';
 import { InstanceRouter } from './instance.router';
 import { LabelRouter } from './label.router';
+import { OfficeHoursRouter } from './office-hours.router';
 import { PixRouter } from './pix.router';
 import { PortalRouter } from './portal.router';
 import { ProxyRouter } from './proxy.router';
@@ -260,6 +261,7 @@ router
   .use('/template', new TemplateRouter(configService, ...guards).router)
   .use('/settings', new SettingsRouter(...guards).router)
   .use('/proxy', new ProxyRouter(...guards).router)
+  .use('/office-hours', new OfficeHoursRouter(...guards).router)
   .use('/label', new LabelRouter(...guards).router)
   .use('', new ChannelRouter(configService, ...guards).router)
   .use('', new EventRouter(configService, ...guards).router)

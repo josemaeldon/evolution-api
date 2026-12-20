@@ -480,6 +480,10 @@ model Setting {
   saveContactsMedia Boolean @default(true) @db.Boolean
   saveGroupsMedia Boolean   @default(false) @db.Boolean
   wavoipToken     String?   @db.VarChar(100)
+  officeEnabled   Boolean   @default(false) @db.Boolean
+  officeTimezone  String    @default("America/Belem") @db.VarChar(100)
+  officeSchedule  Json      @default("[]") @db.JsonB
+  officeMessage   String    @default("") @db.Text
   createdAt       DateTime? @default(now()) @db.Timestamp
   updatedAt       DateTime  @updatedAt @db.Timestamp
   Instance        Instance  @relation(fields: [instanceId], references: [id], onDelete: Cascade)
