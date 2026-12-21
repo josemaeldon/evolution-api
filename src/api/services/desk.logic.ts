@@ -53,3 +53,19 @@ export function planConversationStatus(ticket: DeskTicketState | null, status: C
   };
   return { status, closedAt: now };
 }
+
+// Explicit human confirmation is separate from automatic assignment and status.
+export type ChatAttendance = DeskTicketState & { chatOpenedBy?: string | null; chatOpenedAt?: Date | null };
+export const chatActorId = (actor: DeskActor) => actor.userId || (actor.role === 'superadmin' ? 'global' : null);
+export function canOpenChat(actor: DeskActor, ticket: ChatAttendance | null): boolean {
+  const id = chatActorId(actor);
+  if (!id) return false;
+  if (!ticket || ticket.status === 'closed' || actor.role === 'admin' || actor.role === 'superadmin') return true;
+  return (!ticket.assigneeId || ticket.assigneeId === actor.userId) &&
+    (!ticket.chatOpenedBy || ticket.chatOpenedBy === id);
+}
+export function hasOpenedChat(actor: DeskActor, ticket: ChatAttendance | null): boolean {
+  const id = chatActorId(actor);
+  return Boolean(id && ticket?.status === 'active' && ticket.chatOpenedAt &&
+    ticket.chatOpenedBy === id && (ticket.assigneeId || null) === (actor.userId || null));
+}

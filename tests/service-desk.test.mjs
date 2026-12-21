@@ -188,3 +188,52 @@ test('conversation status routes are tenant scoped, versioned and batched, with 
   assert.match(submenu,/Menu.SubContent/);
   for (const label of ['Aberta','Em atendimento','Encerrada']) assert.ok(submenu.includes(label));
 });
+
+test('explicit opening is required even for assigned agents and administrators', async () => {
+  const { canOpenChat, hasOpenedChat } = await loadTs('src/api/services/desk.logic.ts');
+  const a = { role: 'user', userId: 'a' }, b = { role: 'user', userId: 'b' };
+  const admin = { role: 'admin', userId: 'admin' }, global = { role: 'superadmin' };
+  const assigned = { status: 'active', assigneeId: 'a', chatOpenedBy: null, chatOpenedAt: null };
+  assert.equal(hasOpenedChat(a, assigned), false);
+  assert.equal(canOpenChat(a, assigned), true);
+  assert.equal(canOpenChat(b, assigned), false);
+  const opened = { ...assigned, chatOpenedBy: 'a', chatOpenedAt: new Date() };
+  assert.equal(hasOpenedChat(a, opened), true);
+  assert.equal(hasOpenedChat(b, opened), false);
+  assert.equal(canOpenChat(b, opened), false);
+  assert.equal(canOpenChat(admin, opened), true);
+  assert.equal(hasOpenedChat(admin, opened), false);
+  assert.equal(canOpenChat(global, opened), true);
+  assert.equal(hasOpenedChat(global, { ...opened, assigneeId: null, chatOpenedBy: 'global' }), true);
+  assert.equal(hasOpenedChat(a, { ...opened, status: 'closed' }), false);
+  assert.equal(canOpenChat(b, { ...opened, status: 'closed' }), true);
+  assert.equal(hasOpenedChat(b, { ...opened, assigneeId: 'b', chatOpenedBy: null }), false);
+  assert.equal(hasOpenedChat(a, null), false);
+});
+test('transfer requests use private records and atomic version checks; administrator can assign any active company agent', () => {
+  const route = read('src/api/routes/desk.router.ts');
+  assert.match(route,/chatActorId\(s.actor\) !== detail.ownerId/);
+  assert.match(route,/id !== d.ownerId && id !== d.requesterId/);
+  assert.match(route,/ticket.chatOpenedAt\?\.toISOString\(\) !== detail.openedAt/);
+  assert.match(route,/decision === 'accepted' \? \{ assigneeId: detail.requesterId, assignedAt: new Date\(\), chatOpenedBy: null, chatOpenedAt: null/);
+  assert.match(route,/id: targetId, companyId: s.instance.companyId, active: true/);
+  assert.match(route,/assigning && \(!isAdmin\(s.actor\)/);
+  assert.match(route,/kind: 'transfer_request'/);
+  assert.match(route,/kind: 'transfer_decision'/);
+  assert.match(route,/assigneeName/);
+  const ui = read('evolution-manager-v2/src/pages/instance/Chat/index.tsx');
+  for (const label of ['Abrir conversa', 'Pedir permissão para assumir', 'Atribuir a um atendente', 'Anotação privada', 'Aceitar', 'Recusar']) assert.ok(ui.includes(label));
+  assert.match(ui,/transferRequests.data/);
+  assert.match(read('evolution-manager-v2/src/pages/instance/Chat/messages.tsx'),/!attendanceReady \? attendancePrompt/);
+});
+test('attendance gate is enforced for human sends, reactions, form invites and bank charges; both providers migrate', () => {
+  const worker = read('src/api/services/desk.service.ts');
+  assert.match(worker,/hasOpenedChat\(principal, ticket\)/);
+  assert.match(worker,/if \(!principal\) return next\(\)/);
+  assert.match(read('src/api/routes/sendMessage.router.ts'),/'sendReaction'\), \.\.\.guards, enforceDeskAssignment/);
+  assert.match(read('src/api/routes/pix.router.ts'),/'\/create-sicoob\/:instanceName',\s+auth,\s+enforceDeskAssignment/);
+  assert.match(read('src/api/routes/chat-form.router.ts'),/invite', authGuard.apikey, enforceDeskAssignment/);
+  const a = read('prisma/postgresql-migrations/20261221050000_chat_open_gate/migration.sql');
+  assert.equal(a,read('prisma/psql_bouncer-migrations/20261221050000_chat_open_gate/migration.sql'));
+  for (const provider of ['postgresql','psql_bouncer']) assert.match(read('prisma/'+provider+'-schema.prisma'),/chatOpenedBy String\?[^\n]*\n  chatOpenedAt DateTime\?/);
+});

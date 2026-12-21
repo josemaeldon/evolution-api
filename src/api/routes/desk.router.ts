@@ -1,7 +1,7 @@
 import { prismaRepository } from '@api/server.module';
 import { getManagerPrincipal } from '@api/services/manager-saas.service';
 import { assignWaitingDeskTicket } from '@api/services/desk.service';
-import { canClaimTicket, canManageTicket, deskAvailability, deskMetrics, deskStages, normalizeDeskJid, validDeskDate, canSetConversationStatus, isConversationStatus, planConversationStatus } from '@api/services/desk.logic';
+import { canClaimTicket, canManageTicket, deskAvailability, deskMetrics, deskStages, normalizeDeskJid, validDeskDate, canSetConversationStatus, isConversationStatus, planConversationStatus, canOpenChat, hasOpenedChat, chatActorId } from '@api/services/desk.logic';
 import { Prisma } from '@prisma/client';
 import { Request, Response, Router } from 'express';
 
@@ -52,7 +52,7 @@ deskRouter.get('/preferences', async (req, res) => {
 });
 
 // One compact read per batch of visible contact conversations, not one request per row.
-const conversationStatusSelect = { remoteJid: true, status: true, version: true, assigneeId: true } as const;
+const conversationStatusSelect = { remoteJid: true, status: true, version: true, assigneeId: true, chatOpenedBy: true, chatOpenedAt: true } as const;
 deskRouter.post('/conversation-statuses', async (req, res) => {
   const s = await scope(req, res); if (!s) return;
   const raw = req.body?.remoteJids;
@@ -60,9 +60,15 @@ deskRouter.post('/conversation-statuses', async (req, res) => {
   const jids = [...new Set<string>(raw.map(jid => normalizeDeskJid(jid)!))];
   res.set('Cache-Control', 'private, no-store');
   if (!jids.length) return res.json([]);
-  return res.json(await prismaRepository.deskTicket.findMany({
+  const records = await prismaRepository.deskTicket.findMany({
     where: { instanceId: s.instance.id, remoteJid: { in: jids } }, select: conversationStatusSelect,
-  }));
+  });
+  const ids = [...new Set(records.flatMap(r => r.assigneeId ? [r.assigneeId] : []))];
+  const users = ids.length && s.instance.companyId ? await prismaRepository.managerUser.findMany({
+    where: { companyId: s.instance.companyId, id: { in: ids } }, select: { id: true, name: true },
+  }) : [];
+  const names = new Map(users.map(u => [u.id, u.name]));
+  return res.json(records.map(r => ({ ...r, assigneeName: r.assigneeId ? names.get(r.assigneeId) || 'Usuário removido' : r.chatOpenedBy === 'global' ? 'Superadministrador' : null })));
 });
 
 deskRouter.patch('/conversation-status/:jid', async (req, res) => {
@@ -79,7 +85,7 @@ deskRouter.patch('/conversation-status/:jid', async (req, res) => {
   ]);
   if (!chat && !contact) return fail(res, 404, 'Contato ou conversa não encontrado');
   if ((ticket?.version ?? null) !== version) return fail(res, 409, 'Conversa atualizada por outro usuário. Atualize e tente novamente.');
-  if (!canSetConversationStatus(s.actor, ticket)) return fail(res, 403, 'Atendimento pertence a outro atendente');
+  if (!canSetConversationStatus(s.actor, ticket) || (!isAdmin(s.actor) && ticket?.chatOpenedBy && ticket.chatOpenedBy !== chatActorId(s.actor) && ticket.status !== 'closed')) return fail(res, 403, 'Atendimento pertence a outro atendente');
 
   // Department membership still protects an unassigned conversation and any new claim.
   const actorId = s.actor.userId;
@@ -89,9 +95,9 @@ deskRouter.patch('/conversation-status/:jid', async (req, res) => {
   }
   const now = new Date();
   if (ticket?.status === status && !(status === 'active' && !ticket.assigneeId && actorId)) {
-    return res.json({ remoteJid: jid, status: ticket.status, version: ticket.version, assigneeId: ticket.assigneeId });
+    return res.json(await prismaRepository.deskTicket.findUnique({ where: { id: ticket.id }, select: conversationStatusSelect }));
   }
-  const change = planConversationStatus(ticket, status, actorId, now);
+  const change = { ...planConversationStatus(ticket, status, actorId, now), chatOpenedBy: null, chatOpenedAt: null };
   const detail = { from: ticket?.status || null, to: status, previousAssigneeId: ticket?.assigneeId || null };
   if (!ticket) {
     try {
@@ -118,6 +124,149 @@ deskRouter.patch('/conversation-status/:jid', async (req, res) => {
   });
   if (!changed) return fail(res, 409, 'Conversa atualizada por outro usuário');
   return res.json(await prismaRepository.deskTicket.findUnique({ where: { id: ticket.id }, select: conversationStatusSelect }));
+});
+
+// Claim and explicitly open the conversation in one versioned transaction.
+deskRouter.post('/conversation-open/:jid', async (req, res) => {
+  const s = await scope(req, res); if (!s) return;
+  const jid = normalizeDeskJid(req.params.jid);
+  const version = req.body?.version;
+  if (!jid || (version !== null && (!Number.isInteger(version) || version < 0)))
+    return fail(res, 400, 'Conversa ou versão inválida');
+  const [ticket, chat, contact] = await Promise.all([
+    prismaRepository.deskTicket.findUnique({ where: ticketKey(s.instance.id, jid) }),
+    prismaRepository.chat.findUnique({ where: ticketKey(s.instance.id, jid), select: { id: true } }),
+    prismaRepository.contact.findFirst({ where: { instanceId: s.instance.id, remoteJid: jid }, select: { id: true } }),
+  ]);
+  if (!chat && !contact) return fail(res, 404, 'Contato ou conversa não encontrado');
+  if ((ticket?.version ?? null) !== version) return fail(res, 409, 'Conversa atualizada por outro usuário. Tente novamente.');
+  if (!canOpenChat(s.actor, ticket)) return fail(res, 403, 'Atendimento pertence a outro atendente. Solicite a transferência.');
+  const actorId = s.actor.userId;
+  const targetId = req.body?.assigneeId;
+  const assigning = targetId !== undefined;
+  if (assigning && (!isAdmin(s.actor) || typeof targetId !== 'string' || !s.instance.companyId ||
+    !await prismaRepository.managerUser.findFirst({ where: { id: targetId, companyId: s.instance.companyId, active: true }, select: { id: true } })))
+    return fail(res, 403, 'Somente administradores podem atribuir a um atendente ativo da empresa');
+  if (ticket?.departmentId && actorId && !isAdmin(s.actor) && ticket.assigneeId !== actorId) {
+    const department = await prismaRepository.deskDepartment.findFirst({ where: { id: ticket.departmentId, instanceId: s.instance.id } });
+    if (department && !department.members.includes(actorId)) return fail(res, 403, 'Atendente não pertence ao departamento');
+  }
+  if (!assigning && ticket && hasOpenedChat(s.actor, ticket))
+    return res.json(await prismaRepository.deskTicket.findUnique({ where: { id: ticket.id }, select: conversationStatusSelect }));
+  const now = new Date();
+  const change = { ...planConversationStatus(ticket, 'active', actorId, now),
+    assigneeId: assigning ? targetId : actorId || null, assignedAt: now, chatOpenedBy: assigning ? null : chatActorId(s.actor), chatOpenedAt: assigning ? null : now };
+  const detail = { previousStatus: ticket?.status || null, previousAssigneeId: ticket?.assigneeId || null, to: assigning ? targetId : actorId || null };
+  const kind = assigning ? 'transfer' : 'chat_opened';
+  if (!ticket) {
+    try {
+      return res.json(await prismaRepository.deskTicket.create({
+        data: { instanceId: s.instance.id, remoteJid: jid, ...change,
+          events: { create: { kind, actorId, detail } } }, select: conversationStatusSelect,
+      }));
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002')
+        return fail(res, 409, 'Conversa aberta por outro usuário. Atualize e tente novamente.');
+      throw e;
+    }
+  }
+  const changed = await prismaRepository.$transaction(async tx => {
+    const result = await tx.deskTicket.updateMany({
+      where: { id: ticket.id, instanceId: s.instance.id, version: ticket.version },
+      data: { ...change, version: { increment: 1 } },
+    });
+    if (!result.count) return false;
+    await tx.deskEvent.create({ data: { ticketId: ticket.id, actorId, kind, detail } });
+    return true;
+  });
+  if (!changed) return fail(res, 409, 'Conversa aberta por outro usuário. Atualize e tente novamente.');
+  return res.json(await prismaRepository.deskTicket.findUnique({ where: { id: ticket.id }, select: conversationStatusSelect }));
+});
+
+deskRouter.get('/conversation-agents', async (req, res) => {
+  const s = await scope(req, res); if (!s) return;
+  if (!isAdmin(s.actor)) return fail(res, 403, 'Apenas administradores');
+  if (!s.instance.companyId) return res.json([]);
+  return res.json(await prismaRepository.managerUser.findMany({ where: { companyId: s.instance.companyId, active: true },
+    select: { id: true, name: true }, orderBy: { name: 'asc' } }));
+});
+
+// Requests are private administrative timeline entries, not WhatsApp messages.
+type TransferDetail = { requesterId: string; requesterName: string; ownerId: string; ownerName: string; openedAt: string; status: string };
+function transferDetail(value: Prisma.JsonValue): TransferDetail {
+  return value as unknown as TransferDetail;
+}
+deskRouter.get('/transfer-requests/:jid', async (req, res) => {
+  const s = await scope(req, res); if (!s) return;
+  const jid = normalizeDeskJid(req.params.jid); if (!jid) return fail(res, 400, 'Conversa inválida');
+  const ticket = await prismaRepository.deskTicket.findUnique({ where: ticketKey(s.instance.id, jid) });
+  if (!ticket) return res.json([]);
+  const events = await prismaRepository.deskEvent.findMany({ where: { ticketId: ticket.id, kind: 'transfer_request' },
+    orderBy: { createdAt: 'desc' }, take: 100 });
+  const id = chatActorId(s.actor);
+  res.set('Cache-Control', 'private, no-store');
+  return res.json(events.flatMap(event => {
+    const d = transferDetail(event.detail);
+    if (!isAdmin(s.actor) && id !== d.ownerId && id !== d.requesterId) return [];
+    const current = ticket.status === 'active' && ticket.chatOpenedBy === d.ownerId && ticket.chatOpenedAt?.toISOString() === d.openedAt;
+    const status = d.status === 'pending' && !current ? 'expired' : d.status;
+    return [{ id: event.id, ...d, status, createdAt: event.createdAt, canDecide: status === 'pending' && id === d.ownerId }];
+  }));
+});
+deskRouter.post('/transfer-requests/:jid', async (req, res) => {
+  const s = await scope(req, res); if (!s) return;
+  const jid = normalizeDeskJid(req.params.jid);
+  const actorId = s.actor.userId;
+  if (!jid || !actorId || !s.instance.companyId) return fail(res, 400, 'Conversa ou usuário inválido');
+  const ticket = await prismaRepository.deskTicket.findUnique({ where: ticketKey(s.instance.id, jid) });
+  if (!ticket || ticket.status !== 'active' || !ticket.chatOpenedBy || !ticket.chatOpenedAt || ticket.chatOpenedBy === actorId)
+    return fail(res, 409, 'Não existe outro atendimento aberto');
+  if (ticket.departmentId && !isAdmin(s.actor) && !await prismaRepository.deskDepartment.findFirst({
+    where: { id: ticket.departmentId, instanceId: s.instance.id, members: { has: actorId } }, select: { id: true },
+  })) return fail(res, 403, 'Atendente não pertence ao departamento');
+  const users = await prismaRepository.managerUser.findMany({ where: { companyId: s.instance.companyId, id: { in: [actorId, ticket.chatOpenedBy] } }, select: { id: true, name: true } });
+  const detail: TransferDetail = { requesterId: actorId, requesterName: users.find(u => u.id === actorId)?.name || 'Atendente',
+    ownerId: ticket.chatOpenedBy, ownerName: users.find(u => u.id === ticket.chatOpenedBy)?.name || 'Superadministrador',
+    openedAt: ticket.chatOpenedAt.toISOString(), status: 'pending' };
+  const changed = await prismaRepository.$transaction(async tx => {
+    const result = await tx.deskTicket.updateMany({ where: { id: ticket.id, version: ticket.version }, data: { version: { increment: 1 } } });
+    if (!result.count) return false;
+    const existing = await tx.deskEvent.findFirst({ where: { ticketId: ticket.id, kind: 'transfer_request', actorId,
+      AND: [{ detail: { path: ['status'], equals: 'pending' } }, { detail: { path: ['openedAt'], equals: detail.openedAt } }] } });
+    if (!existing) await tx.deskEvent.create({ data: { ticketId: ticket.id, actorId, kind: 'transfer_request', detail } });
+    return true;
+  });
+  return changed ? res.sendStatus(204) : fail(res, 409, 'Atendimento atualizado. Tente novamente.');
+});
+deskRouter.post('/transfer-requests/:jid/:requestId', async (req, res) => {
+  const s = await scope(req, res); if (!s) return;
+  const jid = normalizeDeskJid(req.params.jid);
+  const decision = req.body?.decision;
+  if (!jid || !['accepted', 'declined'].includes(decision)) return fail(res, 400, 'Decisão inválida');
+  const ticket = await prismaRepository.deskTicket.findUnique({ where: ticketKey(s.instance.id, jid) });
+  if (!ticket) return fail(res, 404, 'Atendimento não encontrado');
+  const event = await prismaRepository.deskEvent.findFirst({ where: { id: req.params.requestId, ticketId: ticket.id, kind: 'transfer_request' } });
+  if (!event) return fail(res, 404, 'Pedido não encontrado');
+  const detail = transferDetail(event.detail);
+  if (chatActorId(s.actor) !== detail.ownerId) return fail(res, 403, 'Somente o responsável pode responder');
+  if (detail.status !== 'pending' || ticket.status !== 'active' || ticket.chatOpenedBy !== detail.ownerId || ticket.chatOpenedAt?.toISOString() !== detail.openedAt)
+    return fail(res, 409, 'Pedido não está mais pendente');
+  if (decision === 'accepted') {
+    const target = await prismaRepository.managerUser.findFirst({ where: { id: detail.requesterId, companyId: s.instance.companyId || '', active: true } });
+    if (!target) return fail(res, 409, 'Atendente indisponível');
+    if (ticket.departmentId && !await prismaRepository.deskDepartment.findFirst({ where: { id: ticket.departmentId, instanceId: s.instance.id, members: { has: target.id } } }))
+      return fail(res, 403, 'Atendente não pertence ao departamento');
+  }
+  const changed = await prismaRepository.$transaction(async tx => {
+    const result = await tx.deskTicket.updateMany({ where: { id: ticket.id, version: ticket.version }, data: {
+      version: { increment: 1 }, ...(decision === 'accepted' ? { assigneeId: detail.requesterId, assignedAt: new Date(), chatOpenedBy: null, chatOpenedAt: null } : {}),
+    } });
+    if (!result.count) return false;
+    await tx.deskEvent.update({ where: { id: event.id }, data: { detail: { ...detail, status: decision } } });
+    await tx.deskEvent.create({ data: { ticketId: ticket.id, actorId: s.actor.userId, kind: 'transfer_decision', detail: { requestId: event.id, decision, ...detail, status: decision } } });
+    return true;
+  });
+  return changed ? res.sendStatus(204) : fail(res, 409, 'Atendimento atualizado. Tente novamente.');
 });
 
 deskRouter.post('/departments', async (req, res) => {
@@ -157,7 +306,7 @@ deskRouter.get('/ticket/:jid', async (req, res) => {
     prismaRepository.deskEvent.findMany({ where: { ticketId: ticket.id }, orderBy: { createdAt: 'desc' }, take: 100 }),
     prismaRepository.deskMessageMark.findMany({ where: { instanceId: s.instance.id, remoteJid: jid }, take: 500 }),
   ]);
-  return res.json({ ticket, events, marks });
+  return res.json({ ticket, events: events.filter(event => !['transfer_request', 'transfer_decision'].includes(event.kind) || isAdmin(s.actor) || (event.kind === 'transfer_request' && [transferDetail(event.detail).ownerId, transferDetail(event.detail).requesterId].includes(chatActorId(s.actor) || ''))), marks });
 });
 
 deskRouter.post('/ticket/:jid', async (req, res) => {
@@ -190,6 +339,7 @@ deskRouter.post('/ticket/:jid', async (req, res) => {
   }
   if (!Number.isInteger(body.version) || body.version !== ticket.version) return fail(res, 409, 'Atendimento atualizado por outro usuário. Atualize e tente novamente.');
   const actorId = s.actor.userId;
+  if (action === 'claim' && !canOpenChat(s.actor, ticket)) return fail(res, 403, 'Atendimento pertence a outro atendente');
   if (action === 'claim' ? !canClaimTicket(s.actor, ticket) : !canManageTicket(s.actor, ticket)) return fail(res, 403, 'Atendimento pertence a outro atendente');
   let change: Prisma.DeskTicketUpdateManyMutationInput = {};
   let detail: Prisma.InputJsonObject = {};
@@ -201,11 +351,11 @@ deskRouter.post('/ticket/:jid', async (req, res) => {
       if (!target || ticket.status === 'closed' || !s.instance.companyId) return fail(res, 400, 'Atendente inválido ou atendimento encerrado');
       const user = await prismaRepository.managerUser.findFirst({ where: { id: target, companyId: s.instance.companyId, active: true }, select: { id: true } });
       if (!user) return fail(res, 400, 'Atendente inválido para esta empresa');
-      if (ticket.departmentId) {
+      if (ticket.departmentId && !isAdmin(s.actor)) {
         const department = await prismaRepository.deskDepartment.findFirst({ where: { id: ticket.departmentId, instanceId: s.instance.id } });
         if (department && !department.members.includes(user.id)) return fail(res, 403, 'Atendente não pertence ao departamento. Transfira para a fila do setor primeiro.');
       }
-      change = { assigneeId: user.id, status: 'active', assignedAt: now };
+      change = { assigneeId: user.id, status: 'active', assignedAt: now, chatOpenedBy: null, chatOpenedAt: null };
       detail = { from: ticket.assigneeId, to: user.id };
       break;
     }
@@ -213,14 +363,14 @@ deskRouter.post('/ticket/:jid', async (req, res) => {
       if (body.departmentId && typeof body.departmentId !== 'string') return fail(res, 400, 'Departamento inválido');
       const dept = body.departmentId ? await prismaRepository.deskDepartment.findFirst({ where: { id: body.departmentId, instanceId: s.instance.id } }) : null;
       if (body.departmentId && !dept) return fail(res, 400, 'Departamento inválido');
-      change = { departmentId: dept?.id || null, assigneeId: null, status: 'waiting', assignedAt: null, closedAt: null };
+      change = { departmentId: dept?.id || null, assigneeId: null, status: 'waiting', assignedAt: null, closedAt: null, chatOpenedBy: null, chatOpenedAt: null };
       if (ticket.status === 'closed') Object.assign(change, { openedAt: now, firstResponseAt: null, satisfaction: null });
       detail = { from: ticket.assigneeId, departmentId: dept?.id || null };
       break;
     }
     case 'close':
       if (ticket.status === 'closed') return fail(res, 409, 'Atendimento já encerrado');
-      change = { status: 'closed', closedAt: now }; break;
+      change = { status: 'closed', closedAt: now, chatOpenedBy: null, chatOpenedAt: null }; break;
     case 'note': {
       const note = text(body.note, 4000); if (!note) return fail(res, 400, 'Nota inválida');
       detail = { note }; break;

@@ -1,8 +1,8 @@
 import { prismaRepository, sendMessageController } from '@api/server.module';
-import { getManagerPrincipal } from '@api/services/manager-saas.service';
+import { getManagerPrincipal, globalManagerKey } from '@api/services/manager-saas.service';
 import { RequestHandler } from 'express';
 
-import { chooseDeskAgent, normalizeDeskJid } from './desk.logic';
+import { chooseDeskAgent, normalizeDeskJid, hasOpenedChat } from './desk.logic';
 
 export async function assignWaitingDeskTicket(ticketId: string) {
   const ticket = await prismaRepository.deskTicket.findUnique({ where: { id: ticketId }, include: { instance: true } });
@@ -22,7 +22,7 @@ export async function assignWaitingDeskTicket(ticketId: string) {
   return prismaRepository.$transaction(async tx => {
     const result = await tx.deskTicket.updateMany({
       where: { id: ticket.id, version: ticket.version, status: 'waiting', assigneeId: null },
-      data: { assigneeId: selected, assignedAt: new Date(), status: 'active', version: { increment: 1 } },
+      data: { assigneeId: selected, assignedAt: new Date(), status: 'active', chatOpenedBy: null, chatOpenedAt: null, version: { increment: 1 } },
     });
     if (!result.count) return false;
     await tx.deskEvent.create({ data: { ticketId: ticket.id, kind: 'auto_assigned', detail: { assigneeId: selected } } });
@@ -30,19 +30,19 @@ export async function assignWaitingDeskTicket(ticketId: string) {
   });
 }
 
-// Existing unassigned chats and external API integrations are intentionally unaffected.
+// External API credentials and non-attendance group conversations are intentionally unaffected.
 export const enforceDeskAssignment: RequestHandler = async (req, res, next) => {
-  const principal = getManagerPrincipal(req);
-  if (!principal?.userId) return next();
-  const jid = normalizeDeskJid(req.body?.number || req.body?.remoteJid);
+  const principal: import('@api/services/manager-saas.service').ManagerPrincipal | undefined = getManagerPrincipal(req) || (req.get('x-cloudbr-chat') === '1' && globalManagerKey(req) ? { role: 'superadmin' as const } : undefined);
+  if (!principal) return next();
+  const jid = normalizeDeskJid(req.body?.number || req.body?.remoteJid || req.body?.key?.remoteJid);
   if (!jid) return next();
   try {
     const ticket = await prismaRepository.deskTicket.findFirst({
-      where: { remoteJid: jid, instance: { name: req.params.instanceName, companyId: principal.companyId }, status: { in: ['waiting', 'active'] } },
-      select: { assigneeId: true, status: true },
+      where: { remoteJid: jid, instance: { name: req.params.instanceName, ...('companyId' in principal && principal.companyId ? { companyId: principal.companyId } : {}) } },
+      select: { assigneeId: true, status: true, chatOpenedBy: true, chatOpenedAt: true },
     });
-    if (ticket && ticket.assigneeId !== principal.userId) {
-      return res.status(409).json({ error: 'Conversa na fila ou atribuída a outro atendente. Assuma ou transfira antes de enviar.' });
+    if (!hasOpenedChat(principal, ticket)) {
+      return res.status(409).json({ error: 'Clique em Abrir conversa antes de iniciar o atendimento.' });
     }
     return next();
   } catch (error) { return next(error); }
@@ -124,7 +124,7 @@ export async function handoffDeskTicket(instanceId: string, jid: string, departm
       const reopened = await tx.deskTicket.updateMany({
         where: { id: ticket.id, version: ticket.version, status: 'closed' },
         data: { status: 'waiting', stage: 'new', departmentId: departmentId || null, assigneeId: null,
-          assignedAt: null, firstResponseAt: null, closedAt: null, satisfaction: null, archived: false,
+          assignedAt: null, firstResponseAt: null, closedAt: null, chatOpenedBy: null, chatOpenedAt: null, satisfaction: null, archived: false,
           openedAt: new Date(), version: { increment: 1 } },
       });
       if (!reopened.count) return ticket.id;

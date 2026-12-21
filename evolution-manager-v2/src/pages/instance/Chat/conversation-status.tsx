@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 export type ConversationStatus = "waiting" | "active" | "closed";
-export type ConversationStatusRecord = { remoteJid: string; status: ConversationStatus; version: number; assigneeId: string | null };
+export type ConversationStatusRecord = { remoteJid: string; status: ConversationStatus; version: number; assigneeId: string | null; chatOpenedBy: string | null; chatOpenedAt: string | null; assigneeName?: string | null };
 export const conversationStatusLabels: Record<ConversationStatus, string> = {
   waiting: "Aberta",
   active: "Em atendimento",

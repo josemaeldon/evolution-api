@@ -95,8 +95,10 @@ test('global call panel is mounted above all authenticated Manager pages and use
   assert.match(panel,/refetchIntervalInBackground:true/);
   const route=read('src/api/routes/cloudbr-call.router.ts');
   assert.match(route,/principal \? \{ companyId: principal\.companyId \}/);
-  assert.match(route,/assigneeId: null/);
-  assert.match(route,/members: \{ has: principal\.userId \}/);
+  assert.match(route,/assigneeId: operatorId \|\| null/);
+  assert.match(route,/hasOpenedChat\(principal, ticket\)/);
+  assert.match(route,/version: ticket.version/);
+  assert.match(route,/members: \{ has: operatorId \}/);
 });
 test('metadata gate coalesces, serializes and pauses queued lookups on 429',async()=>{
   const source=read('src/api/services/group-metadata-gate.ts');

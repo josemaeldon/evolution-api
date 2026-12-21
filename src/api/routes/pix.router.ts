@@ -1,3 +1,4 @@
+import { enforceDeskAssignment } from '@api/services/desk.service';
 import type { PrismaRepository } from '@api/repository/repository.service';
 import { sendMessageController } from '@api/server.module';
 import { createExternalCharge, externalProviders, testExternal } from '@api/services/external-pix.service';
@@ -479,6 +480,7 @@ export class PixRouter {
     this.router.post(
       '/create-sicoob/:instanceName',
       auth,
+      enforceDeskAssignment,
       asyncRoute(async (req, res) => {
         const instance = await this.repository.instance.findUnique({ where: { name: req.params.instanceName } });
         if (!instance || instance.integration !== 'WHATSAPP-BAILEYS')

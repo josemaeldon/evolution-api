@@ -53,6 +53,9 @@ type MessagesProps = {
   headerNameOverride?: string;
   headerActions?: ReactNode;
   headerStatus?: ReactNode;
+  attendanceReady?: boolean;
+  attendancePrompt?: ReactNode;
+  transferNotes?: ReactNode;
   textareaRef: RefObject<HTMLTextAreaElement>;
   handleTextareaChange: () => void;
   textareaHeight: string;
@@ -633,7 +636,7 @@ const withoutManagerSignature = (message: Message): Message => {
   return { ...message, message: content };
 };
 
-function Messages({ onBack, contacts = [], contactVariables, headerNameOverride, headerActions, headerStatus, textareaRef, handleTextareaChange, textareaHeight, lastMessageRef, scrollToBottom }: MessagesProps) {
+function Messages({ onBack, contacts = [], contactVariables, headerNameOverride, headerActions, headerStatus, attendanceReady = true, attendancePrompt, transferNotes, textareaRef, handleTextareaChange, textareaHeight, lastMessageRef, scrollToBottom }: MessagesProps) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const locale = i18n.language;
@@ -769,6 +772,7 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
   };
 
   const sendRecording = async (audio: Blob) => {
+    if (!attendanceReady) { toast.error("Abra a conversa antes de iniciar o atendimento"); return; }
     if (!remoteJid || !instance?.name || !instance?.token) throw new Error("Instância indisponível");
     if (sendLockRef.current) throw new Error("Envio em andamento");
     sendLockRef.current = true;
@@ -875,6 +879,7 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
 
   // Handle message sending (decides between text or media)
   const sendMessage = async () => {
+    if (!attendanceReady) { toast.error("Abra a conversa antes de iniciar o atendimento"); return; }
     if (sendLockRef.current) return;
     sendLockRef.current = true;
     try {
@@ -1406,6 +1411,7 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
   };
 
   const sendReaction = async (message: Message, emoji: string) => {
+    if (!attendanceReady) { toast.error("Abra a conversa antes de iniciar o atendimento"); return; }
     if (!instance?.name || !instance?.token || reactingId) return;
     const currentReaction = reactionsByTarget.get(message.key.id)?.find((reaction) => reaction.sender === "Você")?.text;
     const reaction = emoji === currentReaction ? "" : emoji;
@@ -1429,6 +1435,7 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
   };
 
   const sendForward = async () => {
+    if (!attendanceReady) { toast.error("Abra a conversa antes de iniciar o atendimento"); return; }
     if (!forwardSource || !instance?.name || !instance?.token || forwarding || sendLockRef.current) return;
     const number = (forwardSelectedJid || forwardSearch).replace(/\D/g, "");
     if (!/^\d{8,15}$/.test(number)) return;
@@ -1697,10 +1704,11 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
               </div>
             </div>
           )}
+          {transferNotes}
           <div ref={lastMessageRef as never} />
         </div>
         <div className="chat-composer shrink-0 border-t bg-background p-2 sm:p-3">
-          <div className="rounded-lg border border-border bg-card shadow-sm">
+          {!attendanceReady ? attendancePrompt : <div className="rounded-lg border border-border bg-card shadow-sm">
             {replyTo && (
               <div className="flex items-start gap-2 border-b border-border bg-muted/30 px-3 py-2">
                 <Reply className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
@@ -1835,11 +1843,11 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
                 </Button>
               )}
             </div>
-          </div>
+          </div>}
         </div>
       </div>
       <Dialog
-        open={!!forwardSource}
+        open={attendanceReady && !!forwardSource}
         onOpenChange={(open) => {
           if (!open && !forwarding) setForwardSource(null);
         }}>

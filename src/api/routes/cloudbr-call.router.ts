@@ -4,6 +4,7 @@ import { prismaRepository } from '@api/server.module';
 import { cloudbrCallJids, cloudbrCallStatus, acceptCloudbrCall, endCloudbrCall, placeCloudbrCall, updateCloudbrCallPolicy } from '@api/services/cloudbr-call.service';
 import { disabledVoip, isDirectCallJid, permitsVoip, resolveVoipPolicy, type VoipPolicy } from '@api/services/cloudbr-call.logic';
 import { getManagerPrincipal, globalManagerKey } from '@api/services/manager-saas.service';
+import { hasOpenedChat, chatActorId } from '@api/services/desk.logic';
 import { createHash } from 'node:crypto';
 import { Router, Request } from 'express';
 
@@ -13,28 +14,41 @@ function actor(req: Request) {
   return getManagerPrincipal(req)?.userId || createHash('sha256').update(req.get('apikey') || '').digest('hex');
 }
 async function access(req: Request, jids: string[], instanceName: string, allowWaiting: boolean, claim = false) {
-  const principal = getManagerPrincipal(req);
+  const principal: import('@api/services/manager-saas.service').ManagerPrincipal | undefined = getManagerPrincipal(req) || (req.get('x-cloudbr-chat') === '1' && globalManagerKey(req) ? { role: 'superadmin' as const } : undefined);
   if (!principal) return true;
-  if (!principal.userId || !principal.companyId) return false;
+  const instance = await prismaRepository.instance.findFirst({ where: { name: instanceName, ...('companyId' in principal && principal.companyId ? { companyId: principal.companyId } : {}) }, select: { id: true } });
+  if (!instance) return false;
   const tickets = await prismaRepository.deskTicket.findMany({
-    where: { remoteJid: { in: jids }, instance: { name: instanceName, companyId: principal.companyId },
-      status: { in: ['waiting','active'] } },
+    where: { remoteJid: { in: jids }, instanceId: instance.id },
   });
+  if (!allowWaiting) return tickets.some(ticket => hasOpenedChat(principal, ticket)) && tickets.every(ticket => ticket.status === 'closed' || ((!ticket.assigneeId || ticket.assigneeId === principal.userId) && (!ticket.chatOpenedBy || ticket.chatOpenedBy === chatActorId(principal))));
+  const operatorId = principal.userId;
+  const owner = chatActorId(principal);
   for (const ticket of tickets) {
-    if (ticket.assigneeId === principal.userId) continue;
-    if (!allowWaiting || ticket.assigneeId || ticket.status !== 'waiting') return false;
-    if (ticket.departmentId && !await prismaRepository.deskDepartment.findFirst({
-      where: { id: ticket.departmentId, instanceId: ticket.instanceId, members: { has: principal.userId } }, select: { id: true },
+    if (ticket.status !== 'closed' && ((ticket.assigneeId && ticket.assigneeId !== operatorId) ||
+      (ticket.chatOpenedBy && ticket.chatOpenedBy !== owner))) return false;
+    if (ticket.departmentId && operatorId && ticket.assigneeId !== operatorId && !await prismaRepository.deskDepartment.findFirst({
+      where: { id: ticket.departmentId, instanceId: ticket.instanceId, members: { has: operatorId } }, select: { id: true },
     })) return false;
   }
   if (claim) await prismaRepository.$transaction(async tx => {
-    for (const ticket of tickets.filter(t => !t.assigneeId)) {
+    const now = new Date();
+    const targets = tickets.length ? tickets : [null];
+    for (const ticket of targets) {
+      if (ticket && hasOpenedChat(principal, ticket)) continue;
+      const data = { status: 'active', assigneeId: operatorId || null, assignedAt: now, chatOpenedBy: owner, chatOpenedAt: now,
+        ...(ticket?.status === 'closed' ? { openedAt: now, firstResponseAt: null, closedAt: null, satisfaction: null, stage: 'new' } : {}) };
+      if (!ticket) {
+        await tx.deskTicket.create({ data: { instanceId: instance.id, remoteJid: jids[0], ...data,
+          events: { create: { kind: 'chat_opened', actorId: operatorId, detail: { via: 'incoming_call' } } } } });
+        continue;
+      }
       const result = await tx.deskTicket.updateMany({
-        where: { id: ticket.id, version: ticket.version, status: 'waiting', assigneeId: null },
-        data: { status: 'active', assigneeId: principal.userId, assignedAt: new Date(), version: { increment: 1 } },
+        where: { id: ticket.id, version: ticket.version },
+        data: { ...data, version: { increment: 1 } },
       });
       if (result.count !== 1) throw new Error('Atendimento assumido por outro usuário');
-      await tx.deskEvent.create({ data: { ticketId: ticket.id, actorId: principal.userId, kind: 'call_claimed' } });
+      await tx.deskEvent.create({ data: { ticketId: ticket.id, actorId: operatorId, kind: 'chat_opened', detail: { via: 'incoming_call' } } });
     }
   });
   return true;

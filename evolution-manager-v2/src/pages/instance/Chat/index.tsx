@@ -466,6 +466,71 @@ function Chat() {
   const statusFor = (jid: string, finalizedAt?: unknown): ConversationStatus | undefined =>
     statusQuery.data ? statusByJid.get(jid)?.status || (finalizedAt ? "closed" : "waiting") : undefined;
   const selectedStatus = remoteJid ? statusFor(remoteJid, allChats.find(c => c.remoteJid === remoteJid)?.finalizedAt) : undefined;
+  const directAttendance = Boolean(remoteJid && /^\d{5,20}@(s\.whatsapp\.net|lid)$/.test(remoteJid));
+  const currentTicket = remoteJid ? statusByJid.get(remoteJid) : undefined;
+  const isAdministrator = managerAccount?.role === "admin" || managerAccount?.role === "superadmin";
+  const ownedByAnother = Boolean(currentTicket?.status === "active" &&
+    ((currentTicket.assigneeId && currentTicket.assigneeId !== accountScope) ||
+      (currentTicket.chatOpenedBy && currentTicket.chatOpenedBy !== accountScope)));
+  const attendanceReady = !directAttendance || Boolean(statusQuery.data && accountScope &&
+    currentTicket?.status === "active" && currentTicket.chatOpenedBy === accountScope && currentTicket.chatOpenedAt);
+  const requestKey = ["desk", instance?.id, "transfer-requests", accountScope, remoteJid];
+  type TransferRequest = { id: string; requesterId: string; requesterName: string; ownerName: string; status: string; canDecide: boolean; createdAt: string };
+  const transferRequests = useQuery<TransferRequest[]>({
+    queryKey: requestKey, enabled: !!instance?.id && !!accountScope && directAttendance,
+    queryFn: async ({ signal }) => (await saasApi.get<TransferRequest[]>(`/saas/instance/${instance!.id}/desk/transfer-requests/${encodeURIComponent(remoteJid!)}`, { signal })).data,
+    refetchInterval: 5000, retry: false, gcTime: 0,
+  });
+  const attendanceAction = async (mode: "open" | "request" | "decision", requestId?: string, decision?: string) => {
+    if (!instance?.id || !remoteJid || !statusQuery.data || statusBusyRef.current) return;
+    const jid = remoteJid, id = instance.id;
+    statusBusyRef.current = true;
+    setStatusBusy(true);
+    try {
+      if (mode === "open") {
+        const { data } = await saasApi.post<ConversationStatusRecord>(`/saas/instance/${id}/desk/conversation-open/${encodeURIComponent(jid)}`, { version: statusByJid.get(jid)?.version ?? null });
+        await queryClient.cancelQueries({ queryKey: statusKey, exact: true });
+        queryClient.setQueryData<ConversationStatusRecord[]>(statusKey, previous => [
+          ...(previous || []).filter(item => item.remoteJid !== jid), { ...data, assigneeName: managerAccount?.name },
+        ]);
+        toast.success("Conversa aberta para atendimento");
+      } else {
+        const endpoint = `/saas/instance/${id}/desk/transfer-requests/${encodeURIComponent(jid)}`;
+        await saasApi.post(mode === "decision" ? `${endpoint}/${requestId}` : endpoint, mode === "decision" ? { decision } : {});
+        toast.success(mode === "request" ? "Pedido de transferência enviado" : decision === "accepted" ? "Transferência autorizada" : "Pedido recusado");
+      }
+    } catch (error) {
+      const response = error as { response?: { data?: { error?: string } } };
+      toast.error(response.response?.data?.error || "Não foi possível atualizar o atendimento");
+    } finally {
+      await queryClient.invalidateQueries({ queryKey: ["desk", id] });
+      statusBusyRef.current = false;
+      setStatusBusy(false);
+    }
+  };
+  const [assignJid, setAssignJid] = useState("");
+  const [assignTarget, setAssignTarget] = useState("");
+  const agentsQuery = useQuery<{id: string; name: string}[]>({
+    queryKey: ["desk", instance?.id, "conversation-agents", accountScope],
+    enabled: !!assignJid && !!instance?.id && isAdministrator,
+    queryFn: async () => (await saasApi.get(`/saas/instance/${instance!.id}/desk/conversation-agents`)).data,
+  });
+  const assignConversation = async () => {
+    if (!instance?.id || !assignJid || !assignTarget || statusBusyRef.current) return;
+    const id = instance.id, jid = assignJid;
+    statusBusyRef.current = true; setStatusBusy(true);
+    try {
+      await saasApi.post(`/saas/instance/${id}/desk/conversation-open/${encodeURIComponent(jid)}`, { version: statusByJid.get(jid)?.version ?? null, assigneeId: assignTarget });
+      setAssignJid(""); toast.success("Conversa atribuída ao atendente");
+    } catch (error) {
+      const response = error as { response?: { data?: { error?: string } } };
+      toast.error(response.response?.data?.error || "Não foi possível atribuir a conversa");
+    } finally {
+      await queryClient.invalidateQueries({ queryKey: ["desk", id] });
+      statusBusyRef.current = false; setStatusBusy(false);
+    }
+  };
+  const pendingRequest = transferRequests.data?.some(r => r.status === "pending" && r.requesterId === accountScope);
   const changeConversationStatus = async (status: ConversationStatus) => {
     if (!instance?.id || !remoteJid || !statusQuery.data || statusBusyRef.current) return;
     const jid = remoteJid;
@@ -597,6 +662,7 @@ function Chat() {
                         <p className="min-w-0 truncate text-sm text-muted-foreground">{formatJid(chat.remoteJid)}</p>
                         {kind === "contacts" && <ConversationStatusBadge status={statusFor(chat.remoteJid, chat.finalizedAt)} />}
                       </div>
+                      {kind === "contacts" && statusByJid.get(chat.remoteJid)?.status === "active" && statusByJid.get(chat.remoteJid)?.assigneeName && <p className="mt-1 truncate text-right text-xs font-medium text-muted-foreground" title="Atendente responsável">{statusByJid.get(chat.remoteJid)?.assigneeName}</p>}
                       {deskPrefsByJid.get(chat.remoteJid)?.muted && <span className="mt-1 text-xs text-muted-foreground">Silenciada</span>}
                       {kind === "groups" && chat.finalizedAt && <span className="mt-1 inline-block rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">Finalizada</span>}
                       {contactLabelsByJid.get(chat.remoteJid)?.length ? (
@@ -634,8 +700,22 @@ function Chat() {
               }}
               headerNameOverride={remoteJid.endsWith("@g.us") ? allChats.find((chat) => chat.remoteJid === remoteJid)?.pushName : selectedContact?.pushName}
               headerStatus={/^\d{5,20}@(s\.whatsapp\.net|lid)$/.test(remoteJid) ? <ConversationStatusBadge status={selectedStatus} /> : undefined}
+              attendanceReady={attendanceReady}
+              attendancePrompt={!attendanceReady ? <div className="flex flex-wrap items-center justify-between gap-3 p-3" role="status">
+                <p className="min-w-0 flex-1 text-sm text-muted-foreground">{ownedByAnother ? `Atendimento de ${currentTicket?.assigneeName || "outro atendente"}.` : "Abra a conversa para iniciar o atendimento."}</p>
+                <Button type="button" disabled={!statusQuery.data || statusBusy || (ownedByAnother && !isAdministrator && (!!pendingRequest || !currentTicket?.chatOpenedAt))}
+                  onClick={() => void attendanceAction(ownedByAnother && !isAdministrator ? "request" : "open")}>
+                  {ownedByAnother ? isAdministrator ? "Assumir conversa" : pendingRequest ? "Aguardando autorização" : "Pedir permissão para assumir" : "Abrir conversa"}
+                </Button>
+              </div> : undefined}
+              transferNotes={transferRequests.data?.slice().reverse().map(request => <div key={request.id} className="my-2 rounded-lg border border-amber-500 bg-amber-50 p-3 text-sm text-amber-950 dark:bg-amber-950 dark:text-amber-100">
+                <p className="font-semibold">Anotação privada · Solicitação de atendimento</p>
+                <p className="mt-1">{request.requesterName} solicitou assumir a conversa de {request.ownerName}.</p>
+                <p className="mt-1 text-xs">{({pending:"Aguardando resposta", accepted:"Aceita", declined:"Recusada", expired:"Expirada"} as Record<string,string>)[request.status]} · {new Date(request.createdAt).toLocaleString("pt-BR")}</p>
+                {request.canDecide && <div className="mt-2 flex gap-2"><Button size="sm" disabled={statusBusy} onClick={() => void attendanceAction("decision", request.id, "accepted")}>Aceitar</Button><Button size="sm" variant="outline" disabled={statusBusy} onClick={() => void attendanceAction("decision", request.id, "declined")}>Recusar</Button></div>}
+              </div>)}
               headerActions={<>
-                {calling.controls}
+                {attendanceReady && calling.controls}
                 {remoteJid.endsWith("@g.us") ? (
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
@@ -653,6 +733,7 @@ function Chat() {
                 ) : /^\d{5,20}@(s\.whatsapp\.net|lid)$/.test(remoteJid) && (
                   <ContactConversationMenu status={selectedStatus} disabled={statusBusy || !statusQuery.data} onChange={status => void changeConversationStatus(status)}
                     trigger={<Button type="button" size="icon" variant="ghost" aria-label="Ações da conversa"><MoreVertical className="h-4 w-4" /></Button>}>
+                    {isAdministrator && <ConversationMenuItem onSelect={() => { setAssignTarget(""); setAssignJid(remoteJid); }}>Atribuir a um atendente</ConversationMenuItem>}
                     <ConversationMenuItem onSelect={() => navigate(`/manager/instance/${instanceId}/desk?jid=${encodeURIComponent(remoteJid)}`)}>Gerenciar atendimento</ConversationMenuItem>
                     <ConversationMenuItem onSelect={() => openContactForm(selectedContact ? "edit" : "contact", selectedContact || { remoteJid })}>
                       {selectedContact ? "Editar contato" : "Adicionar contato"}
@@ -684,6 +765,17 @@ function Chat() {
         )}
       </main>
 
+      <Dialog open={!!assignJid} onOpenChange={open => { if (!open && !statusBusy) setAssignJid(""); }}>
+        <DialogContent>
+          <DialogTitle>Atribuir conversa</DialogTitle>
+          <DialogDescription>Escolha um atendente ativo da empresa. Ele deverá abrir a conversa antes de atender.</DialogDescription>
+          <select className="w-full rounded-md border bg-background p-2" aria-label="Atendente" value={assignTarget} onChange={e => setAssignTarget(e.target.value)} disabled={statusBusy || agentsQuery.isLoading}>
+            <option value="">{agentsQuery.isLoading ? "Carregando…" : "Selecione um atendente"}</option>
+            {agentsQuery.data?.map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+          </select>
+          <DialogFooter><Button disabled={!assignTarget || statusBusy} onClick={() => void assignConversation()}>Atribuir conversa</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog open={conversationOpen} onOpenChange={setConversationOpen}>
         <DialogContent className="max-h-[85dvh] sm:max-w-lg">
           <DialogTitle>Iniciar conversa</DialogTitle>

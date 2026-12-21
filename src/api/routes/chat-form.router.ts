@@ -1,3 +1,4 @@
+import { enforceDeskAssignment } from '@api/services/desk.service';
 import { authGuard } from '@api/guards/auth.guard';
 import { prismaRepository } from '@api/server.module';
 import { configService } from '@config/env.config';
@@ -274,7 +275,7 @@ export class ChatFormRouter {
       return res.status(204).send();
     });
 
-    this.router.post('/:instanceName/:formId/invite', authGuard.apikey, async (req, res) => {
+    this.router.post('/:instanceName/:formId/invite', authGuard.apikey, enforceDeskAssignment, async (req, res) => {
       const instance = await prismaRepository.instance.findUnique({
         where: { name: req.params.instanceName },
         select: { id: true },

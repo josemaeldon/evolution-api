@@ -1,0 +1,1 @@
+ALTER TABLE "DeskTicket" ADD COLUMN "chatOpenedBy" VARCHAR(100), ADD COLUMN "chatOpenedAt" TIMESTAMP(3);

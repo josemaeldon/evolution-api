@@ -174,7 +174,7 @@ export class MessageRouter extends RouterBroker {
 
         return res.status(HttpStatus.CREATED).json(await recordManagerRequest(req, response));
       })
-      .post(this.routerPath('sendReaction'), ...guards, async (req, res) => {
+      .post(this.routerPath('sendReaction'), ...guards, enforceDeskAssignment, async (req, res) => {
         const response = await this.dataValidate<SendReactionDto>({
           request: req,
           schema: reactionMessageSchema,
