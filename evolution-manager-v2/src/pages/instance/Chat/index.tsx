@@ -560,7 +560,6 @@ function Chat() {
         </div>
       </aside>
 
-      {calling.panel}
       <main className="chat-conversation-panel flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {remoteJid ? (
           <>

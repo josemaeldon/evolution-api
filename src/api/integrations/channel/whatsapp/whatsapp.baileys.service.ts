@@ -1,3 +1,4 @@
+import { GroupMetadataGate } from '@api/services/group-metadata-gate';
 import { attachCloudbrCalls, cloudbrSocketRuntime, loadCallRuntime, registerCloudbrSocketRuntime } from '@api/services/cloudbr-call.service';
 import { diagnosticRelayAttributes, nativeButtonParameters, nativeFlowEnvelope, nativeFlowPayload, nativeInteractiveRelayNodes } from '@api/services/cloudbr-interactive.logic';
 import { getCollectionsDto } from '@api/dto/business.dto';
@@ -271,6 +272,7 @@ export class BaileysStartupService extends ChannelStartupService {
   private endSession = false;
   private logBaileys = this.configService.get<Log>('LOG').BAILEYS;
   private eventProcessingQueue: Promise<void> = Promise.resolve();
+  private readonly groupMetadataGate = new GroupMetadataGate<GroupMetadata>();
   private readonly groupNameLookupRetryAt = new Map<string, number>();
 
   // Cache TTL constants (in seconds)
@@ -2852,10 +2854,7 @@ export class BaileysStartupService extends ChannelStartupService {
       if (isJidGroup(sender)) {
         let group;
         try {
-          const cache = this.configService.get<CacheConf>('CACHE');
-          if (!cache.REDIS.ENABLED && !cache.LOCAL.ENABLED) group = await this.findGroup({ groupJid: sender }, 'inner');
-          else group = await this.getGroupMetadataCache(sender);
-          // group = await this.findGroup({ groupJid: sender }, 'inner');
+          group = await this.getGroupMetadataCache(sender);
         } catch {
           throw new NotFoundException('Group not found');
         }
@@ -5001,45 +5000,40 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   private async updateGroupMetadataCache(groupJid: string) {
-    try {
-      const meta = await this.client.groupMetadata(groupJid);
-
+    const meta = await this.groupMetadataGate.request(groupJid, async () => {
+      const metadata = await this.client.groupMetadata(groupJid);
       const cacheConf = this.configService.get<CacheConf>('CACHE');
-
       if ((cacheConf?.REDIS?.ENABLED && cacheConf?.REDIS?.URI !== '') || cacheConf?.LOCAL?.ENABLED) {
-        this.logger.verbose(`Updating cache for group: ${groupJid}`);
-        await groupMetadataCache.set(groupJid, { timestamp: Date.now(), data: meta });
+        try {
+          await groupMetadataCache.set(`${this.instanceId}:${groupJid}`, { timestamp: Date.now(), data: metadata });
+        } catch (error) {
+          this.logger.warn('Unable to persist group metadata cache');
+        }
       }
-
-      return meta;
-    } catch (error) {
-      this.logger.error(error);
-      return null;
-    }
+      return metadata;
+    }, ms => this.logger.warn(`WhatsApp group metadata rate-overlimit; pausing background lookups for ${ms / 1000}s`),
+    error => this.logger.error(error));
+    return meta || this.groupMetadataGate.cached(groupJid, 24 * 3600_000);
   }
 
   private getGroupMetadataCache = async (groupJid: string) => {
     if (!isJidGroup(groupJid)) return null;
-
+    const fresh = this.groupMetadataGate.cached(groupJid);
+    if (fresh) return fresh;
     const cacheConf = this.configService.get<CacheConf>('CACHE');
-
+    const key = `${this.instanceId}:${groupJid}`;
     if ((cacheConf?.REDIS?.ENABLED && cacheConf?.REDIS?.URI !== '') || cacheConf?.LOCAL?.ENABLED) {
-      if (await groupMetadataCache?.has(groupJid)) {
-        console.log(`Cache request for group: ${groupJid}`);
-        const meta = await groupMetadataCache.get(groupJid);
-
-        if (Date.now() - meta.timestamp > 3600000) {
-          return (await this.updateGroupMetadataCache(groupJid)) || meta.data;
+      try {
+        const meta = await groupMetadataCache?.get(key);
+        if (meta?.data && Date.now() - meta.timestamp < 24 * 3600_000) {
+          this.groupMetadataGate.remember(groupJid, meta.data, meta.timestamp);
+          if (Date.now() - meta.timestamp < 3600_000) return meta.data;
         }
-
-        return meta.data;
+      } catch {
+        // A cache outage must not bypass the per-instance rate limit.
       }
-
-      console.log(`Cache request for group: ${groupJid} - not found`);
-      return await this.updateGroupMetadataCache(groupJid);
     }
-
-    return await this.findGroup({ groupJid }, 'inner');
+    return await this.updateGroupMetadataCache(groupJid);
   };
 
   public async createGroup(create: CreateGroupDto) {
@@ -5126,7 +5120,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
   public async findGroup(id: GroupJid, reply: 'inner' | 'out' = 'out') {
     try {
-      const group = await this.client.groupMetadata(id.groupJid);
+      const group = reply === 'inner' ? await this.getGroupMetadataCache(id.groupJid) : await this.client.groupMetadata(id.groupJid);
 
       if (!group) {
         this.logger.error('Group not found');

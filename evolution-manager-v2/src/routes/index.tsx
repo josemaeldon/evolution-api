@@ -8,6 +8,7 @@ import { MainLayout } from "@/layout/MainLayout";
 
 import Dashboard from "@/pages/Dashboard";
 import { DeskPage } from "@/pages/instance/Desk";
+import { CloudbrCallBoundary } from "@/pages/instance/Chat/calls";
 import { Chat } from "@/pages/instance/Chat";
 import { Automation } from "@/pages/instance/Automation";
 import { Charges } from "@/pages/instance/Charges";
@@ -43,7 +44,7 @@ import BulkMessaging from "@/pages/instance/BulkMessaging";
 import ContactStatuses from "@/pages/instance/Statuses";
 import Contacts from "@/pages/instance/Contacts";
 
-const router = createBrowserRouter([
+const router = createBrowserRouter([{ element: <CloudbrCallBoundary />, children: [
   {
     path: "/",
     element: (
@@ -446,6 +447,6 @@ const router = createBrowserRouter([
     path: "/manager/embed-chat/:remoteJid",
     element: <EmbedChat />,
   },
-]);
+]}]);
 
 export default router;

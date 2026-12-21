@@ -58,10 +58,13 @@ test('mock provider: concurrent claim is rejected and a remote end frees the ins
   const statuses={Ended:'ended',Active:'active',Ringing:'ringing',Connecting:'connecting'};
   service.attachCloudbrCalls('test',sock,{createCallManager:()=>manager,CallStatus:statuses});
   sock.ev.emit('connection.update',{connection:'open'});
-  const offer={id:'remote-offer',caller:'5591999999999@s.whatsapp.net',isVideo:true,isGroup:false,accept:async()=>call,reject:async()=>{}};
+  const offer={id:'remote-offer',callerPn:'invalid',caller:'5591999999999:23@s.whatsapp.net',from:'123456789:1@lid',isVideo:true,isGroup:false,accept:async()=>call,reject:async()=>{}};
   manager.emit('incoming',offer);
   const incoming=service.cloudbrCallStatus('test','u1').calls[0];
   assert.equal(incoming.video,true);
+  assert.equal(incoming.instanceName,"test");
+  assert.equal(incoming.jid,"5591999999999@s.whatsapp.net");
+  assert.deepEqual(service.cloudbrCallJids("test",incoming.id),["5591999999999@s.whatsapp.net","123456789@lid"]);
   const claimed=await service.acceptCloudbrCall('test','u1',incoming.id);
   assert.equal(claimed.token.length,64);
   await assert.rejects(service.acceptCloudbrCall('test','u2',incoming.id));
@@ -73,4 +76,53 @@ test('mock provider: concurrent claim is rejected and a remote end frees the ins
   call.status='ended';call.emit('stateChange');
   assert.equal(service.cloudbrCallStatus('test','u1').calls.length,0);
   sock.ev.emit('connection.update',{connection:'close'});
+});
+
+test('incoming phone aliases and device JIDs normalize without accepting group calls',()=>{
+  assert.deepEqual(logic.incomingCallJids({callerPn:'5591999999999',caller:'123456789:4@hosted.lid'}),['5591999999999@s.whatsapp.net','123456789@lid']);
+  assert.deepEqual(logic.incomingCallJids({caller:'123456789@g.us',from:'123456789@broadcast'}),[]);
+  assert.deepEqual(logic.incomingCallJids({callerPn:'5591999999999',isGroup:true}),[]);
+});
+test('global call panel is mounted above all authenticated Manager pages and uses the call instance',()=>{
+  const base='evolution-manager-v2/src/';
+  const panel=read(base+'pages/instance/Chat/calls.tsx');
+  assert.match(read(base+'routes/index.tsx'),/element: <CloudbrCallBoundary \/>, children:/);
+  assert.doesNotMatch(read(base+'pages/instance/Chat/index.tsx'),/calling\.panel/);
+  assert.match(panel,/createPortal\(panel,document\.body\)/);
+  assert.match(panel,/zIndex:2147483647/);
+  assert.match(panel,/apiGlobal\.get\("\/cloudbr-calls"\)/);
+  assert.match(panel,/routeFor\(old\.instanceName\)/);
+  assert.match(panel,/refetchIntervalInBackground:true/);
+  const route=read('src/api/routes/cloudbr-call.router.ts');
+  assert.match(route,/principal \? \{ companyId: principal\.companyId \}/);
+  assert.match(route,/assigneeId: null/);
+  assert.match(route,/members: \{ has: principal\.userId \}/);
+});
+test('metadata gate coalesces, serializes and pauses queued lookups on 429',async()=>{
+  const source=read('src/api/services/group-metadata-gate.ts');
+  const {GroupMetadataGate,isGroupRateLimit}=await import('data:text/javascript;base64,'+Buffer.from(stripTypeScriptTypes(source)).toString('base64'));
+  assert.equal(isGroupRateLimit({data:429,output:{statusCode:500}}),true);
+  assert.equal(isGroupRateLimit(new Error('rate-overlimit')),true);
+  assert.equal(isGroupRateLimit(new Error('not found')),false);
+  let now=1000, calls=0, warnings=[];
+  const gate=new GroupMetadataGate(1000,()=>now,async ms=>{now+=ms;});
+  const request=(id,fail=false)=>gate.request(id,async()=>{calls++; if(fail)throw {data:429};return id;},ms=>warnings.push(ms),()=>{});
+  const first=request('a');
+  assert.equal(first,request('a'));
+  assert.equal(await first,'a');
+  assert.equal(await request('a'),'a');
+  assert.equal(calls,1);
+  const failed=request('b',true), queued=request('c');
+  assert.equal(await failed,null);
+  assert.equal(await queued,null);
+  assert.equal(await request('d'),null);
+  assert.equal(calls,2);
+  assert.deepEqual(warnings,[60000]);
+  assert.equal(gate.cached('a'),'a');
+  now+=60000;
+  assert.equal(await request('d',true),null);
+  assert.deepEqual(warnings,[60000,120000]);
+  now+=120000;
+  assert.equal(await request('e'),'e');
+  assert.equal(calls,4);
 });

@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import type { Server as HttpServer } from 'node:http';
 import type { Server as HttpsServer } from 'node:https';
 import { Server, type Socket } from 'socket.io';
-import { AUDIO_BYTES, CALL_FPS, CALL_HEIGHT, CALL_WIDTH, callsEnabled, canAccessCall, isDirectCallJid, validMedia } from './cloudbr-call.logic';
+import { AUDIO_BYTES, CALL_FPS, CALL_HEIGHT, CALL_WIDTH, callsEnabled, canAccessCall, isDirectCallJid, incomingCallJids, validMedia } from './cloudbr-call.logic';
 
 // Optional, isolated runtime: never replace the legacy patched Baileys dependency.
 const runtimeRequire = createRequire('/opt/cloudbr-voip/package.json');
@@ -39,14 +39,14 @@ type State = 'incoming' | 'offering' | 'ringing' | 'connecting' | 'active' | 'en
 type Entry = {
   id: string; instance: string; jid: string; video: boolean; state: State; owner: string | null;
   direction: 'incoming' | 'outgoing'; createdAt: number; endedAt?: number; activeAt?: number;
-  remoteId?: string; offer?: any; call?: any; token?: string; tokenExpires?: number;
+  aliases?: string[]; callerName?: string; remoteId?: string; offer?: any; call?: any; token?: string; tokenExpires?: number;
   socket?: Socket; dispose?: () => void; timer?: NodeJS.Timeout;
 };
 type Engine = { manager: any; voip: any; ready: boolean };
 const engines = new Map<string, Engine>();
 const calls = new Map<string, Entry>();
 const terminal = (c: Entry) => c.state === 'ended' || c.state === 'failed';
-const view = (c: Entry) => ({ id: c.id, jid: c.jid, video: c.video, direction: c.direction, state: c.state,
+const view = (c: Entry) => ({ id: c.id, instanceName: c.instance, jid: c.jid, callerName: c.callerName, video: c.video, direction: c.direction, state: c.state,
   createdAt: c.createdAt, activeAt: c.activeAt, endedAt: c.endedAt });
 const activeCalls = (instance: string) => [...calls.values()].filter(c => c.instance === instance && !terminal(c));
 function notify(c: Entry) { c.socket?.emit('state', view(c)); }
@@ -82,17 +82,18 @@ export function attachCloudbrCalls(instance: string, socket: any, voip: any) {
   manager.on('error', () => { /* Per-call failures are reported through state changes. */ });
   manager.on('incoming', (offer: any) => {
     if (engines.get(instance) !== engine || offer.isGroup) return;
-    const jid = offer.callerPn || offer.caller;
-    if (!isDirectCallJid(jid) || activeCalls(instance).some(c => c.remoteId === offer.id)) return;
+    const aliases = incomingCallJids(offer);
+    const jid = aliases[0];
+    if (!jid || activeCalls(instance).some(c => c.remoteId === offer.id)) return;
     // Bound pending offers; do not reject on the user's other devices automatically.
     if (activeCalls(instance).length >= 8) return;
-    const c: Entry = { id: randomUUID(), instance, jid, video: !!offer.isVideo, direction: 'incoming',
+    const c: Entry = { id: randomUUID(), instance, jid, aliases, callerName: typeof offer.name === 'string' ? offer.name.slice(0, 100) : undefined, video: !!offer.isVideo, direction: 'incoming',
       state: 'incoming', owner: null, createdAt: Date.now(), remoteId: offer.id, offer };
     calls.set(c.id, c);
     c.timer = setTimeout(() => finish(c), 60_000); c.timer.unref();
   });
   const endOffer = (id: string) => {
-    const entry = activeCalls(instance).find(c => c.remoteId === id && c.state === 'incoming');
+    const entry = activeCalls(instance).find(c => c.remoteId === id && !c.call && c.direction === 'incoming');
     if (entry) finish(entry);
   };
   manager.on('missed', endOffer); manager.on('endedElsewhere', endOffer);
@@ -136,11 +137,15 @@ export async function placeCloudbrCall(instance: string, actor: string, jid: str
   try { bind(c, await engine.manager.place(jid,{video,fps:CALL_FPS}), engine); if (terminal(c)) throw new Error('Chamada encerrada'); return reserve(c,actor); }
   catch (error) { stop(c,true); throw error; }
 }
-export async function acceptCloudbrCall(instance: string, actor: string, id: string) {
+export async function acceptCloudbrCall(instance: string, actor: string, id: string, authorize?: () => Promise<void>) {
   const engine = engineFor(instance); const c = calls.get(id);
   if (!c || c.instance !== instance || c.state !== 'incoming' || c.owner !== null) throw new Error('Chamada não está mais disponível');
   if (activeCalls(instance).some(other => other.owner !== null)) throw new Error('Já existe uma chamada em atendimento nesta instância');
-  c.owner = actor; c.state = 'connecting'; timeout(c,60_000);
+  c.owner = actor; c.state = 'connecting';
+  try { await authorize?.(); }
+  catch (error) { if (!terminal(c)) { c.owner = null; c.state = 'incoming'; } throw error; }
+  if (terminal(c)) throw new Error('Chamada encerrada');
+  timeout(c,60_000);
   try { bind(c,await c.offer.accept({video:c.video,fps:CALL_FPS}),engine); if (terminal(c)) throw new Error('Chamada encerrada'); return reserve(c,actor); }
   catch (error) { stop(c,true); throw error; }
 }
@@ -149,8 +154,8 @@ export function endCloudbrCall(instance: string, actor: string, id: string) {
   if (!c || c.instance !== instance || terminal(c) || !canAccessCall(c.owner, actor)) return false;
   stop(c); return true;
 }
-export function cloudbrCallJid(instance: string, id: string) {
-  const c = calls.get(id); return c?.instance === instance && !terminal(c) ? c.jid : null;
+export function cloudbrCallJids(instance: string, id: string) {
+  const c = calls.get(id); return c?.instance === instance && !terminal(c) ? c.aliases || [c.jid] : [];
 }
 
 // Live media is transient, bounded and attached only to the single-use claim token.

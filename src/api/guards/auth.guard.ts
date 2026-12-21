@@ -46,7 +46,7 @@ async function apikey(req: Request, _: Response, next: NextFunction) {
     if (req.method !== 'GET' && !sameOrigin(req)) throw new ForbiddenException('Origem inválida');
     setManagerPrincipal(req, principal);
     const path = req.originalUrl.split('?')[0];
-    if (path === '/instance/fetchInstances') return next();
+    if (path === '/instance/fetchInstances' || (path === '/cloudbr-calls' && req.method === 'GET')) return next();
     if (path === '/instance/create') {
       if (principal.role !== 'admin') throw new ForbiddenException('Acesso restrito ao administrador');
       return next();
@@ -92,7 +92,7 @@ async function apikey(req: Request, _: Response, next: NextFunction) {
         return next();
       }
     } else {
-      if (req.originalUrl.includes('/instance/fetchInstances') && db.SAVE_DATA.INSTANCE) {
+      if ((req.originalUrl.includes('/instance/fetchInstances') || (req.originalUrl.split('?')[0] === '/cloudbr-calls' && req.method === 'GET')) && db.SAVE_DATA.INSTANCE) {
         const instanceByKey = await prismaRepository.instance.findFirst({
           where: { token: key },
         });

@@ -1,14 +1,19 @@
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { io, Socket } from "socket.io-client";
 import { Mic, MicOff, Phone, PhoneIncoming, PhoneOff, Video, VideoOff } from "lucide-react";
 import { Button } from "@evoapi/design-system/button";
-import { api } from "@/lib/queries/api";
+import { apiGlobal } from "@/lib/queries/api";
 import { toast } from "react-toastify";
+import { createPortal } from "react-dom";
+import { Outlet, useLocation } from "react-router-dom";
+import { getProvider, getToken, TOKEN_ID } from "@/lib/queries/token";
+import { useManagerAccount } from "@/lib/queries/saas";
 
 const WIDTH=320, HEIGHT=240, FPS=10, RATE=16000, SAMPLES=960;
-type Call = {id:string; jid:string; video:boolean; state:string; direction:string; token?:string; activeAt?:number};
-type Status = {enabled:boolean;ready:boolean;calls:Call[]};
+type Call = {id:string; instanceName:string; createdAt:number; jid:string; callerName?:string; video:boolean; state:string; direction:string; token?:string; activeAt?:number};
+type Status = {instanceName:string;enabled:boolean;ready:boolean;calls:Call[]};
+const routeFor = (instanceName:string) => "/cloudbr-calls/"+encodeURIComponent(instanceName);
 type Media = {stream:MediaStream; context:AudioContext; socket?:Socket; processor?:ScriptProcessorNode;
   timer?:ReturnType<typeof setInterval>; source?:MediaStreamAudioSourceNode; video?:HTMLVideoElement; nextAt:number;
   scheduled:Set<AudioBufferSourceNode>; muted:boolean; camera:boolean};
@@ -31,8 +36,7 @@ function yuvFrame(rgba:Uint8ClampedArray) {
   }return out;
 }
 
-export function useCloudbrCalls(instanceName?:string, jid?:string) {
-  const route="/cloudbr-calls/"+encodeURIComponent(instanceName||"");
+function useGlobalCloudbrCalls(scope:string) {
   const [call,setCall]=useState<Call|null>(null);
   const [busy,setBusy]=useState(false);
   const [muted,setMuted]=useState(false);
@@ -44,9 +48,12 @@ export function useCloudbrCalls(instanceName?:string, jid?:string) {
   const generation=useRef(0);
   const remoteCanvas=useRef<HTMLCanvasElement>(null);
   const localPreview=useRef<HTMLVideoElement>(null);
-  const status=useQuery<Status>({queryKey:["cloudbr-calls",instanceName],queryFn:async()=>(await api.get(route)).data,
-    enabled:!!instanceName,retry:false,refetchInterval:q=>q.state.data?.enabled?2000:false});
-  const incoming=status.data?.calls.find(c=>c.state==="incoming");
+  const status=useQuery<{instances:Status[]}>({queryKey:["cloudbr-calls-global",scope],
+    queryFn:async()=>(await apiGlobal.get("/cloudbr-calls")).data,
+    retry:false,refetchInterval:q=>q.state.data?.instances?.some(i=>i.enabled)?2000:10000,refetchIntervalInBackground:true,
+    gcTime:0});
+  const ringing=(status.data?.instances||[]).flatMap(i=>i.calls).filter(c=>c.state==="incoming").sort((a,b)=>a.createdAt-b.createdAt);
+  const incoming=ringing[0];
   const display=call||incoming;
 
   function cleanup() {
@@ -62,12 +69,12 @@ export function useCloudbrCalls(instanceName?:string, jid?:string) {
   }
   function terminate(notify=false) {
     const old=live.current;live.current=null;generation.current++;
-    if(notify&&old){media.current?.socket?.emit("hangup");void api.post(route+"/"+old.id+"/end").catch(()=>undefined);}
+    if(notify&&old){media.current?.socket?.emit("hangup");void apiGlobal.post(routeFor(old.instanceName)+"/"+old.id+"/end").catch(()=>undefined);}
     cleanup();setCall(null);setBusy(false);pending.current=false;
     void status.refetch();
   }
   useEffect(()=>()=>{generation.current++;const old=live.current;live.current=null;
-    if(old){media.current?.socket?.emit("hangup");void api.post(route+"/"+old.id+"/end").catch(()=>undefined);}cleanup();},[route]);
+    if(old){media.current?.socket?.emit("hangup");void apiGlobal.post(routeFor(old.instanceName)+"/"+old.id+"/end").catch(()=>undefined);}cleanup();},[]);
   useEffect(()=>{
     if(!call?.activeAt)return;
     const update=()=>setElapsed(Math.max(0,Math.floor((Date.now()-call.activeAt!)/1000)));
@@ -138,7 +145,8 @@ export function useCloudbrCalls(instanceName?:string, jid?:string) {
       },1000/FPS);
     }
   }
-  async function begin(video:boolean,offer?:Call) {
+  async function begin(instanceName:string,video:boolean,jid?:string,offer?:Call) {
+    const route=routeFor(instanceName);
     if(pending.current||live.current||!instanceName||(!offer&&!jid))return;
     if(!navigator.mediaDevices?.getUserMedia){toast.error("Use HTTPS e permita acesso ao microfone e câmera.");return;}
     pending.current=true;setBusy(true);const attempt=++generation.current;
@@ -149,9 +157,9 @@ export function useCloudbrCalls(instanceName?:string, jid?:string) {
         video:video?{width:{ideal:WIDTH},height:{ideal:HEIGHT},frameRate:{ideal:FPS}}:false});
       if(attempt!==generation.current){stream.getTracks().forEach(t=>t.stop());void context.close();return;}
       const m:Media={stream,context,nextAt:0,scheduled:new Set(),muted:false,camera:true};media.current=m;
-      const response=offer?await api.post<Call>(route+"/"+offer.id+"/accept"):await api.post<Call>(route+"/start",{remoteJid:jid,video});
+      const response=offer?await apiGlobal.post<Call>(route+"/"+offer.id+"/accept"):await apiGlobal.post<Call>(route+"/start",{remoteJid:jid,video});
       const next=response.data;
-      if(attempt!==generation.current){void api.post(route+"/"+next.id+"/end").catch(()=>undefined);return;}
+      if(attempt!==generation.current){void apiGlobal.post(route+"/"+next.id+"/end").catch(()=>undefined);return;}
       live.current=next;setCall(next);setMuted(false);setCamera(true);setElapsed(0);
       attach(m,next,response.config.baseURL);
     }catch(error){
@@ -163,22 +171,49 @@ export function useCloudbrCalls(instanceName?:string, jid?:string) {
       }
     }finally{if(attempt===generation.current){pending.current=false;setBusy(false);}}
   }
-  const direct=!!jid&&/^\d{8,20}@(s\.whatsapp\.net|lid)$/.test(jid);
-  const controls=status.data?.enabled&&direct?<div className="flex shrink-0 items-center gap-0.5">
-    <Button type="button" size="icon" variant="ghost" disabled={!status.data.ready||busy||!!call} aria-label="Ligar por voz" title={status.data.ready?"Ligar por voz":"Telefonia indisponível"} onClick={()=>void begin(false)}><Phone className="h-4 w-4"/></Button>
-    <Button type="button" size="icon" variant="ghost" disabled={!status.data.ready||busy||!!call} aria-label="Ligar por vídeo" title={status.data.ready?"Ligar por vídeo":"Telefonia indisponível"} onClick={()=>void begin(true)}><Video className="h-4 w-4"/></Button>
+  function controls(instanceName?:string,jid?:string) {
+  const instance=status.data?.instances?.find(i=>i.instanceName===instanceName);
+  const direct=!!instanceName&&!!jid&&/^\d{8,20}@(s\.whatsapp\.net|lid)$/.test(jid);
+  return instance?.enabled&&direct?<div className="flex shrink-0 items-center gap-0.5">
+    <Button type="button" size="icon" variant="ghost" disabled={!instance.ready||busy||!!call} aria-label="Ligar por voz" title={instance.ready?"Ligar por voz":"Telefonia indisponível"} onClick={()=>void begin(instanceName!,false,jid)}><Phone className="h-4 w-4"/></Button>
+    <Button type="button" size="icon" variant="ghost" disabled={!instance.ready||busy||!!call} aria-label="Ligar por vídeo" title={instance.ready?"Ligar por vídeo":"Telefonia indisponível"} onClick={()=>void begin(instanceName!,true,jid)}><Video className="h-4 w-4"/></Button>
   </div>:null;
-  const panel=display?<section role="dialog" aria-label="Ligação WhatsApp" className="fixed z-50 bottom-4 left-3 right-3 sm:left-auto sm:right-5 sm:w-96 rounded-2xl border bg-card text-card-foreground shadow-2xl p-4 space-y-3">
-    <div className="flex items-center gap-3"><div className="rounded-full bg-primary/10 text-primary p-3">{display.video?<Video/>:<PhoneIncoming/>}</div><div className="min-w-0"><strong>{labels[display.state]||display.state}</strong><p className="text-sm text-muted-foreground truncate">{display.jid.split("@")[0]} · {display.video?"Vídeo":"Voz"}{display.activeAt?" · "+Math.floor(elapsed/60)+":"+String(elapsed%60).padStart(2,"0"):""}</p></div></div>
+  }
+  const panel=display?<section role="dialog" aria-label="Ligação WhatsApp" aria-live="polite" style={{zIndex:2147483647,bottom:"max(1rem,env(safe-area-inset-bottom))"}} className="fixed pointer-events-auto left-3 right-3 sm:left-auto sm:right-5 sm:w-96 rounded-2xl border bg-card text-card-foreground shadow-2xl p-4 space-y-3">
+    <div className="flex items-center gap-3"><div className="rounded-full bg-primary/10 text-primary p-3">{display.video?<Video/>:<PhoneIncoming/>}</div><div className="min-w-0"><strong>{labels[display.state]||display.state}</strong><p className="text-sm text-muted-foreground truncate">{display.callerName ? display.callerName+" · " : ""}{display.jid.split("@")[0]} · {display.instanceName} · {display.video?"Vídeo":"Voz"}{display.activeAt?" · "+Math.floor(elapsed/60)+":"+String(elapsed%60).padStart(2,"0"):""}</p></div></div>
     {call?.video&&<div className="relative aspect-[4/3] bg-black rounded-lg overflow-hidden"><canvas ref={remoteCanvas} width={WIDTH} height={HEIGHT} className="w-full h-full object-contain" aria-label="Vídeo remoto"/><video ref={localPreview} autoPlay muted playsInline className="absolute right-2 bottom-2 w-24 rounded border border-white/30" aria-label="Sua câmera"/></div>}
     {display.state==="incoming"&&!call?<div className="flex gap-2">
-      <Button className="flex-1" disabled={busy} onClick={()=>void begin(display.video,display)}><Phone className="mr-2 h-4 w-4"/>Atender</Button>
-      <Button variant="outline" className="text-destructive border-destructive/40" disabled={busy} onClick={()=>void api.post(route+"/"+display.id+"/end").then(()=>status.refetch()).catch(()=>toast.error("Chamada indisponível"))}><PhoneOff className="mr-2 h-4 w-4"/>Recusar</Button>
+      <Button className="flex-1" disabled={busy} onClick={()=>void begin(display.instanceName,display.video,undefined,display)}><Phone className="mr-2 h-4 w-4"/>Atender</Button>
+      <Button variant="outline" className="text-destructive border-destructive/40" disabled={busy} onClick={()=>void apiGlobal.post(routeFor(display.instanceName)+"/"+display.id+"/end").then(()=>status.refetch()).catch(()=>toast.error("Chamada indisponível"))}><PhoneOff className="mr-2 h-4 w-4"/>Recusar</Button>
     </div>:<div className="flex gap-2 justify-center">
       <Button size="icon" variant="outline" aria-label={muted?"Ativar microfone":"Silenciar microfone"} onClick={()=>{const m=media.current;if(!m)return;m.muted=!m.muted;m.stream.getAudioTracks().forEach(t=>t.enabled=!m.muted);m.socket?.emit("mute",m.muted);setMuted(m.muted)}}>{muted?<MicOff/>:<Mic/>}</Button>
       {call?.video&&<Button size="icon" variant="outline" aria-label={camera?"Desligar câmera":"Ligar câmera"} onClick={()=>{const m=media.current;if(!m)return;m.camera=!m.camera;m.stream.getVideoTracks().forEach(t=>t.enabled=m.camera);m.socket?.emit("camera",m.camera);setCamera(m.camera)}}>{camera?<Video/>:<VideoOff/>}</Button>}
       <Button variant="outline" className="text-destructive border-destructive/40" onClick={()=>terminate(true)}><PhoneOff className="mr-2 h-4 w-4"/>Desligar</Button>
     </div>}
+    {ringing.filter(c=>c.id!==display.id).length>0&&<div className="text-sm border-t pt-2 space-y-2">
+      {ringing.filter(c=>c.id!==display.id).map(c=><div key={c.id} className="flex items-center gap-2"><span className="flex-1 truncate">Outra chamada: {c.jid.split("@")[0]} · {c.instanceName}</span><Button size="sm" variant="outline" disabled={busy} onClick={()=>void apiGlobal.post(routeFor(c.instanceName)+"/"+c.id+"/end").then(()=>status.refetch()).catch(()=>toast.error("Chamada indisponível"))}>Recusar</Button></div>)}
+    </div>}
   </section>:null;
   return {controls,panel};
+}
+
+const CallContext = createContext<ReturnType<typeof useGlobalCloudbrCalls>["controls"] | null>(null);
+function CallProvider({scope}:{scope:string}) {
+  const {controls,panel}=useGlobalCloudbrCalls(scope);
+  return <CallContext.Provider value={controls}><Outlet/>{panel&&createPortal(panel,document.body)}</CallContext.Provider>;
+}
+export function useCloudbrCalls(instanceName?:string,jid?:string) {
+  const controls=useContext(CallContext);
+  return {controls:controls?.(instanceName,jid)||null};
+}
+export function CloudbrCallBoundary() {
+  const {pathname}=useLocation();
+  const apiUrl=getToken(TOKEN_ID.API_URL);
+  const company=localStorage.getItem("managerSaas")==="company";
+  const {data:account,isError}=useManagerAccount();
+  const privatePage=pathname==="/"||/^\/manager\/?$/.test(pathname)||/^\/manager\/(?:companies(?:\/|$)|instance\/)/.test(pathname);
+  const authenticated=company?!!account&&!isError:!!getToken(TOKEN_ID.TOKEN)&&!!getToken(TOKEN_ID.VERSION);
+  if(!privatePage||!apiUrl||getProvider()!=="api"||!authenticated)return <Outlet/>;
+  const scope=apiUrl+"|"+(company?account?.companyId+"|"+account?.id:"global");
+  return <CallProvider key={scope} scope={scope}/>;
 }
