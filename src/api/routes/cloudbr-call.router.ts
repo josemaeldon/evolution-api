@@ -57,7 +57,7 @@ cloudbrCallRouter.get('/', authGuard.apikey, async (req, res) => {
   const instances = await prismaRepository.instance.findMany({
     where: { name: { in: names }, ...scope }, select: { name: true },
   });
-  return res.json({ instances: await Promise.all(instances.map(async i => ({ instanceName: i.name, ...await statusFor(req, i.name) }))) });
+  return res.json({ instances: await Promise.all(instances.map(async i => ({ instanceName: i.name, ...await statusFor(req, i.name).catch(() => ({ enabled: true, ready: false, calls: [] })) }))) });
 });
 cloudbrCallRouter.get('/:instanceName', async (req,res) => {
   res.set('Cache-Control', 'no-store');

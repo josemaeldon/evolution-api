@@ -38,3 +38,15 @@ API: `GET /cloudbr-calls` returns all authorized VoIP instances and their access
 
 ### Group metadata rate limits
 Background group metadata lookups are deduplicated by JID and serialized per instance, with at least one second between requests and a bounded queue. A WhatsApp 429 / rate-overlimit pauses these queries for 60 seconds, increasing on repeated limits up to five minutes; stale cached metadata can be used during the cooldown. The cooldown does not stop the WhatsApp connection or direct calls. No new environment variables are required.
+
+### Diagnosing incoming calls
+
+The raw live Baileys offer (and its normalized call event) now creates the global incoming panel immediately; the panel is reconciled with the VoIP manager's actual ringing offer, using the same call ID to avoid duplicates. The answer action is enabled only when a real VoIP offer is available. Offline or group notices are excluded. No raw signaling payload is retained by CloudBR call state.
+
+When testing, search the evolution container logs for `[CloudBR Call]`:
+- `VoIP incoming listeners installed` and `VoIP socket ready`: the connection uses the calling runtime.
+- `incoming signal: waiting for VoIP offer`: WhatsApp sent a live offer.
+- `incoming ready: VoIP offer` or `incoming ready: VoIP offer reconciled`: the call is available to answer.
+- `VoIP engine error: ...`: the engine reported an error; the message is classified without logging caller identifiers or cryptographic signaling.
+
+If the raw incoming signal appears but no VoIP offer becomes ready, the panel reports that the engine has not released the call. This is not proof that the engine can establish media: send the diagnostics from a live incoming test. If no signal appears at all, verify one replica, the enabled instance name, and actual image version before restarting the connection.

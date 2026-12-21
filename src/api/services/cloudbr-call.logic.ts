@@ -23,9 +23,25 @@ export function incomingCallJids(offer: { callerPn?: unknown; caller?: unknown; 
   const normalize = (value: unknown, phone = false) => {
     if (typeof value !== 'string') return null;
     const jid = phone && /^\d{8,20}$/.test(value) ? value + '@s.whatsapp.net' : value;
-    const match = /^(\d{8,20})(?::\d+)?@(s\.whatsapp\.net|c\.us|hosted|lid|hosted\.lid)$/.exec(jid);
-    if (!match) return null;
+    const match = /^(\d{1,20})(?::\d+)?@(s\.whatsapp\.net|c\.us|hosted|lid|hosted\.lid)$/.exec(jid);
+    if (!match || (!match[2].endsWith('lid') && match[1].length < 8)) return null;
     return match[1] + '@' + (match[2].endsWith('lid') ? 'lid' : 's.whatsapp.net');
   };
   return [...new Set([normalize(offer.callerPn, true), normalize(offer.caller), normalize(offer.from)].filter((jid): jid is string => !!jid))];
+}
+
+// Read only signaling metadata. Never store raw encrypted call nodes or media.
+export type IncomingSignal = { id: string; caller?: string; callerPn?: string; from?: string; isVideo?: boolean; isGroup?: boolean };
+type SignalNode = { tag?: string; attrs?: Record<string, string>; content?: unknown };
+export function rawCallSignal(node: SignalNode): { kind: 'offer' | 'end'; offer: IncomingSignal } | null {
+  if (node?.tag !== 'call' || node.attrs?.offline || !Array.isArray(node.content)) return null;
+  const child = (node.content as SignalNode[]).find(n => ['offer', 'terminate', 'reject', 'accept', 'timeout'].includes(n?.tag || ''));
+  const attrs = child?.attrs;
+  if (!child || !attrs?.['call-id'] || attrs['call-id'].length > 128) return null;
+  const offer = { id: attrs['call-id'], caller: attrs['call-creator'] || attrs.from || node.attrs?.from,
+    callerPn: attrs.caller_pn, from: node.attrs?.from || attrs.from,
+    isGroup: attrs.type === 'group' || !!attrs['group-jid'] || !!node.attrs?.from?.endsWith('@g.us'),
+    isVideo: Array.isArray(child.content) && child.content.some(n => n?.tag === 'video') };
+  if (child.tag !== 'offer') return { kind: 'end', offer };
+  return incomingCallJids(offer).length ? { kind: 'offer', offer } : null;
 }

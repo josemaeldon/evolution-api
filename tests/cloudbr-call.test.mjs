@@ -126,3 +126,70 @@ test('metadata gate coalesces, serializes and pauses queued lookups on 429',asyn
   assert.equal(await request('e'),'e');
   assert.equal(calls,4);
 });
+
+test('direct call signaling accepts short LIDs and rejects offline and group offers',()=>{
+  const offer={tag:'call',attrs:{from:'1234:2@lid'},content:[{tag:'offer',attrs:{'call-id':'raw-1','call-creator':'1234@lid'},content:[{tag:'video',attrs:{}}]}]};
+  const signal=logic.rawCallSignal(offer);
+  assert.equal(signal.kind,'offer');
+  assert.equal(signal.offer.isVideo,true);
+  assert.deepEqual(logic.incomingCallJids(signal.offer),['1234@lid']);
+  assert.equal(logic.rawCallSignal({...offer,attrs:{...offer.attrs,offline:'1'}}),null);
+  assert.equal(logic.rawCallSignal({...offer,attrs:{from:'1234@g.us'}}),null);
+  assert.equal(logic.rawCallSignal({...offer,content:[{...offer.content[0],attrs:{...offer.content[0].attrs,'group-jid':'1234@g.us'}}]}),null);
+  assert.equal(logic.rawCallSignal({...offer,content:[{tag:'terminate',attrs:{'call-id':'raw-1'}}]}).kind,'end');
+});
+
+test('raw WhatsApp signal is visible immediately, reconciles with actual ringing offer, and accepts only once',async()=>{
+  const {EventEmitter}=await import('node:events');
+  const logicUrl='data:text/javascript;base64,'+Buffer.from(stripTypeScriptTypes(read('src/api/services/cloudbr-call.logic.ts'))).toString('base64');
+  const source=read('src/api/services/cloudbr-call.service.ts')
+    .replace("import { Server, type Socket } from 'socket.io';","const Server = class {}; type Socket = any;")
+    .replace("'./cloudbr-call.logic'",JSON.stringify(logicUrl));
+  const service=await import('data:text/javascript;base64,'+Buffer.from(stripTypeScriptTypes(source)).toString('base64'));
+  const manager=new EventEmitter();manager.ringing=new Map();manager.destroy=()=>{};
+  const sock={ev:new EventEmitter(),ws:new EventEmitter()};
+  const call=new EventEmitter();call.status='connecting';call.hangup=()=>{};
+  let accepts=0;const diagnostics=[];
+  service.attachCloudbrCalls('raw-test',sock,{createCallManager:()=>manager,CallStatus:{Connecting:'connecting',Ended:'ended'}},msg=>diagnostics.push(msg));
+  sock.ev.emit('connection.update',{connection:'open'});
+  const packet={tag:'call',attrs:{from:'1234:1@lid'},content:[{tag:'offer',attrs:{'call-id':'r1','call-creator':'1234@lid'}}]};
+  sock.ws.emit('CB:call',packet);
+  const first=service.cloudbrCallStatus('raw-test','a').calls[0];
+  assert.equal(first.state,'incoming');
+  assert.equal(first.answerable,false);
+  await assert.rejects(service.acceptCloudbrCall('raw-test','a',first.id));
+  // A lost/delayed incoming event is recoverable from the provider's public ringing map.
+  manager.ringing.set('r1',{id:'r1',caller:'1234@lid',callerPn:'5591999999999@s.whatsapp.net',isVideo:false,accept:async()=>{accepts++;manager.ringing.delete('r1');return call;},reject:async()=>{}});
+  const upgraded=service.cloudbrCallStatus('raw-test','a').calls[0];
+  assert.equal(upgraded.id,first.id);
+  assert.equal(upgraded.answerable,true);
+  assert.equal(upgraded.jid,'5591999999999@s.whatsapp.net');
+  sock.ws.emit('CB:call',packet);
+  assert.equal(service.cloudbrCallStatus('raw-test','a').calls.length,1);
+  await service.acceptCloudbrCall('raw-test','a',first.id);
+  await assert.rejects(service.acceptCloudbrCall('raw-test','b',first.id));
+  assert.equal(accepts,1);
+  assert.equal(service.cloudbrCallStatus('raw-test','b').calls.length,0);
+  assert.ok(diagnostics.includes('incoming signal: waiting for VoIP offer'));
+  assert.ok(diagnostics.includes('incoming ready: VoIP offer reconciled'));
+  assert.equal(service.endCloudbrCall('raw-test','a',first.id),true);
+  // Late replay cannot resurrect an ended call.
+  sock.ws.emit('CB:call',packet);
+  assert.equal(service.cloudbrCallStatus('raw-test','a').calls.length,0);
+  sock.ev.emit('connection.update',{connection:'close'});
+});
+test('native Baileys event fallback does not depend on the raw websocket listener',async()=>{
+  const {EventEmitter}=await import('node:events');
+  const logicUrl='data:text/javascript;base64,'+Buffer.from(stripTypeScriptTypes(read('src/api/services/cloudbr-call.logic.ts'))).toString('base64');
+  const source=read('src/api/services/cloudbr-call.service.ts').replace("import { Server, type Socket } from 'socket.io';","const Server = class {}; type Socket = any;").replace("'./cloudbr-call.logic'",JSON.stringify(logicUrl));
+  const service=await import('data:text/javascript;base64,'+Buffer.from(stripTypeScriptTypes(source)).toString('base64'));
+  const manager=new EventEmitter();manager.ringing=new Map();manager.destroy=()=>{};
+  const sock={ev:new EventEmitter()};
+  service.attachCloudbrCalls('event-test',sock,{createCallManager:()=>manager});
+  sock.ev.emit('connection.update',{connection:'open'});
+  sock.ev.emit('call',[{id:'evt',status:'offer',from:'1234:1@lid',isVideo:true}]);
+  assert.equal(service.cloudbrCallStatus('event-test','a').calls[0].video,true);
+  sock.ev.emit('call',[{id:'evt',status:'terminate'}]);
+  assert.equal(service.cloudbrCallStatus('event-test','a').calls.length,0);
+  sock.ev.emit('connection.update',{connection:'close'});
+});

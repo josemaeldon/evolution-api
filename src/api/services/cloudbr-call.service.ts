@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import type { Server as HttpServer } from 'node:http';
 import type { Server as HttpsServer } from 'node:https';
 import { Server, type Socket } from 'socket.io';
-import { AUDIO_BYTES, CALL_FPS, CALL_HEIGHT, CALL_WIDTH, callsEnabled, canAccessCall, isDirectCallJid, incomingCallJids, validMedia } from './cloudbr-call.logic';
+import { AUDIO_BYTES, CALL_FPS, CALL_HEIGHT, CALL_WIDTH, callsEnabled, canAccessCall, isDirectCallJid, incomingCallJids, rawCallSignal, validMedia } from './cloudbr-call.logic';
 
 // Optional, isolated runtime: never replace the legacy patched Baileys dependency.
 const runtimeRequire = createRequire('/opt/cloudbr-voip/package.json');
@@ -39,15 +39,15 @@ type State = 'incoming' | 'offering' | 'ringing' | 'connecting' | 'active' | 'en
 type Entry = {
   id: string; instance: string; jid: string; video: boolean; state: State; owner: string | null;
   direction: 'incoming' | 'outgoing'; createdAt: number; endedAt?: number; activeAt?: number;
-  aliases?: string[]; callerName?: string; remoteId?: string; offer?: any; call?: any; token?: string; tokenExpires?: number;
+  aliases?: string[]; callerName?: string; remoteId?: string; offer?: any; signalOnly?: boolean; rejectSignal?: () => Promise<unknown>; call?: any; token?: string; tokenExpires?: number;
   socket?: Socket; dispose?: () => void; timer?: NodeJS.Timeout;
 };
-type Engine = { manager: any; voip: any; ready: boolean };
+type Engine = { manager: any; voip: any; ready: boolean; reconcile: () => void; detach: () => void };
 const engines = new Map<string, Engine>();
 const calls = new Map<string, Entry>();
 const terminal = (c: Entry) => c.state === 'ended' || c.state === 'failed';
 const view = (c: Entry) => ({ id: c.id, instanceName: c.instance, jid: c.jid, callerName: c.callerName, video: c.video, direction: c.direction, state: c.state,
-  createdAt: c.createdAt, activeAt: c.activeAt, endedAt: c.endedAt });
+  answerable: c.state === 'incoming' && !!c.offer, createdAt: c.createdAt, activeAt: c.activeAt, endedAt: c.endedAt });
 const activeCalls = (instance: string) => [...calls.values()].filter(c => c.instance === instance && !terminal(c));
 function notify(c: Entry) { c.socket?.emit('state', view(c)); }
 function finish(c: Entry, failed = false) {
@@ -63,42 +63,105 @@ function stop(c: Entry, failed = false) {
   finish(c, failed);
   if (call) void Promise.resolve(call.hangup()).catch(() => undefined);
   else if (offer) void Promise.resolve(offer.reject()).catch(() => undefined);
+  else if (c.rejectSignal) void Promise.resolve().then(c.rejectSignal).catch(() => undefined);
 }
 function timeout(c: Entry, ms: number) {
   clearTimeout(c.timer); c.timer = setTimeout(() => stop(c, true), ms); c.timer.unref();
 }
-export function attachCloudbrCalls(instance: string, socket: any, voip: any) {
+export function attachCloudbrCalls(instance: string, socket: any, voip: any, diagnostic: (message: string) => void = () => undefined) {
   const previous = engines.get(instance);
-  if (previous) { void Promise.resolve(previous.manager.destroy()).catch(() => undefined); activeCalls(instance).forEach(c => finish(c)); }
+  if (previous) { previous.detach(); void Promise.resolve(previous.manager.destroy()).catch(() => undefined); activeCalls(instance).forEach(c => finish(c)); }
   const manager = voip.createCallManager(socket);
-  const engine = { manager, voip, ready: false }; engines.set(instance, engine);
-  socket.ev.on('connection.update', ({ connection }: {connection?: string}) => {
-    if (engines.get(instance) !== engine) return;
-    if (connection === 'open') engine.ready = true;
-    if (connection === 'close') {
-      engines.delete(instance); activeCalls(instance).forEach(c => finish(c)); void Promise.resolve(manager.destroy()).catch(() => undefined);
-    }
-  });
-  manager.on('error', () => { /* Per-call failures are reported through state changes. */ });
-  manager.on('incoming', (offer: any) => {
-    if (engines.get(instance) !== engine || offer.isGroup) return;
+  let lastError = 0;
+  const engine: Engine = { manager, voip, ready: false, reconcile: () => undefined, detach: () => undefined };
+  engines.set(instance, engine);
+  const current = () => engines.get(instance) === engine;
+  const report = (message: string) => { try { diagnostic(message); } catch { /* diagnostics must not break signaling */ } };
+  const lookup = (id: string) => [...calls.values()].find(c => c.instance === instance && c.remoteId === id);
+  const register = (offer: any, native: boolean) => {
+    if (!current() || offer.isGroup || typeof offer.id !== 'string' || !offer.id) return;
     const aliases = incomingCallJids(offer);
-    const jid = aliases[0];
-    if (!jid || activeCalls(instance).some(c => c.remoteId === offer.id)) return;
-    // Bound pending offers; do not reject on the user's other devices automatically.
-    if (activeCalls(instance).length >= 8) return;
-    const c: Entry = { id: randomUUID(), instance, jid, aliases, callerName: typeof offer.name === 'string' ? offer.name.slice(0, 100) : undefined, video: !!offer.isVideo, direction: 'incoming',
-      state: 'incoming', owner: null, createdAt: Date.now(), remoteId: offer.id, offer };
+    if (!aliases.length) { if (native) report('incoming ignored: unsupported caller identifier'); return; }
+    const existing = lookup(offer.id);
+    if (existing) {
+      if (native && existing.state === 'incoming' && !existing.offer) {
+        existing.offer = offer; existing.signalOnly = false; existing.rejectSignal = undefined;
+        // Keep native aliases and the earlier signaling aliases for assignment checks.
+        existing.aliases = [...new Set([...aliases, ...(existing.aliases || [])])];
+        existing.jid = aliases[0]; existing.video = !!offer.isVideo;
+        if (typeof offer.name === 'string') existing.callerName = offer.name.slice(0, 100);
+        report('incoming ready: VoIP offer reconciled');
+      }
+      return;
+    }
+    if (activeCalls(instance).length >= 8) { report('incoming ignored: pending limit'); return; }
+    const c: Entry = { id: randomUUID(), instance, jid: aliases[0], aliases, callerName: typeof offer.name === 'string' ? offer.name.slice(0, 100) : undefined,
+      video: !!offer.isVideo, direction: 'incoming', state: 'incoming', owner: null, createdAt: Date.now(), remoteId: offer.id,
+      offer: native ? offer : undefined, signalOnly: !native };
+    if (!native && typeof socket.rejectCall === 'function') c.rejectSignal = () => socket.rejectCall(offer.id, offer.from || offer.caller);
     calls.set(c.id, c);
     c.timer = setTimeout(() => finish(c), 60_000); c.timer.unref();
-  });
-  const endOffer = (id: string) => {
-    const entry = activeCalls(instance).find(c => c.remoteId === id && !c.call && c.direction === 'incoming');
-    if (entry) finish(entry);
+    report(native ? 'incoming ready: VoIP offer' : 'incoming signal: waiting for VoIP offer');
   };
+  const incoming = (offer: any) => register(offer, true);
+  engine.reconcile = () => {
+    if (!current() || !manager.ringing?.values) return;
+    for (const offer of manager.ringing.values()) register(offer, true);
+  };
+  const endOffer = (id: string) => {
+    const entry = lookup(id);
+    if (entry && !terminal(entry) && entry.state === 'incoming') finish(entry);
+  };
+  const raw = (packet: any) => {
+    if (!current()) return;
+    const signal = rawCallSignal(packet);
+    if (!signal) return;
+    if (signal.kind === 'offer') { register(signal.offer, false); engine.reconcile(); }
+    else endOffer(signal.offer.id);
+  };
+  const nativeEvents = (events: any[]) => {
+    if (!current() || !Array.isArray(events)) return;
+    for (const event of events) {
+      if (event.offline) continue;
+      if (event.status === 'offer') register(event, false);
+      else if (['terminate', 'reject', 'accept', 'timeout'].includes(event.status)) endOffer(event.id);
+    }
+    engine.reconcile();
+  };
+  const onError = (error: any) => {
+    // Error text may contain caller identifiers or raw signaling: log only a bounded classification.
+    if (Date.now() - lastError < 5000) return;
+    lastError = Date.now();
+    const message = String(error?.message || error || '');
+    const category = /decrypt|cipher|signal|session/i.test(message) ? 'signal/decryption' :
+      /relay|transport|network|socket/i.test(message) ? 'relay/transport' :
+      /wasm|engine/i.test(message) ? 'engine' : 'other';
+    report('VoIP engine error: ' + category);
+  };
+  const connection = ({ connection }: {connection?: string}) => {
+    if (!current()) return;
+    if (connection === 'open') { engine.ready = true; report('VoIP socket ready'); engine.reconcile(); }
+    if (connection === 'close') {
+      engines.delete(instance); engine.detach(); activeCalls(instance).forEach(c => finish(c));
+      void Promise.resolve(manager.destroy()).catch(() => undefined);
+    }
+  };
+  engine.detach = () => {
+    socket.ev.off?.('connection.update', connection); socket.ev.off?.('call', nativeEvents);
+    socket.ws?.off?.('CB:call', raw);
+    manager.off?.('incoming', incoming); manager.off?.('missed', endOffer); manager.off?.('endedElsewhere', endOffer);
+    // Leave the error listener attached until destroy completes.
+  };
+  socket.ev.on('connection.update', connection);
+  socket.ev.on('call', nativeEvents);
+  socket.ws?.on?.('CB:call', raw);
+  manager.on('error', onError);
+  manager.on('incoming', incoming);
   manager.on('missed', endOffer); manager.on('endedElsewhere', endOffer);
+  report('VoIP incoming listeners installed');
 }
 export function cloudbrCallStatus(instance: string, actor: string) {
+  engines.get(instance)?.reconcile();
   return { enabled: callsEnabled(instance, process.env.CLOUDBR_VOIP_INSTANCES),
     ready: engines.get(instance)?.ready === true,
     calls: activeCalls(instance).filter(c => canAccessCall(c.owner, actor)).map(view) };
@@ -138,8 +201,9 @@ export async function placeCloudbrCall(instance: string, actor: string, jid: str
   catch (error) { stop(c,true); throw error; }
 }
 export async function acceptCloudbrCall(instance: string, actor: string, id: string, authorize?: () => Promise<void>) {
-  const engine = engineFor(instance); const c = calls.get(id);
+  const engine = engineFor(instance); engine.reconcile(); const c = calls.get(id);
   if (!c || c.instance !== instance || c.state !== 'incoming' || c.owner !== null) throw new Error('Chamada não está mais disponível');
+  if (!c.offer) throw new Error('O motor VoIP ainda não disponibilizou a chamada');
   if (activeCalls(instance).some(other => other.owner !== null)) throw new Error('Já existe uma chamada em atendimento nesta instância');
   c.owner = actor; c.state = 'connecting';
   try { await authorize?.(); }

@@ -11,7 +11,7 @@ import { getProvider, getToken, TOKEN_ID } from "@/lib/queries/token";
 import { useManagerAccount } from "@/lib/queries/saas";
 
 const WIDTH=320, HEIGHT=240, FPS=10, RATE=16000, SAMPLES=960;
-type Call = {id:string; instanceName:string; createdAt:number; jid:string; callerName?:string; video:boolean; state:string; direction:string; token?:string; activeAt?:number};
+type Call = {id:string; instanceName:string; createdAt:number; jid:string; callerName?:string; video:boolean; state:string; direction:string; answerable?:boolean; token?:string; activeAt?:number};
 type Status = {instanceName:string;enabled:boolean;ready:boolean;calls:Call[]};
 const routeFor = (instanceName:string) => "/cloudbr-calls/"+encodeURIComponent(instanceName);
 type Media = {stream:MediaStream; context:AudioContext; socket?:Socket; processor?:ScriptProcessorNode;
@@ -50,7 +50,8 @@ function useGlobalCloudbrCalls(scope:string) {
   const localPreview=useRef<HTMLVideoElement>(null);
   const status=useQuery<{instances:Status[]}>({queryKey:["cloudbr-calls-global",scope],
     queryFn:async()=>(await apiGlobal.get("/cloudbr-calls")).data,
-    retry:false,refetchInterval:q=>q.state.data?.instances?.some(i=>i.enabled)?2000:10000,refetchIntervalInBackground:true,
+    retry:false,refetchInterval:q=>q.state.data?.instances?.some(i=>i.enabled)?1000:5000,refetchIntervalInBackground:true,
+    refetchOnWindowFocus:true,
     gcTime:0});
   const ringing=(status.data?.instances||[]).flatMap(i=>i.calls).filter(c=>c.state==="incoming").sort((a,b)=>a.createdAt-b.createdAt);
   const incoming=ringing[0];
@@ -147,7 +148,7 @@ function useGlobalCloudbrCalls(scope:string) {
   }
   async function begin(instanceName:string,video:boolean,jid?:string,offer?:Call) {
     const route=routeFor(instanceName);
-    if(pending.current||live.current||!instanceName||(!offer&&!jid))return;
+    if(pending.current||live.current||!instanceName||(!offer&&!jid)||offer?.answerable===false)return;
     if(!navigator.mediaDevices?.getUserMedia){toast.error("Use HTTPS e permita acesso ao microfone e câmera.");return;}
     pending.current=true;setBusy(true);const attempt=++generation.current;
     let stream:MediaStream|undefined;let context:AudioContext|undefined;
@@ -166,7 +167,7 @@ function useGlobalCloudbrCalls(scope:string) {
       if(attempt===generation.current){
         if(stream&&!media.current)stream.getTracks().forEach(t=>t.stop());
         if(context&&!media.current)void context.close().catch(()=>undefined);
-        toast.error("Não foi possível iniciar a ligação. Verifique o acesso à mídia e a conexão.");
+        toast.error(offer?"Não foi possível atender a ligação. Verifique se ela ainda está tocando e se a mídia está permitida.":"Não foi possível iniciar a ligação. Verifique o acesso à mídia e a conexão.");
         terminate(true);
       }
     }finally{if(attempt===generation.current){pending.current=false;setBusy(false);}}
@@ -182,8 +183,9 @@ function useGlobalCloudbrCalls(scope:string) {
   const panel=display?<section role="dialog" aria-label="Ligação WhatsApp" aria-live="polite" style={{zIndex:2147483647,bottom:"max(1rem,env(safe-area-inset-bottom))"}} className="fixed pointer-events-auto left-3 right-3 sm:left-auto sm:right-5 sm:w-96 rounded-2xl border bg-card text-card-foreground shadow-2xl p-4 space-y-3">
     <div className="flex items-center gap-3"><div className="rounded-full bg-primary/10 text-primary p-3">{display.video?<Video/>:<PhoneIncoming/>}</div><div className="min-w-0"><strong>{labels[display.state]||display.state}</strong><p className="text-sm text-muted-foreground truncate">{display.callerName ? display.callerName+" · " : ""}{display.jid.split("@")[0]} · {display.instanceName} · {display.video?"Vídeo":"Voz"}{display.activeAt?" · "+Math.floor(elapsed/60)+":"+String(elapsed%60).padStart(2,"0"):""}</p></div></div>
     {call?.video&&<div className="relative aspect-[4/3] bg-black rounded-lg overflow-hidden"><canvas ref={remoteCanvas} width={WIDTH} height={HEIGHT} className="w-full h-full object-contain" aria-label="Vídeo remoto"/><video ref={localPreview} autoPlay muted playsInline className="absolute right-2 bottom-2 w-24 rounded border border-white/30" aria-label="Sua câmera"/></div>}
+    {display.state==="incoming"&&!call&&display.answerable===false&&<p role="status" className="text-sm text-muted-foreground">{Date.now()-display.createdAt>5000?"O WhatsApp notificou a chamada, mas o motor de telefonia ainda não liberou o atendimento.":"Preparando atendimento…"}</p>}
     {display.state==="incoming"&&!call?<div className="flex gap-2">
-      <Button className="flex-1" disabled={busy} onClick={()=>void begin(display.instanceName,display.video,undefined,display)}><Phone className="mr-2 h-4 w-4"/>Atender</Button>
+      <Button className="flex-1" disabled={busy||display.answerable===false} onClick={()=>void begin(display.instanceName,display.video,undefined,display)}><Phone className="mr-2 h-4 w-4"/>Atender</Button>
       <Button variant="outline" className="text-destructive border-destructive/40" disabled={busy} onClick={()=>void apiGlobal.post(routeFor(display.instanceName)+"/"+display.id+"/end").then(()=>status.refetch()).catch(()=>toast.error("Chamada indisponível"))}><PhoneOff className="mr-2 h-4 w-4"/>Recusar</Button>
     </div>:<div className="flex gap-2 justify-center">
       <Button size="icon" variant="outline" aria-label={muted?"Ativar microfone":"Silenciar microfone"} onClick={()=>{const m=media.current;if(!m)return;m.muted=!m.muted;m.stream.getAudioTracks().forEach(t=>t.enabled=!m.muted);m.socket?.emit("mute",m.muted);setMuted(m.muted)}}>{muted?<MicOff/>:<Mic/>}</Button>

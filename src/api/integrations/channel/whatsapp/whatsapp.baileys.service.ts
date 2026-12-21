@@ -829,7 +829,7 @@ export class BaileysStartupService extends ChannelStartupService {
     this.client = callRuntime ? callRuntime.baileys.default(socketConfig) as WASocket : makeWASocket(socketConfig);
     if (callRuntime) {
       registerCloudbrSocketRuntime(this.client, callRuntime.baileys);
-      try { attachCloudbrCalls(this.instance.name, this.client, callRuntime.voip); }
+      try { attachCloudbrCalls(this.instance.name, this.client, callRuntime.voip, message => this.logger.warn(`[CloudBR Call] ${message}`)); }
       catch { this.logger.warn('CloudBR call manager could not start'); }
     }
 
