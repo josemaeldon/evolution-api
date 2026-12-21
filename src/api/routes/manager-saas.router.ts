@@ -1,3 +1,6 @@
+import { applyInstanceVoip, voipInstanceSelect } from '@api/services/company-voip.service';
+import { resolveVoipPolicy, validVoipSettings } from '@api/services/cloudbr-call.logic';
+import { cloudbrCallReady, revokeCloudbrActor } from '@api/services/cloudbr-call.service';
 import {
   deleteFile,
   getObjectUrl,
@@ -140,6 +143,7 @@ const safeUser = (user: {
   role: string;
   active: boolean;
   signMessages: boolean;
+  voipAllowed: boolean;
 }) => ({
   id: user.id,
   companyId: user.companyId,
@@ -148,6 +152,7 @@ const safeUser = (user: {
   role: user.role,
   active: user.active,
   signMessages: user.signMessages,
+  voipAllowed: user.voipAllowed,
 });
 
 router.post('/login', async (req, res) => {
@@ -341,7 +346,66 @@ router.patch('/companies/:companyId', async (req, res) => {
       active,
     },
   });
+  if (active !== company.active) {
+    const affected = await prismaRepository.instance.findMany({ where: { companyId: company.id }, select: { name: true } });
+    await Promise.allSettled(affected.map(i => applyInstanceVoip(i.name)));
+  }
   return res.json(updated);
+});
+
+router.get('/companies/:companyId/voip-audit', async (req, res) => {
+  if (getManagerPrincipal(req).role !== 'superadmin') return res.status(403).json(fail('Acesso negado'));
+  return res.json(await prismaRepository.managerVoipAudit.findMany({
+    where: { companyId: req.params.companyId }, orderBy: { createdAt: 'desc' }, take: 100,
+  }));
+});
+
+router.patch('/companies/:companyId/voip', async (req, res) => {
+  const principal = getManagerPrincipal(req);
+  if (principal.role !== 'superadmin') return res.status(403).json(fail('Acesso negado'));
+  if (!validVoipSettings(req.body)) return res.status(400).json(fail('Configuração de telefonia inválida'));
+  const { voipEnabled, voipVoice, voipVideo, voipIncoming, voipOutgoing, maxVoipInstances } = req.body;
+  const settings = { voipEnabled, voipVoice, voipVideo, voipIncoming, voipOutgoing, maxVoipInstances };
+  const result = await prismaRepository.$transaction(async tx => {
+    await tx.$queryRaw`SELECT "id" FROM "ManagerCompany" WHERE "id" = ${req.params.companyId} FOR UPDATE`;
+    const company = await tx.managerCompany.findUnique({ where: { id: req.params.companyId } });
+    if (!company) return { status: 404 as const };
+    const instances = await tx.instance.findMany({ where: { companyId: company.id, integration: 'WHATSAPP-BAILEYS' }, select: voipInstanceSelect });
+    const legacy = company.voipEnabled === null ? instances.filter(i => resolveVoipPolicy(i, process.env.CLOUDBR_VOIP_INSTANCES).enabled && i.voipEnabled !== true) : [];
+    const selected = instances.filter(i => i.voipEnabled === true).length + legacy.length;
+    if (maxVoipInstances && selected > maxVoipInstances) return { status: 409 as const };
+    if (legacy.length) await tx.instance.updateMany({ where: { id: { in: legacy.map(i => i.id) }, companyId: company.id }, data: { voipEnabled: true } });
+    await tx.managerCompany.update({ where: { id: company.id }, data: settings });
+    await tx.managerVoipAudit.create({ data: { companyId: company.id, actorId: 'superadmin', action: 'company_settings', details: settings } });
+    return { status: 200 as const, names: instances.map(i => i.name) };
+  });
+  if (result.status !== 200) return res.status(result.status).json(fail(result.status === 404 ? 'Empresa não encontrada' : 'Desative instâncias antes de diminuir o limite de VoIP'));
+  const outcomes = await Promise.allSettled(result.names.map(name => applyInstanceVoip(name)));
+  return res.json({ ...settings, reconnecting: outcomes.filter(o => o.status === 'fulfilled' && o.value).length,
+    pending: outcomes.filter(o => o.status === 'rejected').length });
+});
+
+router.patch('/companies/:companyId/instances/:instanceId/voip', async (req, res) => {
+  const principal = getManagerPrincipal(req);
+  if (principal.role === 'user' || (principal.role !== 'superadmin' && principal.companyId !== req.params.companyId)) return res.status(403).json(fail('Acesso negado'));
+  const enabled = req.body?.enabled;
+  if (typeof enabled !== 'boolean') return res.status(400).json(fail('Configuração de telefonia inválida'));
+  const result = await prismaRepository.$transaction(async tx => {
+    await tx.$queryRaw`SELECT "id" FROM "ManagerCompany" WHERE "id" = ${req.params.companyId} FOR UPDATE`;
+    const company = await tx.managerCompany.findUnique({ where: { id: req.params.companyId } });
+    const instance = await tx.instance.findFirst({ where: { id: req.params.instanceId, companyId: req.params.companyId, integration: 'WHATSAPP-BAILEYS' } });
+    if (!company || !instance) return { status: 404 as const };
+    if (enabled && (!company.active || company.voipEnabled !== true)) return { status: 403 as const };
+    const count = await tx.instance.count({ where: { companyId: company.id, integration: 'WHATSAPP-BAILEYS', voipEnabled: true, id: { not: instance.id } } });
+    if (enabled && company.maxVoipInstances && count >= company.maxVoipInstances) return { status: 409 as const };
+    const changed = await tx.instance.updateMany({ where: { id: instance.id, companyId: company.id }, data: { voipEnabled: enabled } });
+    if (!changed.count) return { status: 404 as const };
+    await tx.managerVoipAudit.create({ data: { companyId: company.id, actorId: principal.userId || 'superadmin', action: 'instance_settings', targetId: instance.id, details: { enabled } } });
+    return { status: 200 as const, name: instance.name };
+  });
+  if (result.status !== 200) return res.status(result.status).json(fail(result.status === 409 ? 'Limite de VoIP atingido' : 'Instância ou permissão indisponível'));
+  try { return res.json({ enabled, reconnecting: await applyInstanceVoip(result.name) }); }
+  catch { return res.json({ enabled, pending: true }); }
 });
 
 router.delete('/companies/:companyId', async (req, res) => {
@@ -352,7 +416,12 @@ router.delete('/companies/:companyId', async (req, res) => {
   // Keep legacy media readable after the company's storage settings are removed.
   await pinLegacyMediaStorageTarget(prismaRepository, company.id, resolveCompanyStorageTarget(company));
   // The schema sets companyId to null on instances and cascades users and sessions.
-  await prismaRepository.managerCompany.delete({ where: { id: company.id } });
+  const affected = await prismaRepository.instance.findMany({ where: { companyId: company.id }, select: { name: true } });
+  await prismaRepository.$transaction(async tx => {
+    await tx.instance.updateMany({ where: { companyId: company.id }, data: { voipEnabled: false } });
+    await tx.managerCompany.delete({ where: { id: company.id } });
+  });
+  await Promise.allSettled(affected.map(i => applyInstanceVoip(i.name)));
   return res.status(204).send();
 });
 
@@ -595,6 +664,7 @@ router.patch('/users/:userId', async (req, res) => {
   const role = req.body?.role === undefined ? target.role : req.body.role;
   const active = req.body?.active === undefined ? target.active : req.body.active;
   const signMessages = req.body?.signMessages === undefined ? target.signMessages : req.body.signMessages;
+  const voipAllowed = req.body?.voipAllowed === undefined ? target.voipAllowed : req.body.voipAllowed;
   const email = req.body?.email === undefined ? target.email : normalizeEmail(req.body.email);
   if (
     !name ||
@@ -602,7 +672,7 @@ router.patch('/users/:userId', async (req, res) => {
     !/^\S+@\S+\.\S+$/.test(email) ||
     !['admin', 'user'].includes(role) ||
     typeof active !== 'boolean' ||
-    typeof signMessages !== 'boolean'
+    typeof signMessages !== 'boolean' || typeof voipAllowed !== 'boolean'
   ) {
     return res.status(400).json(fail('Dados inválidos'));
   }
@@ -614,7 +684,8 @@ router.patch('/users/:userId', async (req, res) => {
   }
   if (principal.userId === target.id && (!active || role !== 'admin'))
     return res.status(400).json(fail('Não é possível remover seu próprio acesso'));
-  const updated = await prismaRepository.managerUser.update({
+  const updated = await prismaRepository.$transaction(async tx => {
+    const user = await tx.managerUser.update({
     where: { id: target.id },
     data: {
       name,
@@ -622,9 +693,19 @@ router.patch('/users/:userId', async (req, res) => {
       role,
       active,
       signMessages,
+      voipAllowed,
       ...(req.body?.password === undefined ? {} : { passwordHash: await passwordHash(req.body.password) }),
     },
+    });
+    if (voipAllowed !== target.voipAllowed) await tx.managerVoipAudit.create({ data: {
+      companyId: target.companyId, actorId: principal.userId || 'superadmin', action: 'user_settings', targetId: target.id, details: { voipAllowed },
+    } });
+    return user;
   });
+  if (!voipAllowed || !active) {
+    const instances = await prismaRepository.instance.findMany({ where: { companyId: target.companyId }, select: { name: true } });
+    revokeCloudbrActor(target.id, instances.map(i => i.name));
+  }
   if (!active || role !== target.role || req.body?.password !== undefined) {
     await prismaRepository.managerSession.deleteMany({ where: { userId: target.id } });
   }
@@ -663,23 +744,25 @@ router.get('/companies/:companyId/instances', async (req, res) => {
   }
   const instances = await prismaRepository.instance.findMany({
     where: { companyId: req.params.companyId },
-    select: { id: true, name: true, connectionStatus: true },
+    select: { ...voipInstanceSelect, connectionStatus: true },
     orderBy: { name: 'asc' },
   });
-  return res.json(instances);
+  return res.json(instances.map(({ Company, ...i }) => ({ ...i, voipEffective: resolveVoipPolicy({ ...i, Company }, process.env.CLOUDBR_VOIP_INSTANCES).enabled, voipReady: cloudbrCallReady(i.name) })));
 });
 
 router.delete('/companies/:companyId/instances/:instanceId', async (req, res) => {
   if (getManagerPrincipal(req).role !== 'superadmin') return res.status(403).json(fail('Acesso negado'));
+  const previous = await prismaRepository.instance.findFirst({ where: { id: req.params.instanceId, companyId: req.params.companyId }, select: { name: true } });
   const changed = await prismaRepository.instance.updateMany({
     where: { id: req.params.instanceId, companyId: req.params.companyId },
-    data: { companyId: null },
+    data: { companyId: null, voipEnabled: false },
   });
   if (!changed.count) return res.status(404).json(fail('Instância não vinculada à empresa'));
   await prismaRepository.managerCompany.update({
     where: { id: req.params.companyId },
     data: { instanceCount: { decrement: 1 } },
   });
+  if (previous) await applyInstanceVoip(previous.name).catch(() => undefined);
   return res.status(204).send();
 });
 
@@ -695,7 +778,7 @@ router.post('/companies/:companyId/instances/:instanceId', async (req, res) => {
   });
   if (!reserved.count) return res.status(409).json(fail('Limite de instâncias atingido'));
   try {
-    await prismaRepository.instance.update({ where: { id: instance.id }, data: { companyId: company.id } });
+    await prismaRepository.instance.update({ where: { id: instance.id }, data: { companyId: company.id, voipEnabled: false } });
     if (instance.companyId)
       await prismaRepository.managerCompany.update({
         where: { id: instance.companyId },
@@ -708,6 +791,7 @@ router.post('/companies/:companyId/instances/:instanceId', async (req, res) => {
     });
     throw error;
   }
+  await applyInstanceVoip(instance.name).catch(() => undefined);
   return res.json({ id: instance.id, companyId: company.id });
 });
 

@@ -1,7 +1,8 @@
+import { instanceVoipPolicy, voipInstanceSelect } from '@api/services/company-voip.service';
 import { authGuard } from '@api/guards/auth.guard';
 import { prismaRepository } from '@api/server.module';
-import { cloudbrCallJids, cloudbrCallStatus, acceptCloudbrCall, endCloudbrCall, placeCloudbrCall } from '@api/services/cloudbr-call.service';
-import { isDirectCallJid } from '@api/services/cloudbr-call.logic';
+import { cloudbrCallJids, cloudbrCallStatus, acceptCloudbrCall, endCloudbrCall, placeCloudbrCall, updateCloudbrCallPolicy } from '@api/services/cloudbr-call.service';
+import { disabledVoip, isDirectCallJid, permitsVoip, resolveVoipPolicy, type VoipPolicy } from '@api/services/cloudbr-call.logic';
 import { getManagerPrincipal, globalManagerKey } from '@api/services/manager-saas.service';
 import { createHash } from 'node:crypto';
 import { Router, Request } from 'express';
@@ -39,38 +40,59 @@ async function access(req: Request, jids: string[], instanceName: string, allowW
   return true;
 }
 const permitted = (req: Request, jid: string) => access(req, [jid], req.params.instanceName, false);
-async function statusFor(req: Request, instanceName: string) {
+async function canUseVoip(req: Request) {
+  const principal = getManagerPrincipal(req);
+  if (!principal) return true; // authenticated integration/global API credential
+  if (!principal.userId || !principal.companyId) return false;
+  return !!await prismaRepository.managerUser.findFirst({
+    where: { id: principal.userId, companyId: principal.companyId, active: true, voipAllowed: true }, select: { id: true },
+  });
+}
+async function statusFor(req: Request, instanceName: string, policy: VoipPolicy, allowedUser: boolean) {
+  updateCloudbrCallPolicy(instanceName, policy);
+  const effective = allowedUser ? policy : disabledVoip;
   const status = cloudbrCallStatus(instanceName, actor(req));
-  const allowed = await Promise.all(status.calls.map(async c =>
+  const allowed = await Promise.all(status.calls.filter(c => permitsVoip(effective, c.direction, c.video)).map(async c =>
     await access(req, cloudbrCallJids(instanceName, c.id), instanceName, c.state === 'incoming') ? c : null));
-  return { ...status, calls: allowed.filter(Boolean) };
+  return { ...status, ...effective, ready: effective.enabled && status.ready, calls: allowed.filter(Boolean) };
 }
 cloudbrCallRouter.get('/', authGuard.apikey, async (req, res) => {
   res.set('Cache-Control', 'no-store');
   const names = (process.env.CLOUDBR_VOIP_INSTANCES || '').split(',').map(s=>s.trim()).filter(Boolean);
-  if (!names.length) return res.json({ instances: [] });
   const principal = getManagerPrincipal(req);
   const globalKey = globalManagerKey(req);
   if (principal && !principal.companyId) return res.json({ instances: [] });
   if (!principal && !globalKey && !req.get('apikey')) return res.sendStatus(401);
   const scope = principal ? { companyId: principal.companyId } : globalKey ? {} : { token: req.get('apikey') };
+  if (!await canUseVoip(req)) return res.json({ instances: [] });
   const instances = await prismaRepository.instance.findMany({
-    where: { name: { in: names }, ...scope }, select: { name: true },
+    where: { ...scope, integration: 'WHATSAPP-BAILEYS', OR: [
+      { voipEnabled: true, Company: { is: { voipEnabled: true, active: true } } },
+      { name: { in: names }, OR: [{ companyId: null }, { Company: { is: { voipEnabled: null, active: true } } }] },
+    ] }, select: voipInstanceSelect,
   });
-  return res.json({ instances: await Promise.all(instances.map(async i => ({ instanceName: i.name, ...await statusFor(req, i.name).catch(() => ({ enabled: true, ready: false, calls: [] })) }))) });
+  const policies = instances.map(i => ({ name: i.name, policy: resolveVoipPolicy(i, process.env.CLOUDBR_VOIP_INSTANCES) })).filter(i => i.policy.enabled);
+  return res.json({ instances: await Promise.all(policies.map(async i => ({ instanceName: i.name, ...await statusFor(req, i.name, i.policy, true).catch(() => ({ ...i.policy, ready: false, calls: [] })) }))) });
 });
 cloudbrCallRouter.get('/:instanceName', async (req,res) => {
   res.set('Cache-Control', 'no-store');
-  res.json(await statusFor(req, req.params.instanceName));
+  res.json(await statusFor(req, req.params.instanceName, await instanceVoipPolicy(req.params.instanceName), await canUseVoip(req)));
 });
 cloudbrCallRouter.post('/:instanceName/start',async(req,res)=>{
   const {remoteJid,video}=req.body||{};
   if(!isDirectCallJid(remoteJid)||typeof video!=='boolean') return res.status(400).json({error:'Contato ou formato inválido'});
+  const policy = await instanceVoipPolicy(req.params.instanceName);
+  updateCloudbrCallPolicy(req.params.instanceName, policy);
+  if (!await canUseVoip(req) || !permitsVoip(policy, 'outgoing', video)) return res.status(403).json({error:'Telefonia não permitida'});
   if(!await permitted(req,remoteJid)) return res.status(403).json({error:'Assuma a conversa antes de ligar'});
   try {return res.json(await placeCloudbrCall(req.params.instanceName,actor(req),remoteJid,video));}
   catch {return res.status(409).json({error:'Não foi possível iniciar a chamada. Verifique a conexão e se já existe ligação ativa.'});}
 });
 cloudbrCallRouter.post('/:instanceName/:id/accept',async(req,res)=>{
+  const policy = await instanceVoipPolicy(req.params.instanceName);
+  updateCloudbrCallPolicy(req.params.instanceName, policy);
+  const call = cloudbrCallStatus(req.params.instanceName, actor(req)).calls.find(c => c.id === req.params.id);
+  if (!await canUseVoip(req) || !call || !permitsVoip(policy, 'incoming', call.video)) return res.status(403).json({error:'Telefonia não permitida'});
   const jids=cloudbrCallJids(req.params.instanceName,req.params.id);
   if(!jids.length||!await access(req,jids,req.params.instanceName,true))return res.status(403).json({error:'Chamada indisponível para este atendente'});
   try {return res.json(await acceptCloudbrCall(req.params.instanceName,actor(req),req.params.id,async()=>{
@@ -81,6 +103,7 @@ cloudbrCallRouter.post('/:instanceName/:id/accept',async(req,res)=>{
 cloudbrCallRouter.post('/:instanceName/:id/end',async(req,res)=>{
   // Retained terminal calls still undergo the same instance and assignment checks.
   // A repeated hangup from the same authorized actor is a successful no-op.
+  if (!await canUseVoip(req)) return res.status(403).json({error:'Telefonia não permitida'});
   const jids=cloudbrCallJids(req.params.instanceName,req.params.id,true);
   if(!jids.length||!await access(req,jids,req.params.instanceName,true)||!endCloudbrCall(req.params.instanceName,actor(req),req.params.id))
     return res.status(409).json({error:'Chamada indisponível'});

@@ -1,3 +1,4 @@
+import { CompanyVoipSettings } from "./company-voip-settings";
 import { Button } from "@evoapi/design-system/button";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -46,6 +47,7 @@ export default function Companies() {
   const [editRole, setEditRole] = useState<"admin" | "user">("user");
   const [editActive, setEditActive] = useState(true);
   const [editSignMessages, setEditSignMessages] = useState(false);
+  const [editVoipAllowed, setEditVoipAllowed] = useState(true);
   const [editPassword, setEditPassword] = useState("");
 
   const openEdit = (user: ManagerUser) => {
@@ -55,6 +57,7 @@ export default function Companies() {
     setEditRole(user.role);
     setEditActive(user.active);
     setEditSignMessages(user.signMessages);
+    setEditVoipAllowed(user.voipAllowed !== false);
     setEditPassword("");
   };
 
@@ -68,6 +71,7 @@ export default function Companies() {
         role: editRole,
         active: editActive,
         signMessages: editSignMessages,
+        voipAllowed: editVoipAllowed,
         ...(editPassword ? { password: editPassword } : {}),
       });
       setEditingUser(null);
@@ -134,6 +138,7 @@ export default function Companies() {
   });
   const { data: assigned = [] } = useQuery<UnassignedInstance[]>({
     queryKey: ["saas", "assigned", selectedId],
+    refetchInterval: 10000,
     queryFn: async () => (await saasApi.get(`/saas/companies/${selectedId}/instances`)).data,
     enabled: !!selectedId && (account?.role === "admin" || superadmin),
   });
@@ -334,6 +339,7 @@ export default function Companies() {
               </div>
             </section>
 
+            <CompanyVoipSettings key={selected.id} company={selected} instances={assigned} superadmin={superadmin} refresh={refresh} />
             <section className="space-y-4 rounded-lg border p-4">
               <h2 className="text-lg font-semibold">Usuários</h2>
               <form
@@ -448,6 +454,10 @@ export default function Companies() {
                 Assinar textos e legendas
                 <span className="block text-xs text-muted-foreground">Inclui o nome deste usuário nas mensagens de texto, imagens, vídeos e documentos enviados pelo chat.</span>
               </span>
+            </label>
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" checked={editVoipAllowed} onChange={(event) => setEditVoipAllowed(event.target.checked)} />
+              <span>Permitir chamadas WhatsApp<span className="block text-xs text-muted-foreground">Respeita as permissões da empresa e da instância.</span></span>
             </label>
             <Input
               aria-label="Nova senha"

@@ -61,6 +61,7 @@ enum DifyBotType {
 
 model Instance {
   id                      String                   @id @default(cuid())
+  voipEnabled             Boolean?
   companyId               String?
   Company                 ManagerCompany?          @relation(fields: [companyId], references: [id], onDelete: SetNull)
   name                    String                   @unique @db.VarChar(255)
@@ -142,6 +143,13 @@ model ManagerCompany {
   storageQuotaMb Int          @default(10240)
   storageBackend String?       @db.VarChar(20)
   storageBucket  String?       @unique @db.VarChar(63)
+  voipEnabled Boolean? @default(false)
+  voipVoice Boolean @default(true)
+  voipVideo Boolean @default(true)
+  voipIncoming Boolean @default(true)
+  voipOutgoing Boolean @default(true)
+  maxVoipInstances Int @default(0)
+  voipAudit ManagerVoipAudit[]
   instanceCount Int           @default(0)
   active        Boolean       @default(true)
   createdAt     DateTime      @default(now())
@@ -160,6 +168,7 @@ model ManagerUser {
   role         String         @db.VarChar(20)
   active       Boolean        @default(true)
   signMessages Boolean        @default(false)
+  voipAllowed Boolean @default(true)
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt
   sessions     ManagerSession[]
@@ -1226,4 +1235,17 @@ model ManagerConversationEntry {
   @@index([instanceId, remoteJid, createdAt])
   @@index([instanceId, ownerKey, createdAt])
   @@index([aliases], type: Gin)
+}
+
+
+model ManagerVoipAudit {
+  id String @id @default(cuid())
+  companyId String
+  company ManagerCompany @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  actorId String
+  action String @db.VarChar(50)
+  targetId String?
+  details Json @db.JsonB
+  createdAt DateTime @default(now())
+  @@index([companyId, createdAt])
 }

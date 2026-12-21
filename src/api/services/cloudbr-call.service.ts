@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import type { Server as HttpServer } from 'node:http';
 import type { Server as HttpsServer } from 'node:https';
 import { Server, type Socket } from 'socket.io';
-import { AUDIO_BYTES, CALL_FPS, CALL_HEIGHT, CALL_WIDTH, callsEnabled, canAccessCall, isDirectCallJid, incomingCallJids, rawCallSignal, validMedia } from './cloudbr-call.logic';
+import { AUDIO_BYTES, CALL_FPS, CALL_HEIGHT, CALL_WIDTH, callsEnabled, canAccessCall, isDirectCallJid, incomingCallJids, rawCallSignal, validMedia, permitsVoip, unrestrictedVoip, type VoipPolicy } from './cloudbr-call.logic';
 
 // Optional, isolated runtime: never replace the legacy patched Baileys dependency.
 const runtimeRequire = createRequire('/opt/cloudbr-voip/package.json');
@@ -18,8 +18,8 @@ export function registerCloudbrSocketRuntime(socket: object, baileys: any) {
 export function cloudbrSocketRuntime(socket: object) {
   return socketRuntimes.get(socket);
 }
-export function loadCallRuntime(instance: string) {
-  if (!callsEnabled(instance, process.env.CLOUDBR_VOIP_INSTANCES)) return null;
+export function loadCallRuntime(instance: string, enabled = callsEnabled(instance, process.env.CLOUDBR_VOIP_INSTANCES)) {
+  if (!enabled) return null;
   if (!runtime) {
     runtime = Promise.resolve().then(() => Promise.all([
       import(pathToFileURL(runtimeRequire.resolve('baileys')).href),
@@ -48,7 +48,7 @@ type Entry = {
   acceptedAt?: number; declined?: boolean; history?: HistoryWriter; historyTail?: Promise<void>; historyError?: () => void;
   socket?: Socket; dispose?: () => void; timer?: NodeJS.Timeout;
 };
-type Engine = { history?: HistoryWriter; historyError?: () => void; manager: any; voip: any; ready: boolean; reconcile: () => void; detach: () => void };
+type Engine = { policy: VoipPolicy; history?: HistoryWriter; historyError?: () => void; manager: any; voip: any; ready: boolean; reconcile: () => void; detach: () => void };
 const engines = new Map<string, Engine>();
 const calls = new Map<string, Entry>();
 const terminal = (c: Entry) => c.state === 'ended' || c.state === 'failed';
@@ -86,18 +86,23 @@ function stop(c: Entry, failed = false) {
 function timeout(c: Entry, ms: number) {
   clearTimeout(c.timer); c.timer = setTimeout(() => stop(c, true), ms); c.timer.unref();
 }
-export function attachCloudbrCalls(instance: string, socket: any, voip: any, diagnostic: (message: string) => void = () => undefined, history?: HistoryWriter) {
+export function attachCloudbrCalls(instance: string, socket: any, voip: any, diagnostic: (message: string) => void = () => undefined, history?: HistoryWriter, policy: VoipPolicy = unrestrictedVoip) {
   const previous = engines.get(instance);
   if (previous) { previous.detach(); void Promise.resolve(previous.manager.destroy()).catch(() => undefined); activeCalls(instance).forEach(c => finish(c)); }
   const manager = voip.createCallManager(socket);
   let lastError = 0;
-  const engine: Engine = { history, historyError: () => { try { diagnostic('call history persistence failed'); } catch {} }, manager, voip, ready: false, reconcile: () => undefined, detach: () => undefined };
+  const engine: Engine = { policy, history, historyError: () => { try { diagnostic('call history persistence failed'); } catch {} }, manager, voip, ready: false, reconcile: () => undefined, detach: () => undefined };
   engines.set(instance, engine);
   const current = () => engines.get(instance) === engine;
   const report = (message: string) => { try { diagnostic(message); } catch { /* diagnostics must not break signaling */ } };
   const lookup = (id: string) => [...calls.values()].find(c => c.instance === instance && c.remoteId === id);
   const register = (offer: any, native: boolean) => {
     if (!current() || offer.isGroup || typeof offer.id !== 'string' || !offer.id) return;
+    if (!permitsVoip(engine.policy, 'incoming', !!offer.isVideo)) {
+      const existing = lookup(offer.id);
+      if (native && existing?.state === 'incoming') finish(existing);
+      return;
+    }
     const aliases = incomingCallJids(offer);
     if (!aliases.length) { if (native) report('incoming ignored: unsupported caller identifier'); return; }
     const existing = lookup(offer.id);
@@ -185,9 +190,24 @@ export function attachCloudbrCalls(instance: string, socket: any, voip: any, dia
   manager.on('missed', endOffer); manager.on('endedElsewhere', endOffer);
   report('VoIP incoming listeners installed');
 }
+export function updateCloudbrCallPolicy(instance: string, policy: VoipPolicy) {
+  const engine = engines.get(instance);
+  if (engine) engine.policy = policy;
+  for (const call of activeCalls(instance)) {
+    if (!permitsVoip(policy, call.direction, call.video)) {
+      // Do not reject an unanswered call on behalf of other linked devices.
+      if (call.owner === null) finish(call);
+      else stop(call);
+    }
+  }
+}
+export function revokeCloudbrActor(actor: string, instanceNames: string[]) {
+  for (const call of calls.values()) if (!terminal(call) && call.owner === actor && instanceNames.includes(call.instance)) stop(call);
+}
+export function cloudbrCallReady(instance: string) { return engines.get(instance)?.ready === true; }
 export function cloudbrCallStatus(instance: string, actor: string) {
   engines.get(instance)?.reconcile();
-  return { enabled: callsEnabled(instance, process.env.CLOUDBR_VOIP_INSTANCES),
+  return { enabled: engines.get(instance)?.policy.enabled ?? callsEnabled(instance, process.env.CLOUDBR_VOIP_INSTANCES),
     ready: engines.get(instance)?.ready === true,
     calls: activeCalls(instance).filter(c => canAccessCall(c.owner, actor)).map(view) };
 }
@@ -223,6 +243,7 @@ function bind(c: Entry, call: any, engine: Engine) {
 }
 export async function placeCloudbrCall(instance: string, actor: string, jid: string, video: boolean) {
   const engine = engineFor(instance);
+  if (!permitsVoip(engine.policy, 'outgoing', video)) throw new Error('Chamada não permitida');
   if ([...calls.values()].some(c => c.instance === instance && c.direction === 'outgoing' && Date.now() - c.createdAt < 3000)) throw new Error('Aguarde antes de discar novamente');
   if (!isDirectCallJid(jid)) throw new Error('Contato inválido');
   if (activeCalls(instance).some(c => c.owner !== null)) throw new Error('Já existe uma chamada em atendimento nesta instância');
@@ -234,6 +255,7 @@ export async function placeCloudbrCall(instance: string, actor: string, jid: str
 export async function acceptCloudbrCall(instance: string, actor: string, id: string, authorize?: () => Promise<void>) {
   const engine = engineFor(instance); engine.reconcile(); const c = calls.get(id);
   if (!c || c.instance !== instance || c.state !== 'incoming' || c.owner !== null) throw new Error('Chamada não está mais disponível');
+  if (!permitsVoip(engine.policy, 'incoming', c.video)) throw new Error('Chamada não permitida');
   if (!c.offer) throw new Error('O motor VoIP ainda não disponibilizou a chamada');
   if (activeCalls(instance).some(other => other.owner !== null)) throw new Error('Já existe uma chamada em atendimento nesta instância');
   c.owner = actor; c.state = 'connecting';
@@ -300,7 +322,6 @@ function connectMedia(c: Entry, socket: Socket, engine: Engine) {
   socket.on('hangup',()=>stop(c)); socket.on('disconnect',()=>stop(c));
 }
 export function initCloudbrCallMedia(server: HttpServer | HttpsServer) {
-  if (!process.env.CLOUDBR_VOIP_INSTANCES?.trim()) return;
   const io = new Server(server, {path:'/cloudbr-call-media', transports:['websocket'], maxHttpBufferSize: 400_000, serveClient:false, destroyUpgrade:false});
   io.use((socket,next)=>{
     const token = socket.handshake.auth?.token;

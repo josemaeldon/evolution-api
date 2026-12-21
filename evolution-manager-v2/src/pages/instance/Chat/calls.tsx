@@ -12,7 +12,7 @@ import { useManagerAccount } from "@/lib/queries/saas";
 
 const WIDTH=320, HEIGHT=240, FPS=10, RATE=16000, SAMPLES=960;
 type Call = {id:string; instanceName:string; createdAt:number; jid:string; callerName?:string; video:boolean; state:string; direction:string; answerable?:boolean; token?:string; activeAt?:number};
-type Status = {instanceName:string;enabled:boolean;ready:boolean;calls:Call[]};
+type Status = {instanceName:string;enabled:boolean;voice:boolean;video:boolean;incoming:boolean;outgoing:boolean;ready:boolean;calls:Call[]};
 const routeFor = (instanceName:string) => "/cloudbr-calls/"+encodeURIComponent(instanceName);
 type Media = {stream:MediaStream; context:AudioContext; socket?:Socket; processor?:ScriptProcessorNode;
   timer?:ReturnType<typeof setInterval>; source?:MediaStreamAudioSourceNode; video?:HTMLVideoElement; nextAt:number;
@@ -175,9 +175,9 @@ function useGlobalCloudbrCalls(scope:string) {
   function controls(instanceName?:string,jid?:string) {
   const instance=status.data?.instances?.find(i=>i.instanceName===instanceName);
   const direct=!!instanceName&&!!jid&&/^\d{8,20}@(s\.whatsapp\.net|lid)$/.test(jid);
-  return instance?.enabled&&direct?<div className="flex shrink-0 items-center gap-0.5">
-    <Button type="button" size="icon" variant="ghost" disabled={!instance.ready||busy||!!call} aria-label="Ligar por voz" title={instance.ready?"Ligar por voz":"Telefonia indisponível"} onClick={()=>void begin(instanceName!,false,jid)}><Phone className="h-4 w-4"/></Button>
-    <Button type="button" size="icon" variant="ghost" disabled={!instance.ready||busy||!!call} aria-label="Ligar por vídeo" title={instance.ready?"Ligar por vídeo":"Telefonia indisponível"} onClick={()=>void begin(instanceName!,true,jid)}><Video className="h-4 w-4"/></Button>
+  return instance?.enabled&&instance.outgoing&&direct?<div className="flex shrink-0 items-center gap-0.5">
+    {instance.voice&&<Button type="button" size="icon" variant="ghost" disabled={!instance.ready||busy||!!call} aria-label="Ligar por voz" title={instance.ready?"Ligar por voz":"Telefonia indisponível"} onClick={()=>void begin(instanceName!,false,jid)}><Phone className="h-4 w-4"/></Button>}
+    {instance.video&&<Button type="button" size="icon" variant="ghost" disabled={!instance.ready||busy||!!call} aria-label="Ligar por vídeo" title={instance.ready?"Ligar por vídeo":"Telefonia indisponível"} onClick={()=>void begin(instanceName!,true,jid)}><Video className="h-4 w-4"/></Button>}
   </div>:null;
   }
   const panel=display?<section role="dialog" aria-label="Ligação WhatsApp" aria-live="polite" style={{zIndex:2147483647,bottom:"max(1rem,env(safe-area-inset-bottom))"}} className="fixed pointer-events-auto left-3 right-3 sm:left-auto sm:right-5 sm:w-96 rounded-2xl border bg-card text-card-foreground shadow-2xl p-4 space-y-3">

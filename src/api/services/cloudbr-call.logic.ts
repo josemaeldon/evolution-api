@@ -45,3 +45,25 @@ export function rawCallSignal(node: SignalNode): { kind: 'offer' | 'end'; offer:
   if (child.tag !== 'offer') return { kind: 'end', offer, endStatus: child.tag };
   return incomingCallJids(offer).length ? { kind: 'offer', offer } : null;
 }
+
+export type VoipPolicy = { enabled: boolean; voice: boolean; video: boolean; incoming: boolean; outgoing: boolean };
+export const disabledVoip: VoipPolicy = { enabled: false, voice: false, video: false, incoming: false, outgoing: false };
+export const unrestrictedVoip: VoipPolicy = { enabled: true, voice: true, video: true, incoming: true, outgoing: true };
+type CompanyVoip = { active: boolean; voipEnabled: boolean | null; voipVoice: boolean; voipVideo: boolean; voipIncoming: boolean; voipOutgoing: boolean };
+export function resolveVoipPolicy(instance: { name: string; integration: string | null; voipEnabled: boolean | null; Company?: CompanyVoip | null }, legacy?: string): VoipPolicy {
+  if (instance.integration !== 'WHATSAPP-BAILEYS' || instance.Company?.active === false) return disabledVoip;
+  const company = instance.Company;
+  if (company && company.voipEnabled !== null) {
+    if (!company.voipEnabled || instance.voipEnabled !== true) return disabledVoip;
+    return { enabled: true, voice: company.voipVoice, video: company.voipVideo, incoming: company.voipIncoming, outgoing: company.voipOutgoing };
+  }
+  // Legacy instances retain the exact allow-list until explicitly managed.
+  return instance.voipEnabled === false || !callsEnabled(instance.name, legacy) ? disabledVoip : unrestrictedVoip;
+}
+export function permitsVoip(policy: VoipPolicy, direction: 'incoming' | 'outgoing', video: boolean): boolean {
+  return policy.enabled && policy[direction] && (video ? policy.video : policy.voice);
+}
+export function validVoipSettings(value: any): boolean {
+  return !!value && ['voipEnabled', 'voipVoice', 'voipVideo', 'voipIncoming', 'voipOutgoing'].every(k => typeof value[k] === 'boolean') &&
+    Number.isSafeInteger(value.maxVoipInstances) && value.maxVoipInstances >= 0 && value.maxVoipInstances <= 100000;
+}

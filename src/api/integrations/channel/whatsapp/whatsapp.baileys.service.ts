@@ -1,3 +1,5 @@
+import { instanceVoipPolicy } from '@api/services/company-voip.service';
+import { disabledVoip } from '@api/services/cloudbr-call.logic';
 import { writeCallHistory } from '@api/services/conversation-history.service';
 import { GroupMetadataGate } from '@api/services/group-metadata-gate';
 import { attachCloudbrCalls, cloudbrSocketRuntime, loadCallRuntime, registerCloudbrSocketRuntime } from '@api/services/cloudbr-call.service';
@@ -822,15 +824,16 @@ export class BaileysStartupService extends ChannelStartupService {
     this.endSession = false;
 
     // Existing Wavoip, call rejection and the patched legacy socket keep their behavior.
+    const callPolicy = await instanceVoipPolicy(this.instance.name).catch(() => disabledVoip);
     const callRuntime = !this.localSettings.wavoipToken && !this.localSettings.rejectCall
-      ? await loadCallRuntime(this.instance.name)?.catch(() => {
+      ? await loadCallRuntime(this.instance.name, callPolicy.enabled)?.catch(() => {
           this.logger.warn('CloudBR calling runtime unavailable; using legacy Baileys');
           return null;
         }) : null;
     this.client = callRuntime ? callRuntime.baileys.default(socketConfig) as WASocket : makeWASocket(socketConfig);
     if (callRuntime) {
       registerCloudbrSocketRuntime(this.client, callRuntime.baileys);
-      try { attachCloudbrCalls(this.instance.name, this.client, callRuntime.voip, message => this.logger.warn(`[CloudBR Call] ${message}`), writeCallHistory); }
+      try { attachCloudbrCalls(this.instance.name, this.client, callRuntime.voip, message => this.logger.warn(`[CloudBR Call] ${message}`), writeCallHistory, callPolicy); }
       catch { this.logger.warn('CloudBR call manager could not start'); }
     }
 
@@ -896,6 +899,19 @@ export class BaileysStartupService extends ChannelStartupService {
       this.logger.error(error);
       throw new InternalServerErrorException(error?.toString());
     }
+  }
+
+  private readonly voipReconnectSockets = new WeakSet<object>();
+
+  public requestCloudbrVoipReconnect(enabled: boolean): boolean {
+    if (this.stateConnection.state !== 'open' || !this.client || this.localSettings.wavoipToken || this.localSettings.rejectCall) return false;
+    if (Boolean(cloudbrSocketRuntime(this.client)) === enabled || this.voipReconnectSockets.has(this.client)) return false;
+    this.voipReconnectSockets.add(this.client);
+    // Closing the transport triggers the existing authenticated reconnect path.
+    // Do not logout, call reloadConnection directly, or create competing sockets.
+    try { this.client.end(new Error('CloudBR VoIP configuration changed')); }
+    catch (error) { this.voipReconnectSockets.delete(this.client); throw error; }
+    return true;
   }
 
   public async reloadConnection(): Promise<WASocket> {
