@@ -11,6 +11,13 @@ import { AUDIO_BYTES, CALL_FPS, CALL_HEIGHT, CALL_WIDTH, callsEnabled, canAccess
 // Optional, isolated runtime: never replace the legacy patched Baileys dependency.
 const runtimeRequire = createRequire('/opt/cloudbr-voip/package.json');
 let runtime: Promise<{ baileys: any; voip: any }> | undefined;
+const socketRuntimes = new WeakMap<object, any>();
+export function registerCloudbrSocketRuntime(socket: object, baileys: any) {
+  socketRuntimes.set(socket, baileys);
+}
+export function cloudbrSocketRuntime(socket: object) {
+  return socketRuntimes.get(socket);
+}
 export function loadCallRuntime(instance: string) {
   if (!callsEnabled(instance, process.env.CLOUDBR_VOIP_INSTANCES)) return null;
   if (!runtime) {
@@ -19,7 +26,7 @@ export function loadCallRuntime(instance: string) {
       import(pathToFileURL(runtimeRequire.resolve('baileys-voip')).href),
       import(pathToFileURL(runtimeRequire.resolve('node-datachannel')).href),
     ])).then(([baileys, voip]) => {
-      if (typeof baileys.default !== 'function' || typeof voip.createCallManager !== 'function')
+      if (typeof baileys.default !== 'function' || typeof baileys.generateWAMessageFromContent !== 'function' || typeof voip.createCallManager !== 'function')
         throw new Error('Runtime VoIP incompatível');
       return { baileys, voip };
     });

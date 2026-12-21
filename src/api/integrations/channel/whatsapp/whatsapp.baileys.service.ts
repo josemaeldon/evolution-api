@@ -1,4 +1,5 @@
-import { attachCloudbrCalls, loadCallRuntime } from '@api/services/cloudbr-call.service';
+import { attachCloudbrCalls, cloudbrSocketRuntime, loadCallRuntime, registerCloudbrSocketRuntime } from '@api/services/cloudbr-call.service';
+import { diagnosticRelayAttributes, nativeButtonParameters, nativeFlowEnvelope, nativeFlowPayload, nativeInteractiveRelayNodes } from '@api/services/cloudbr-interactive.logic';
 import { getCollectionsDto } from '@api/dto/business.dto';
 import { OfferCallDto } from '@api/dto/call.dto';
 import {
@@ -825,6 +826,7 @@ export class BaileysStartupService extends ChannelStartupService {
         }) : null;
     this.client = callRuntime ? callRuntime.baileys.default(socketConfig) as WASocket : makeWASocket(socketConfig);
     if (callRuntime) {
+      registerCloudbrSocketRuntime(this.client, callRuntime.baileys);
       try { attachCloudbrCalls(this.instance.name, this.client, callRuntime.voip); }
       catch { this.logger.warn('CloudBR call manager could not start'); }
     }
@@ -2582,12 +2584,15 @@ export class BaileysStartupService extends ChannelStartupService {
         if (!(mode === 'lid' ? isLidUser(sender) : isPnUser(sender)))
           throw new BadRequestException('Endereço de teste inválido');
       }
-      const m = generateWAMessageFromContent(sender, message, {
+      // Generate using the same protobuf implementation as the selected socket.
+      const modernRuntime = cloudbrSocketRuntime(this.client);
+      const generateNative = modernRuntime?.generateWAMessageFromContent || generateWAMessageFromContent;
+      const m: ReturnType<typeof generateWAMessageFromContent> = generateNative(sender, message, {
         timestamp: new Date(),
         userJid: this.instance.wuid,
         messageId:
           messageId ||
-          (nativeCopy || diagnostic ? generateMessageIDV2(this.client.user?.id || this.instance.wuid) : undefined),
+          (nativeCopy || diagnostic ? (modernRuntime?.generateMessageIDV2 || generateMessageIDV2)(this.client.user?.id || this.instance.wuid) : undefined),
         quoted,
         ephemeralExpiration,
       });
@@ -2600,12 +2605,7 @@ export class BaileysStartupService extends ChannelStartupService {
       const id = await this.client.relayMessage(sender, m.message, {
         messageId: m.key.id,
         ...(diagnostic
-          ? {
-              additionalAttributes: {
-                type: diagnostic.options.wireType,
-                ...(diagnostic.options.mediaType === 'native_flow' ? { cloudbr_diag_mediatype: 'native_flow' } : {}),
-              },
-            }
+          ? diagnosticRelayAttributes(Boolean(modernRuntime), diagnostic.options.wireType, diagnostic.options.mediaType)
           : {}),
         additionalNodes: diagnostic
           ? diagnostic.options.biz === 'on'
@@ -2765,27 +2765,7 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   private interactiveRelayNodes(includeBotNode = false, flowName = 'mixed'): BinaryNode[] {
-    return [
-      ...(includeBotNode ? [{ tag: 'bot', attrs: { biz_bot: '1' } } as BinaryNode] : []),
-      {
-        tag: 'biz',
-        attrs: includeBotNode
-          ? {
-              actual_actors: '2',
-              host_storage: '2',
-              privacy_mode_ts: (Math.floor(Date.now() / 1000) - 77980457).toString(),
-            }
-          : {},
-        content: [
-          {
-            tag: 'interactive',
-            attrs: { type: 'native_flow', v: '1' },
-            content: [{ tag: 'native_flow', attrs: { v: '9', name: flowName } }],
-          },
-          ...(includeBotNode ? [{ tag: 'quality_control', attrs: { source_type: 'third_party' } } as BinaryNode] : []),
-        ],
-      },
-    ];
+    return nativeInteractiveRelayNodes(includeBotNode, flowName);
   }
 
   private listRelayNodes(): BinaryNode[] {
@@ -3842,13 +3822,9 @@ export class BaileysStartupService extends ChannelStartupService {
 
     const json = {
       call: () => toString({ display_text: button.displayText, phone_number: button.phoneNumber }),
-      reply: () => toString({ display_text: button.displayText, id: button.id }),
-      copy: () =>
-        toString({
-          display_text: button.displayText,
-          copy_code: button.copyCode,
-        }),
-      url: () => toString({ display_text: button.displayText, url: button.url, merchant_url: button.url }),
+      reply: () => nativeButtonParameters(button),
+      copy: () => nativeButtonParameters(button),
+      url: () => nativeButtonParameters(button),
       pix: () =>
         toString({
           currency: button.currency ?? 'BRL',
@@ -3974,35 +3950,15 @@ export class BaileysStartupService extends ChannelStartupService {
       return { name: this.mapType.get(value.type), buttonParamsJson: this.toJSONString(value) };
     });
 
-    const message: proto.IMessage = {
-      interactiveMessage: {
-        body: {
-          text: (() => {
-            let t = '*' + data.title + '*';
-            if (data?.description) {
-              t += '\n\n';
-              t += data.description;
-              t += '\n';
-            }
-            return t;
-          })(),
-        },
-        footer: { text: data?.footer },
-        header: (() => {
-          if (generate?.message?.imageMessage) {
-            return {
-              hasMediaAttachment: !!generate.message.imageMessage,
-              imageMessage: generate.message.imageMessage,
-            };
-          }
-        })(),
-        nativeFlowMessage: {
-          buttons: buttons,
-          messageParamsJson: hasCopyButton || diagnostic ? '{}' : JSON.stringify({ from: 'api', templateId: v4() }),
-          messageVersion: diagnostic ? diagnostic.options.flowVersion : hasCopyButton ? 1 : undefined,
-        },
-      },
-    };
+    const message: proto.IMessage = nativeFlowPayload({
+      title: data.title,
+      description: data.description,
+      footer: data.footer,
+      header: generate?.message?.imageMessage ? { hasMediaAttachment: true, imageMessage: generate.message.imageMessage } : undefined,
+      buttons,
+      params: hasCopyButton || diagnostic ? '{}' : JSON.stringify({ from: 'api', templateId: v4() }),
+      version: diagnostic ? diagnostic.options.flowVersion : hasCopyButton ? 1 : undefined,
+    });
 
     // Opt-in compatibility experiment: keep the iOS-confirmed envelope and relay nodes unchanged.
     // Only alter the two-button native-flow parameters, so results can be compared independently.
@@ -4038,13 +3994,7 @@ export class BaileysStartupService extends ChannelStartupService {
     }
 
     const fallbackText = buttonFallbackText(data);
-    const outgoingMessage: proto.IMessage = (diagnostic ? diagnostic.envelope === 'wrapped' : hasCopyButton)
-      ? {
-          viewOnceMessage: {
-            message: { messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 }, ...message },
-          },
-        }
-      : message;
+    const outgoingMessage: proto.IMessage = nativeFlowEnvelope(message, diagnostic ? diagnostic.envelope === 'wrapped' : hasCopyButton);
     try {
       return await this.sendMessageWithTyping(data.number, outgoingMessage, {
         delay: data?.delay,

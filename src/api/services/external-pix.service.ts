@@ -1,3 +1,4 @@
+import { pixPaymentAction } from '@api/services/cloudbr-interactive.logic';
 import { prismaRepository, sendMessageController } from '@api/server.module';
 import { ExternalPixAccount, PixPaymentLink } from '@prisma/client';
 import axios from 'axios';
@@ -111,7 +112,7 @@ export async function createExternalCharge(
       number: remoteJid.split('@')[0],
       title,
       description: ['Valor: R$ ' + amount.replace('.', ','), description].filter(Boolean).join('\n'),
-      buttons: [{ type: 'url', displayText: 'Abrir e Pagar', url: paymentUrl }],
+      buttons: pixPaymentAction(paymentUrl),
     },
   );
   return { id, txid, paymentUrl, amount };
@@ -142,3 +143,4 @@ export async function reconcileExternal(payment: PixPaymentLink) {
     data: { status: 'paid', paidAt: new Date() },
   });
 }
+

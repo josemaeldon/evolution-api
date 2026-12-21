@@ -1,5 +1,11 @@
 # CloudBR Chat — validated Pix charges and WhatsApp native buttons
 
+## Main image with dual Baileys runtimes (2026-12-21)
+
+The main image includes the existing patched RC14 and an opt-in Baileys 7.2.4 calling runtime. The production bank-payment contract remains exactly one native **Abrir e Pagar** button with the unmodified payment URL, custom title and BRL value. Sicoob and external provider services use one shared URL-only action builder. The old socket remains the default without the instance allowlist; the new socket uses its own protobuf generator but the same direct URL envelope and validated single biz node. The existing RC14 status patch remains applied; the newer installed source already contains the status ACK handling. The legacy private diagnostic marker is not forwarded by the new socket (it uses the supported encMediaType option).
+
+CI runs source/contract tests, then builds a base image. The complete image must successfully load both real installed libraries, serialize and deserialize the same URL, reply and copy fixtures, verify the status-handler and native VoIP imports, and confirm the H.264 encoder before publishing latest. A failure does not replace the current latest tag. These are offline checks, not evidence of real delivery; verify native buttons and payment page on Android, iOS and Web before enabling calls on a production number. No real payment or message is dispatched by the tests. See [VoIP setup](cloudbr-voip.md).
+
 ## Current production contract — URL only (2026-12-08)
 
 At the operator's request, all new Sicoob, Stripe and Mercado Pago bank charges send exactly one native `cta_url` button, **Abrir e Pagar**, using the existing direct URL-only button path. The EMV code remains unchanged in the stored charge and public payment page (QR code and copy action). No automatic second message, no copy button in the WhatsApp charge, no bank/schema changes. Retain generic copy support, historical rendering and the diagnostic lab for non-production experiments. The two-button baseline and experiments below are historical only; they must not override this current production contract. Actual recipient compatibility still requires testing.

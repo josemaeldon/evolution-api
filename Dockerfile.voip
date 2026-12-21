@@ -1,4 +1,4 @@
-# Experimental image; the stable image and legacy Baileys dependency remain unchanged.
+# Main runtime image: ships both isolated socket versions; legacy remains the default.
 ARG BASE_IMAGE=ghcr.io/josemaeldon/evolution-api:latest
 FROM ${BASE_IMAGE}
 USER root
@@ -8,3 +8,10 @@ RUN apk add --no-cache libstdc++ libc6-compat && \
     npm install --save-exact --omit=dev baileys@7.2.4 baileys-voip@0.1.2 node-datachannel@0.33.7 && \
     node --input-type=module -e "await import('baileys'); await import('baileys-voip'); await import('node-datachannel')" && \
     apk del .voip-build && npm cache clean --force
+
+# Fail the image build before the latest tag is published if native runtime or
+# either actual version's protobuf contract cannot be loaded/serialized.
+COPY src/api/services/cloudbr-interactive.logic.ts /opt/cloudbr-voip/smoke/cloudbr-interactive.logic.ts
+COPY tests/voip-wire-smoke.mjs /opt/cloudbr-voip/smoke/voip-wire-smoke.mjs
+RUN node /opt/cloudbr-voip/smoke/voip-wire-smoke.mjs && \
+    ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libx264

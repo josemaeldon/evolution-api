@@ -1,3 +1,4 @@
+import { pixPaymentAction } from '@api/services/cloudbr-interactive.logic';
 import { prismaRepository, sendMessageController } from '@api/server.module';
 import { Logger } from '@config/logger.config';
 import { PixPaymentLink, SicoobPixConfig } from '@prisma/client';
@@ -224,7 +225,7 @@ export async function createSicoobCharge(
       number,
       title,
       description: [`Valor: R$ ${amount.replace('.', ',')}`, description].filter(Boolean).join('\n'),
-      buttons: [{ type: 'url', displayText: 'Abrir e Pagar', url: paymentUrl }],
+      buttons: pixPaymentAction(paymentUrl),
     },
   );
   return { id, txid, paymentUrl, amount };
@@ -355,3 +356,4 @@ export function startSicoobReconciliation(): void {
   const timer = setInterval(poll, 30_000);
   timer.unref();
 }
+
