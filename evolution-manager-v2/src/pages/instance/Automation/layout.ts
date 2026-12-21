@@ -3,7 +3,7 @@ import type { AutomationDefinition, AutomationNode } from "@/types/automation";
 export const NODE_WIDTH = 280;
 
 export function nodeHeight(node: AutomationNode) {
-  return 104 + (node.kind === "buttons" ? node.buttons.length * 40 : 40);
+  return 104 + (Math.max(1, node.buttons.length) * 40);
 }
 
 export function flowBounds(nodes: AutomationNode[]) {

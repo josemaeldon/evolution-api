@@ -96,3 +96,42 @@ test('automation revisions and safe import are persisted and scoped', () => {
   const u = read('evolution-manager-v2/src/pages/instance/Automation/index.tsx');
   assert.match(u,/Simulação local, sem envio/);
 });
+
+const { parseAutomationDefinition, nextAutomationNode, automationVariables, automationDecision, renderAutomationText } =
+  await loadTs('src/api/services/automation.definition.ts');
+const stage = (id, kind, buttons = [], extra = {}) => ({ id, kind, title: id, body: 'Mensagem', x: 0, y: 0,
+  buttons: buttons.map(id => ({id,label:id})), ...extra });
+const advancedFlow = () => ({
+  startNodeId:'input',
+  nodes:[stage('input','input',['next'],{variable:'resposta'}),
+    stage('decide','condition',['yes','no'],{variable:'resposta',operator:'equals',value:'sim'}),
+    stage('set','set',['next'],{variable:'saudacao',value:'Olá {{resposta}}'}),
+    stage('human','handoff',[],{departmentId:'dept1'}),
+    stage('end','text',[],{body:'{{saudacao}}'})],
+  edges:[{source:'input',buttonId:'next',target:'decide'},
+    {source:'decide',buttonId:'yes',target:'set'}, {source:'decide',buttonId:'no',target:'human'},
+    {source:'set',buttonId:'next',target:'end'}],
+});
+test('advanced flow validates captured inputs, fixed branch ports, variables and human transfer', () => {
+  const parsed = parseAutomationDefinition(advancedFlow());
+  assert.ok(parsed);
+  const decide = nextAutomationNode(parsed, 'input', 'next');
+  assert.equal(automationDecision(decide, {resposta:'sim'}), 'yes');
+  assert.equal(automationDecision(decide, {resposta:'não'}), 'no');
+  assert.equal(nextAutomationNode(parsed,'decide','no').departmentId,'dept1');
+  const set = nextAutomationNode(parsed,'decide','yes');
+  assert.equal(renderAutomationText(set.value,{resposta:'sim'}),'Olá sim');
+});
+test('rejects malformed ports, missing connections and prototype variables', () => {
+  for (const mutate of [
+    f=>f.nodes[0].variable='constructor', f=>f.nodes[1].operator='regex',
+    f=>f.nodes[1].buttons[0].id='maybe', f=>f.edges.pop(), f=>f.nodes[3].departmentId='other/root',
+  ]) { const f=advancedFlow();mutate(f);assert.equal(parseAutomationDefinition(f),null); }
+  const vars=automationVariables(JSON.parse('{"constructor":"bad","normal":"valid","nested":{}}'));
+  assert.deepEqual(vars,{normal:'valid'});
+  assert.equal(renderAutomationText('{{constructor}} {{toString}} {{normal}}',vars),'  valid');
+});
+test('legacy button-to-text flow remains valid', () => {
+  const f={startNodeId:'a',nodes:[stage('a','buttons',['ok']),stage('b','text')],edges:[{source:'a',buttonId:'ok',target:'b'}]};
+  assert.equal(nextAutomationNode(parseAutomationDefinition(f),'a','ok').kind,'text');
+});

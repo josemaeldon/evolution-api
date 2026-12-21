@@ -1,7 +1,11 @@
 export type AutomationButton = { id: string; label: string };
 export type AutomationNode = {
   id: string;
-  kind: "buttons" | "text";
+  kind: "buttons" | "text" | "message" | "input" | "condition" | "set" | "handoff";
+  variable?: string;
+  value?: string;
+  operator?: "equals" | "contains" | "exists";
+  departmentId?: string;
   title: string;
   body: string;
   x: number;

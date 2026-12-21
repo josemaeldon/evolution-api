@@ -754,8 +754,23 @@ model AutomationFlow {
   Instance   Instance            @relation(fields: [instanceId], references: [id], onDelete: Cascade)
   sessions   AutomationSession[]
   revisions AutomationRevision[]
+  executions AutomationExecutionEvent[]
 
   @@index([instanceId, name])
+}
+
+model AutomationExecutionEvent {
+  id         String         @id @default(cuid())
+  flowId     String
+  sessionId  String
+  nodeId     String         @db.VarChar(64)
+  step       Int
+  status     String         @db.VarChar(20)
+  createdAt  DateTime       @default(now()) @db.Timestamp
+  flow       AutomationFlow @relation(fields: [flowId], references: [id], onDelete: Cascade)
+
+  @@index([flowId, createdAt])
+  @@index([sessionId, step])
 }
 
 model AutomationSession {
@@ -764,6 +779,7 @@ model AutomationSession {
   flowId        String
   remoteJid     String         @db.VarChar(255)
   definition    Json           @db.JsonB
+  variables     Json           @default("{}") @db.JsonB
   currentNodeId String         @db.VarChar(64)
   step          Int            @default(0) @db.Integer
   messageId     String?        @db.VarChar(255)

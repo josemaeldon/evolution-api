@@ -107,3 +107,35 @@ async function processDeskQueueOnce() {
     await prismaRepository.deskTask.update({ where: { id: job.id }, data: { status: 'review', error: String(error).slice(0, 500) } });
   }
 }
+
+// Automated handoff never takes ownership away from an existing human agent.
+export async function handoffDeskTicket(instanceId: string, jid: string, departmentId?: string) {
+  const remoteJid = normalizeDeskJid(jid);
+  if (!remoteJid) throw new Error('Contato inválido');
+  if (departmentId && !(await prismaRepository.deskDepartment.findFirst({ where: { id: departmentId, instanceId } })))
+    throw new Error('Departamento inválido');
+  const ticketId = await prismaRepository.$transaction(async tx => {
+    const ticket = await tx.deskTicket.upsert({
+      where: { instanceId_remoteJid: { instanceId, remoteJid } },
+      create: { instanceId, remoteJid, departmentId },
+      update: {},
+    });
+    if (ticket.status === 'closed') {
+      const reopened = await tx.deskTicket.updateMany({
+        where: { id: ticket.id, version: ticket.version, status: 'closed' },
+        data: { status: 'waiting', stage: 'new', departmentId: departmentId || null, assigneeId: null,
+          assignedAt: null, firstResponseAt: null, closedAt: null, satisfaction: null, archived: false,
+          openedAt: new Date(), version: { increment: 1 } },
+      });
+      if (!reopened.count) return ticket.id;
+    } else if (ticket.status === 'waiting' && !ticket.assigneeId && departmentId && !ticket.departmentId) {
+      await tx.deskTicket.updateMany({
+        where: { id: ticket.id, version: ticket.version, status: 'waiting', assigneeId: null },
+        data: { departmentId, version: { increment: 1 } },
+      });
+    }
+    await tx.deskEvent.create({ data: { ticketId: ticket.id, kind: 'automation_handoff' } });
+    return ticket.id;
+  });
+  await assignWaitingDeskTicket(ticketId);
+}

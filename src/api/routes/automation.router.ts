@@ -97,6 +97,26 @@ export class AutomationRouter {
       }));
     });
 
+    this.router.get('/:instanceName/departments', async (req, res) => {
+      const instance = await prismaRepository.instance.findUnique({
+        where: { name: req.params.instanceName }, select: { id: true },
+      });
+      if (!instance) return res.status(404).json(error('Instância não encontrada'));
+      return res.json(await prismaRepository.deskDepartment.findMany({
+        where: { instanceId: instance.id }, select: { id: true, name: true }, orderBy: { name: 'asc' },
+      }));
+    });
+
+    this.router.get('/:instanceName/:flowId/executions', async (req, res) => {
+      const flow = await prismaRepository.automationFlow.findFirst({
+        where: { id: req.params.flowId, Instance: { name: req.params.instanceName } }, select: { id: true },
+      });
+      if (!flow) return res.status(404).json(error('Fluxo não encontrado'));
+      return res.json(await prismaRepository.automationExecutionEvent.findMany({
+        where: { flowId: flow.id }, orderBy: { createdAt: 'desc' }, take: 200,
+      }));
+    });
+
     this.router.get('/:instanceName/:flowId/sessions', async (req, res) => {
       const flow = await prismaRepository.automationFlow.findFirst({
         where: { id: req.params.flowId, Instance: { name: req.params.instanceName } },

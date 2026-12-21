@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, GitBranch, Grip, LayoutGrid, Maximize2, MessageSquare, Minus, Plus, Save, Trash2, Workflow } from "lucide-react";
+import { ArrowRight, GitBranch, Grip, LayoutGrid, Maximize2, Minus, Plus, Save, Trash2, Workflow } from "lucide-react";
 import { type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
 
@@ -13,6 +13,12 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { flowBounds, NODE_WIDTH, organizeFlow } from "./layout";
 
+const kindLabels: Record<AutomationNode["kind"], string> = {
+  buttons: "Pergunta com botões", text: "Mensagem final", message: "Enviar mensagem", input: "Capturar resposta",
+  condition: "Condição", set: "Definir variável", handoff: "Atendimento humano",
+};
+const template = (text: string, vars: Record<string,string>) => text.replace(/\{\{([A-Za-z][A-Za-z0-9_]{0,39})\}\}/g,
+  (_, key: string) => Object.prototype.hasOwnProperty.call(vars,key) ? vars[key] : "").slice(0,4096);
 const WORLD_WIDTH = 1800;
 const WORLD_HEIGHT = 1200;
 const PAN_PADDING = 800;
@@ -53,6 +59,8 @@ export function Automation() {
   const [simulate, setSimulate] = useState(false);
   const [simulationNode, setSimulationNode] = useState("");
   const [simulationSteps, setSimulationSteps] = useState(0);
+  const [simVars, setSimVars] = useState<Record<string,string>>({});
+  const [simInput,setSimInput] = useState("");
   const [simulationError, setSimulationError] = useState("");
   const importRef = useRef<HTMLInputElement>(null);
   const [saving, setSaving] = useState(false);
@@ -86,6 +94,16 @@ export function Automation() {
     queryKey:["automationSessions",instance?.name,flowId],
     queryFn:async()=>(await api.get(`/automations/${instance!.name}/${flowId}/sessions`)).data,
     enabled:!!instance?.name&&!!flowId,refetchInterval:30000,
+  });
+  const executions = useQuery<{id:string;sessionId:string;nodeId:string;step:number;status:string;createdAt:string}[]>({
+    queryKey:["automationExecutions",instance?.name,flowId],
+    queryFn:async()=>(await api.get(`/automations/${instance!.name}/${flowId}/executions`)).data,
+    enabled:!!instance?.name&&!!flowId,refetchInterval:30000,
+  });
+  const departments = useQuery<{id:string;name:string}[]>({
+    queryKey:["automationDepartments",instance?.name],
+    queryFn:async()=>(await api.get(`/automations/${instance!.name}/departments`)).data,
+    enabled:!!instance?.name,
   });
   const simNode = definition.nodes.find(n=>n.id===simulationNode);
   const selectedNode = definition.nodes.find((node) => node.id === selectedNodeId);
@@ -215,7 +233,12 @@ export function Automation() {
     const id = newId();
     const node: AutomationNode = kind === "buttons"
       ? { id, kind, title: "Nova pergunta", body: "Escolha uma opção:", x, y, buttons: [{ id: newId(), label: "Opção 1" }] }
-      : { id, kind, title: "Nova mensagem", body: "Digite a mensagem final.", x, y, buttons: [] };
+      : { id, kind, title: kindLabels[kind], body: ["message","text","input"].includes(kind) ? "Digite a mensagem." : "", x, y,
+          buttons: kind === "condition" ? [{id:"yes",label:"Sim"},{id:"no",label:"Não"}] :
+          ["message","input","set"].includes(kind) ? [{id:"next",label:"Continuar"}] : [],
+          ...(["input","condition","set"].includes(kind) ? {variable:"resposta"} : {}),
+          ...(["condition","set"].includes(kind) ? {value:""} : {}),
+          ...(kind==="condition" ? {operator:"equals" as const} : {}) };
     changeDefinition((current) => ({ ...current, nodes: [...current.nodes, node] }));
     setSelectedNodeId(id);
   };
@@ -237,8 +260,9 @@ export function Automation() {
   const save = async () => {
     if (!instance?.name || saving) return;
     if (!name.trim() || name.length > 120) return toast.error("Informe um nome de até 120 caracteres.");
-    if (definition.nodes.some((node) => !node.body.trim() || (node.kind === "buttons" && (!node.title.trim() || node.title.length + node.body.length + 2 > 1024 || node.buttons.some((button) => !button.label.trim() || !definition.edges.some((edge) => edge.source === node.id && edge.buttonId === button.id)))))) {
-      return toast.error("Preencha as etapas e conecte todos os botões.");
+    if (definition.nodes.some(node => (["buttons","text","message","input"].includes(node.kind) && !node.body.trim()) ||
+      node.buttons.some(button => !button.label.trim() || !definition.edges.some(edge => edge.source===node.id && edge.buttonId===button.id)))) {
+      return toast.error("Preencha as etapas e conecte todas as saídas.");
     }
     setSaving(true);
     try {
@@ -274,12 +298,12 @@ export function Automation() {
     }catch{toast.error("Não foi possível importar: verifique o JSON e as conexões");}
     finally{if(importRef.current)importRef.current.value="";}
   };
-  const startSimulation = () => {setSimulationNode(definition.startNodeId);setSimulationSteps(0);setSimulationError("");setSimulate(true);};
+  const startSimulation = () => {setSimulationNode(definition.startNodeId);setSimulationSteps(0);setSimVars({});setSimInput("");setSimulationError("");setSimulate(true);};
   const advanceSimulation = (buttonId:string) => {
     const target=definition.edges.find(e=>e.source===simulationNode&&e.buttonId===buttonId)?.target;
     if(!target||!definition.nodes.some(n=>n.id===target)){setSimulationError("Botão sem destino válido");return;}
     if(simulationSteps>=100){setSimulationError("Limite de passos atingido: verifique se há ciclos");return;}
-    setSimulationNode(target);setSimulationSteps(n=>n+1);setSimulationError("");
+    setSimInput("");setSimulationNode(target);setSimulationSteps(n=>n+1);setSimulationError("");
   };
 
   const saveSettings = async () => {
@@ -330,10 +354,18 @@ export function Automation() {
           <Button variant="outline" onClick={startSimulation}>Simular fluxo</Button>
         </div>
         {simulate&&<div className="rounded border p-3 space-y-2"><div className="flex items-center justify-between gap-2"><strong>Simulação local, sem envio</strong><Button variant="ghost" onClick={()=>setSimulate(false)}>Fechar</Button></div>
-          {simNode?<><p className="font-semibold">{simNode.title}</p><p className="whitespace-pre-wrap">{simNode.body}</p>{simNode.kind==="buttons"?simNode.buttons.map(b=><Button key={b.id} variant="outline" className="mr-2" onClick={()=>advanceSimulation(b.id)}>{b.label}</Button>):<p className="text-sm text-muted-foreground">Fim do fluxo</p>}</>:<p>Etapa inicial inválida.</p>}
+          {simNode?<><p className="font-semibold">{simNode.title}</p><p className="whitespace-pre-wrap">{template(simNode.body,simVars)}</p>
+            {simNode.kind==="buttons"?simNode.buttons.map(b=><Button key={b.id} variant="outline" className="mr-2" onClick={()=>advanceSimulation(b.id)}>{b.label}</Button>):
+            simNode.kind==="input"?<div className="flex gap-2"><Input aria-label="Resposta simulada" value={simInput} onChange={e=>setSimInput(e.target.value)}/><Button disabled={!simInput.trim()} onClick={()=>{if(simNode.variable)setSimVars(v=>({...v,[simNode.variable!]:simInput.trim().slice(0,4096)}));advanceSimulation("next");}}>Responder</Button></div>:
+            simNode.kind==="condition"?<Button onClick={()=>{const val=simNode.variable&&Object.prototype.hasOwnProperty.call(simVars,simNode.variable)?simVars[simNode.variable]:"";const expected=template(simNode.value||"",simVars);advanceSimulation((simNode.operator==="exists"?!!val.trim():simNode.operator==="contains"?val.includes(expected):val===expected)?"yes":"no");}}>Avaliar condição</Button>:
+            simNode.kind==="set"?<Button onClick={()=>{if(simNode.variable)setSimVars(v=>({...v,[simNode.variable!]:template(simNode.value||"",v)}));advanceSimulation("next");}}>Definir variável</Button>:
+            simNode.kind==="message"?<Button onClick={()=>advanceSimulation("next")}>Continuar</Button>:
+            <p className="text-sm text-muted-foreground">{simNode.kind==="handoff"?"Transferência simulada (nenhum chamado criado)":"Fim do fluxo"}</p>}
+          </>:<p>Etapa inicial inválida.</p>}
           {simulationError&&<p role="alert" className="text-destructive">{simulationError}</p>}<Button size="sm" variant="outline" onClick={startSimulation}>Reiniciar</Button>
         </div>}
         {flowId&&<details><summary className="cursor-pointer font-medium text-sm">Versões salvas e sessões atuais</summary><div className="mt-3 space-y-2">{revisions.data?.map(r=><div key={r.id} className="flex flex-wrap gap-2 items-center justify-between border-b py-2"><span className="text-sm">{r.name} · {new Date(r.createdAt).toLocaleString("pt-BR")}</span><Button size="sm" variant="outline" onClick={()=>{if(dirty&&!window.confirm("Substituir alterações não salvas?"))return;setName(r.name);setDefinition(r.definition);setSelectedNodeId(r.definition.startNodeId);setDirty(true);setSimulate(false);fitToScreen(r.definition.nodes);}}>Restaurar como rascunho</Button></div>)}<p className="text-xs text-muted-foreground">Sessões atuais (até 100; reiniciar um contato substitui a sessão anterior).</p>{sessions.data?.map(session=><div key={session.id} className="text-sm">{session.remoteJid.split("@")[0]} · etapa {session.step+1} · {session.status} · {new Date(session.updatedAt).toLocaleString("pt-BR")}</div>)}</div></details>}
+        {flowId&&<details><summary className="cursor-pointer font-medium text-sm">Histórico de execução (últimas 200 etapas)</summary><div className="max-h-80 overflow-auto mt-2 space-y-1">{executions.isError?<p>Não foi possível carregar o histórico.</p>:executions.data?.map(e=><div key={e.id} className="text-xs border-b py-1">{new Date(e.createdAt).toLocaleString("pt-BR")} · {e.sessionId.slice(-8)} · {definition.nodes.find(n=>n.id===e.nodeId)?.title||e.nodeId} · etapa {e.step+1} · {e.status}</div>)}</div></details>}
       </section>
       <section className="grid gap-3 rounded-xl border bg-card p-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] md:items-end" aria-label="Disparo automático">
         <div className="space-y-1"><label htmlFor="automation-default-flow" className="text-sm font-medium">Fluxo padrão</label><select id="automation-default-flow" className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={settings.defaultFlowId || ""} onChange={(event) => setSettings((current) => ({ ...current, defaultFlowId: event.target.value || null }))}><option value="">Selecione um fluxo salvo</option>{flows.map((flow) => <option key={flow.id} value={flow.id}>{flow.name}</option>)}</select></div>
@@ -353,8 +385,7 @@ export function Automation() {
           </div>
           <div className="border-t pt-3"><p className="mb-2 text-xs font-medium text-muted-foreground">Arraste para o construtor</p>
             <div className="space-y-2">
-              <button type="button" draggable onDragStart={(event) => event.dataTransfer.setData("application/x-automation-kind", "buttons")} onClick={() => addNode("buttons")} className="flex w-full items-center gap-2 rounded-lg border border-dashed p-3 text-left text-sm hover:border-primary hover:bg-primary/5"><GitBranch className="h-4 w-4" /> Pergunta com botões <Grip className="ml-auto h-4 w-4 text-muted-foreground" /></button>
-              <button type="button" draggable onDragStart={(event) => event.dataTransfer.setData("application/x-automation-kind", "text")} onClick={() => addNode("text")} className="flex w-full items-center gap-2 rounded-lg border border-dashed p-3 text-left text-sm hover:border-primary hover:bg-primary/5"><MessageSquare className="h-4 w-4" /> Mensagem final <Grip className="ml-auto h-4 w-4 text-muted-foreground" /></button>
+              {(Object.keys(kindLabels) as AutomationNode["kind"][]).map(kind=><button key={kind} type="button" draggable onDragStart={event=>event.dataTransfer.setData("application/x-automation-kind",kind)} onClick={()=>addNode(kind)} className="flex w-full items-center gap-2 rounded-lg border border-dashed p-3 text-left text-sm hover:border-primary hover:bg-primary/5"><GitBranch className="h-4 w-4"/>{kindLabels[kind]}<Grip className="ml-auto h-4 w-4 text-muted-foreground"/></button>)}
             </div>
           </div>
           <p className="text-xs text-muted-foreground">Arraste o fundo para mover o palco. Arraste uma etapa para posicioná-la ou ligue um botão à próxima etapa.</p>
@@ -372,7 +403,7 @@ export function Automation() {
           </div>
           <div ref={viewportRef} className={`h-[min(68vh,720px)] touch-none overflow-auto rounded-xl border bg-muted/30 ${isPanning ? "cursor-grabbing" : "cursor-grab"}`} aria-label="Construtor visual de automação" onPointerDown={startPan} onPointerMove={movePan} onPointerUp={stopPan} onPointerCancel={stopPan}>
             <div className="relative" style={{ width: worldWidth * zoom + PAN_PADDING * 2, height: worldHeight * zoom + PAN_PADDING * 2 }}>
-            <div ref={canvasRef} className="absolute origin-top-left" style={{ left: PAN_PADDING, top: PAN_PADDING, width: worldWidth, height: worldHeight, transform: `scale(${zoom})`, backgroundImage: "radial-gradient(circle, var(--border) 1px, transparent 1px)", backgroundSize: "22px 22px" }} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const kind = event.dataTransfer.getData("application/x-automation-kind"); const rect = canvasRef.current?.getBoundingClientRect(); if (rect && (kind === "buttons" || kind === "text")) addNode(kind, Math.max(10, Math.min(worldWidth - NODE_WIDTH, (event.clientX - rect.left) / zoom)), Math.max(10, Math.min(worldHeight - 200, (event.clientY - rect.top) / zoom))); }}>
+            <div ref={canvasRef} className="absolute origin-top-left" style={{ left: PAN_PADDING, top: PAN_PADDING, width: worldWidth, height: worldHeight, transform: `scale(${zoom})`, backgroundImage: "radial-gradient(circle, var(--border) 1px, transparent 1px)", backgroundSize: "22px 22px" }} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const kind = event.dataTransfer.getData("application/x-automation-kind"); const rect = canvasRef.current?.getBoundingClientRect(); if (rect && Object.prototype.hasOwnProperty.call(kindLabels,kind)) addNode(kind as AutomationNode["kind"], Math.max(10, Math.min(worldWidth - NODE_WIDTH, (event.clientX - rect.left) / zoom)), Math.max(10, Math.min(worldHeight - 200, (event.clientY - rect.top) / zoom))); }}>
               <svg className="pointer-events-none absolute inset-0" width={worldWidth} height={worldHeight} aria-hidden="true">
                 {definition.edges.map((edge) => { const source = definition.nodes.find((node) => node.id === edge.source); const target = definition.nodes.find((node) => node.id === edge.target); const index = source?.buttons.findIndex((button) => button.id === edge.buttonId) ?? -1; return source && target && index >= 0 ? <path key={`${edge.source}:${edge.buttonId}`} d={edgePath(source, index, target.x, target.y + 24)} fill="none" stroke="var(--primary)" strokeWidth="2.5" /> : null; })}
                 {connecting && (() => { const source = definition.nodes.find((node) => node.id === connecting.source); const index = source?.buttons.findIndex((button) => button.id === connecting.buttonId) ?? -1; return source && index >= 0 ? <path d={edgePath(source, index, connecting.x, connecting.y)} fill="none" stroke="var(--primary)" strokeWidth="2" strokeDasharray="7 5" /> : null; })()}
@@ -382,7 +413,7 @@ export function Automation() {
                   <button type="button" className="absolute -left-3 top-3 z-10 h-6 w-6 rounded-full border-2 border-primary bg-background" title="Solte aqui a conexão de um botão" aria-label={`Conectar à etapa ${node.title}`} onPointerUp={(event) => { event.stopPropagation(); if (connecting) connect(connecting.source, connecting.buttonId, node.id); }} />
                   <div className="flex h-10 cursor-grab items-center gap-2 rounded-t-xl border-b bg-muted/40 px-3 text-sm font-semibold touch-none active:cursor-grabbing" onPointerDown={(event) => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); dragRef.current = { nodeId: node.id, clientX: event.clientX, clientY: event.clientY, x: node.x, y: node.y }; setSelectedNodeId(node.id); }} onPointerMove={(event) => { const drag = dragRef.current; if (!drag || drag.nodeId !== node.id) return; const x = Math.max(0, Math.min(worldWidth - NODE_WIDTH, drag.x + (event.clientX - drag.clientX) / zoom)); const y = Math.max(0, Math.min(worldHeight - 240, drag.y + (event.clientY - drag.clientY) / zoom)); changeNode(node.id, (current) => ({ ...current, x, y })); }} onPointerUp={() => { dragRef.current = null; }} onPointerCancel={() => { dragRef.current = null; }}><Grip className="h-4 w-4 text-muted-foreground" /> <span className="truncate">{node.title || (node.kind === "buttons" ? "Pergunta" : "Mensagem")}</span>{definition.startNodeId === node.id && <span className="ml-auto rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">INÍCIO</span>}</div>
                   <p className="flex h-16 items-center overflow-hidden px-3 text-xs text-muted-foreground">{node.body || "Sem texto"}</p>
-                  {node.kind === "buttons" ? <div>{node.buttons.map((button) => <div key={button.id} className="relative flex h-10 items-center justify-between border-t px-3 text-xs"><span className="truncate">{button.label || "Botão"}</span><ArrowRight className="mr-1 h-3 w-3 text-primary" /><button type="button" className="absolute -right-3 top-2 h-6 w-6 rounded-full border-2 border-primary bg-background" title={`Conectar o botão ${button.label}`} aria-label={`Conectar o botão ${button.label}`} onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); const rect = canvasRef.current?.getBoundingClientRect(); setConnecting({ source: node.id, buttonId: button.id, x: rect ? (event.clientX - rect.left) / zoom : node.x + NODE_WIDTH, y: rect ? (event.clientY - rect.top) / zoom : node.y + 124 }); }} /></div>)}</div> : <div className="flex h-10 items-center border-t px-3 text-xs text-muted-foreground">Fim do caminho</div>}
+                  {node.buttons.length ? <div>{node.buttons.map((button) => <div key={button.id} className="relative flex h-10 items-center justify-between border-t px-3 text-xs"><span className="truncate">{button.label || "Botão"}</span><ArrowRight className="mr-1 h-3 w-3 text-primary" /><button type="button" className="absolute -right-3 top-2 h-6 w-6 rounded-full border-2 border-primary bg-background" title={`Conectar o botão ${button.label}`} aria-label={`Conectar o botão ${button.label}`} onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); const rect = canvasRef.current?.getBoundingClientRect(); setConnecting({ source: node.id, buttonId: button.id, x: rect ? (event.clientX - rect.left) / zoom : node.x + NODE_WIDTH, y: rect ? (event.clientY - rect.top) / zoom : node.y + 124 }); }} /></div>)}</div> : <div className="flex h-10 items-center border-t px-3 text-xs text-muted-foreground">Fim do caminho</div>}
                 </div>
               ))}
             </div>
@@ -394,11 +425,16 @@ export function Automation() {
         <aside className="space-y-4 rounded-xl border bg-card p-4">
           <h2 className="text-sm font-semibold">Editar etapa</h2>
           {!selectedNode ? <p className="text-sm text-muted-foreground">Selecione uma etapa no construtor.</p> : <>
-            <div className="rounded-lg bg-muted/40 p-2 text-xs">{selectedNode.kind === "buttons" ? "Pergunta com botões" : "Mensagem final"}</div>
+            <div className="rounded-lg bg-muted/40 p-2 text-xs">{kindLabels[selectedNode.kind]}</div>
             <label className="block text-xs font-medium">Título <Input className="mt-1" maxLength={60} value={selectedNode.title} onChange={(event) => changeNode(selectedNode.id, (node) => ({ ...node, title: event.target.value }))} /></label>
-            <label className="block text-xs font-medium">Texto enviado <Textarea className="mt-1 min-h-28" maxLength={selectedNode.kind === "buttons" ? Math.max(1, 1022 - selectedNode.title.length) : 4096} value={selectedNode.body} onChange={(event) => changeNode(selectedNode.id, (node) => ({ ...node, body: event.target.value }))} /></label>
+            {["buttons","text","message","input"].includes(selectedNode.kind)&&<label className="block text-xs font-medium">Texto enviado <Textarea className="mt-1 min-h-28" maxLength={selectedNode.kind === "buttons" ? Math.max(1, 1022 - selectedNode.title.length) : 4096} value={selectedNode.body} onChange={(event) => changeNode(selectedNode.id, (node) => ({ ...node, body: event.target.value }))} /><span className="text-muted-foreground">Use variáveis como {"{{resposta}}"}</span></label>}
+            {["input","condition","set"].includes(selectedNode.kind)&&<label className="block text-xs font-medium">Nome da variável<Input value={selectedNode.variable||""} maxLength={40} onChange={e=>changeNode(selectedNode.id,n=>({...n,variable:e.target.value}))}/></label>}
+            {selectedNode.kind==="condition"&&<label className="block text-xs font-medium">Operador<select className="h-9 w-full rounded border bg-background" value={selectedNode.operator} onChange={e=>changeNode(selectedNode.id,n=>({...n,operator:e.target.value as AutomationNode["operator"]}))}><option value="equals">Igual a</option><option value="contains">Contém</option><option value="exists">Preenchida</option></select></label>}
+            {["set","condition"].includes(selectedNode.kind)&&selectedNode.operator!=="exists"&&<label className="block text-xs font-medium">Valor<Input value={selectedNode.value||""} onChange={e=>changeNode(selectedNode.id,n=>({...n,value:e.target.value}))}/></label>}
+            {selectedNode.kind==="handoff"&&<label className="block text-xs font-medium">Departamento<select className="h-9 w-full rounded border bg-background" value={selectedNode.departmentId||""} onChange={e=>changeNode(selectedNode.id,n=>({...n,departmentId:e.target.value}))}><option value="">Fila geral</option>{departments.data?.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label>}
             <label className="flex items-center gap-2 text-xs"><input type="radio" name="start-node" checked={definition.startNodeId === selectedNode.id} onChange={() => changeDefinition((current) => ({ ...current, startNodeId: selectedNode.id }))} /> Etapa inicial</label>
             {selectedNode.kind === "buttons" && <div className="space-y-3 border-t pt-3"><h3 className="text-xs font-semibold">Botões e destinos</h3>{selectedNode.buttons.map((button, index) => <div key={button.id} className="space-y-1 rounded-lg border p-2"><div className="flex gap-1"><Input aria-label={`Texto do botão ${index + 1}`} maxLength={20} value={button.label} onChange={(event) => changeNode(selectedNode.id, (node) => ({ ...node, buttons: node.buttons.map((item) => item.id === button.id ? { ...item, label: event.target.value } : item) }))} /><Button type="button" size="icon" variant="ghost" aria-label={`Remover botão ${index + 1}`} disabled={selectedNode.buttons.length <= 1} onClick={() => { changeDefinition((current) => ({ ...current, nodes: current.nodes.map((node) => node.id === selectedNode.id ? { ...node, buttons: node.buttons.filter((item) => item.id !== button.id) } : node), edges: current.edges.filter((edge) => !(edge.source === selectedNode.id && edge.buttonId === button.id)) })); }}><Trash2 className="h-4 w-4" /></Button></div><select aria-label={`Destino do botão ${index + 1}`} className="h-9 w-full rounded-md border bg-background px-2 text-xs" value={definition.edges.find((edge) => edge.source === selectedNode.id && edge.buttonId === button.id)?.target || ""} onChange={(event) => { if (event.target.value) connect(selectedNode.id, button.id, event.target.value); else changeDefinition((current) => ({ ...current, edges: current.edges.filter((edge) => !(edge.source === selectedNode.id && edge.buttonId === button.id)) })); }}><option value="">Conecte a uma etapa…</option>{definition.nodes.map((node) => <option key={node.id} value={node.id}>{node.title || node.id.slice(0, 8)}</option>)}</select></div>)}{selectedNode.buttons.length < 3 && <Button type="button" variant="outline" size="sm" onClick={() => changeNode(selectedNode.id, (node) => ({ ...node, buttons: [...node.buttons, { id: newId(), label: `Opção ${node.buttons.length + 1}` }] }))}><Plus className="mr-1 h-3 w-3" /> Adicionar botão</Button>}</div>}
+            {selectedNode.kind!=="buttons"&&selectedNode.buttons.map(port=><label key={port.id} className="block text-xs font-medium">{port.label}<select className="h-9 w-full rounded border bg-background" value={definition.edges.find(e=>e.source===selectedNode.id&&e.buttonId===port.id)?.target||""} onChange={e=>{if(e.target.value)connect(selectedNode.id,port.id,e.target.value);else changeDefinition(d=>({...d,edges:d.edges.filter(x=>!(x.source===selectedNode.id&&x.buttonId===port.id))}));}}><option value="">Selecione o destino</option>{definition.nodes.map(n=><option key={n.id} value={n.id}>{n.title}</option>)}</select></label>)}
             <Button type="button" variant="outline" className="w-full text-destructive" onClick={() => removeNode(selectedNode.id)}><Trash2 className="mr-2 h-4 w-4" /> Excluir etapa</Button>
           </>}
           {flowId && <Button type="button" variant="outline" className="w-full border-destructive/40 text-destructive" onClick={removeFlow}>Excluir fluxo</Button>}

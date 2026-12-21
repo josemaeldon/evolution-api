@@ -1,10 +1,15 @@
 import { prismaRepository, waMonitor } from '@api/server.module';
 import {
   AutomationNode,
+  AutomationDefinition,
+  automationVariables,
+  automationDecision,
+  renderAutomationText,
   matchesAutomationKeyword,
   nextAutomationNode,
   parseAutomationDefinition,
 } from '@api/services/automation.definition';
+import { handoffDeskTicket } from '@api/services/desk.service';
 import { parseAutomationButtonId } from '@api/services/automation-reply';
 import { Logger } from '@config/logger.config';
 import { Prisma } from '@prisma/client';
@@ -51,6 +56,70 @@ async function sendNode(
   return messageId as string;
 }
 
+// Every automatic transition is persisted before its side effect; never retry an uncertain send.
+async function runAutomation(
+  instanceName: string, session: { id: string; flowId: string; instanceId: string; remoteJid: string; createdAt: Date },
+  definition: AutomationDefinition, node: AutomationNode, step: number, business: boolean,
+  storedVariables: unknown,
+) {
+  const variables = automationVariables(storedVariables);
+  let current: AutomationNode | null = node;
+  let messageId: string | null = null;
+  for (let hops = 0; current && hops < 50 && step < 1000; hops++, step++) {
+    const claimed = await prismaRepository.automationSession.updateMany({
+      where: { id: session.id, status: 'sending' },
+      data: { currentNodeId: current.id, step, variables },
+    });
+    if (!claimed.count) return { sessionId: session.id, messageId, status: 'interrupted' };
+    const event = await prismaRepository.automationExecutionEvent.create({
+      data: { flowId: session.flowId, sessionId: session.id, nodeId: current.id, step, status: 'sending' },
+    });
+    try {
+      let port = 'next';
+      if (current.kind === 'set') {
+        if (!current.variable) throw new Error('Variável inválida');
+        if (!Object.prototype.hasOwnProperty.call(variables, current.variable) && Object.keys(variables).length >= 100)
+          throw new Error('Limite de variáveis');
+        variables[current.variable] = renderAutomationText(current.value || '', variables);
+      } else if (current.kind === 'condition') {
+        port = automationDecision(current, variables);
+      } else if (current.kind === 'handoff') {
+        await handoffDeskTicket(session.instanceId, session.remoteJid, current.departmentId);
+      } else {
+        const rendered = { ...current, title: renderAutomationText(current.title, variables),
+          body: renderAutomationText(current.body, variables) };
+        if (!rendered.body.trim() || (current.kind === 'buttons' && (!rendered.title.trim() ||
+          rendered.title.length + rendered.body.length + 2 > 1024))) throw new Error('Mensagem renderizada inválida');
+        messageId = await sendNode(instanceName, session.remoteJid, session.id, step, rendered, business);
+      }
+      const waiting = current.kind === 'buttons' || current.kind === 'input';
+      const terminal = current.kind === 'text' || current.kind === 'handoff';
+      if (waiting || terminal) {
+        const status = waiting ? 'waiting' : 'completed';
+        const changed = await prismaRepository.automationSession.updateMany({
+          where: { id: session.id, status: 'sending' }, data: { status, messageId, variables },
+        });
+        await prismaRepository.automationExecutionEvent.update({
+          where: { id: event.id }, data: { status: changed.count ? status : 'interrupted' },
+        });
+        if (changed.count && current.kind === 'text' && definition.finishConversation)
+          await finalizeConversation(session.instanceId, session.remoteJid, session.createdAt);
+        return { sessionId: session.id, messageId, status: changed.count ? status : 'interrupted' };
+      }
+      await prismaRepository.automationExecutionEvent.update({
+        where: { id: event.id }, data: { status: 'completed' },
+      });
+      current = nextAutomationNode(definition, current.id, port);
+    } catch (error) {
+      await prismaRepository.automationExecutionEvent.update({
+        where: { id: event.id }, data: { status: 'failed' },
+      });
+      throw error;
+    }
+  }
+  throw new Error('Limite de etapas automáticas ou conexão inválida');
+}
+
 export async function startAutomation(
   instanceName: string,
   instanceId: string,
@@ -74,7 +143,14 @@ export async function startAutomation(
   const definition = parseAutomationDefinition(flow.definition);
   if (!definition) throw new Error('Fluxo inválido');
   const startNode = definition.nodes.find((node) => node.id === definition.startNodeId)!;
-  await prismaRepository.automationSession.deleteMany({ where: { instanceId, remoteJid } });
+  // Recover stale claims only on a new explicit request; never replay an uncertain send.
+  await prismaRepository.automationSession.updateMany({
+    where: { instanceId, remoteJid, status: 'sending', updatedAt: { lt: new Date(Date.now() - 10 * 60_000) } },
+    data: { status: 'failed' },
+  });
+  await prismaRepository.automationSession.deleteMany({
+    where: { instanceId, remoteJid, status: { not: 'sending' } },
+  });
   const session = await prismaRepository.automationSession.create({
     data: {
       instanceId,
@@ -92,14 +168,7 @@ export async function startAutomation(
       create: { instanceId, remoteJid, automationOpenedAt: session.createdAt },
       update: { finalizedAt: null, automationOpenedAt: session.createdAt },
     });
-    const messageId = await sendNode(instanceName, remoteJid, session.id, 0, startNode, business);
-    const changed = await prismaRepository.automationSession.updateMany({
-      where: { id: session.id, status: 'sending' },
-      data: { messageId, status: startNode.kind === 'buttons' ? 'waiting' : 'completed' },
-    });
-    if (changed.count && startNode.kind === 'text' && definition.finishConversation)
-      await finalizeConversation(instanceId, remoteJid, session.createdAt);
-    return { sessionId: session.id, messageId, status: startNode.kind === 'buttons' ? 'waiting' : 'completed' };
+    return await runAutomation(instanceName, session, definition, startNode, 0, business, session.variables);
   } catch (error) {
     await prismaRepository.automationSession.updateMany({
       where: { id: session.id, status: 'sending' },
@@ -140,7 +209,7 @@ export async function handleAutomationReply(input: {
   const definition = parseAutomationDefinition(session.definition);
   const node = definition?.nodes.find((item) => item.id === session.currentNodeId);
   const next = definition ? nextAutomationNode(definition, session.currentNodeId, buttonId) : null;
-  if (!node || !next) return true;
+  if (!definition || !node || node.kind !== 'buttons' || !next) return true;
   const claimed = await prismaRepository.automationSession.updateMany({
     where: {
       id: session.id,
@@ -153,25 +222,7 @@ export async function handleAutomationReply(input: {
   });
   if (!claimed.count) return true;
   try {
-    const messageId = await sendNode(
-      input.instanceName,
-      session.remoteJid,
-      session.id,
-      session.step + 1,
-      next,
-      Boolean(input.business),
-    );
-    const changed = await prismaRepository.automationSession.updateMany({
-      where: { id: session.id, status: 'sending' },
-      data: {
-        currentNodeId: next.id,
-        step: session.step + 1,
-        messageId,
-        status: next.kind === 'buttons' ? 'waiting' : 'completed',
-      },
-    });
-    if (changed.count && next.kind === 'text' && definition?.finishConversation)
-      await finalizeConversation(input.instanceId, session.remoteJid, session.createdAt);
+    await runAutomation(input.instanceName, session, definition, next, step + 1, Boolean(input.business), session.variables);
   } catch (error) {
     logger.error(
       `Automation send failed for session ${session.id}: ${error instanceof Error ? error.message : String(error)}`,
@@ -203,17 +254,57 @@ export async function handleAutomationInbound(input: {
 
   const active = await prismaRepository.automationSession.findFirst({
     where: { instanceId: input.instanceId, remoteJid: { in: jids }, status: { in: ['waiting', 'sending'] } },
-    select: { id: true, requestId: true },
   });
   if (active) {
     const currentRequestId = `auto_${createHash('sha256').update(input.inboundId).digest('hex').slice(0, 40)}`;
     if (active.requestId === currentRequestId) return true;
+    if (active.lastInboundId === input.inboundId) return true;
+    const definition = parseAutomationDefinition(active.definition);
+    const node = definition?.nodes.find(item => item.id === active.currentNodeId);
+    if (definition && node?.kind === 'input' && active.status === 'waiting') {
+      if (!input.text?.trim() || !node.variable) return true;
+      const next = nextAutomationNode(definition, node.id, 'next');
+      if (!next) return true;
+      const variables = automationVariables(active.variables);
+      if (Object.keys(variables).length >= 100 && !Object.prototype.hasOwnProperty.call(variables, node.variable))
+        return true;
+      variables[node.variable] = input.text.trim().slice(0, 4096);
+      const claim = await prismaRepository.automationSession.updateMany({
+        where: { id: active.id, status: 'waiting', step: active.step, currentNodeId: node.id },
+        data: { status: 'sending', lastInboundId: input.inboundId, variables },
+      });
+      if (!claim.count) return true;
+      try {
+        await runAutomation(input.instanceName, active, definition, next, active.step + 1, Boolean(input.business), variables);
+      } catch {
+        await prismaRepository.automationSession.updateMany({
+          where: { id: active.id, status: 'sending' }, data: { status: 'failed' },
+        });
+        logger.error(`Automation input failed for session ${active.id}`);
+      }
+      return true;
+    }
+    // Do not interrupt an in-flight transition or consume a concurrent reply twice.
+    if (active.status === 'sending') {
+      if (active.updatedAt.getTime() >= Date.now() - 10 * 60_000) return true;
+      await prismaRepository.automationSession.updateMany({
+        where: { id: active.id, status: 'sending', updatedAt: active.updatedAt },
+        data: { status: 'failed' },
+      });
+      return false;
+    }
     await prismaRepository.automationSession.updateMany({
-      where: { id: active.id, status: { in: ['waiting', 'sending'] } },
+      where: { id: active.id, status: 'waiting', step: active.step },
       data: { status: 'interrupted', lastInboundId: input.inboundId },
     });
     return false;
   }
+
+  const humanTicket = await prismaRepository.deskTicket.findFirst({
+    where: { instanceId: input.instanceId, remoteJid: { in: jids }, status: { in: ['waiting', 'active'] } },
+    select: { id: true },
+  });
+  if (humanTicket) return false;
 
   const instance = await prismaRepository.instance.findUnique({
     where: { id: input.instanceId },
