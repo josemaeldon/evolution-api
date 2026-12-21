@@ -1,0 +1,10 @@
+# Experimental image; the stable image and legacy Baileys dependency remain unchanged.
+ARG BASE_IMAGE=ghcr.io/josemaeldon/evolution-api:latest
+FROM ${BASE_IMAGE}
+USER root
+RUN apk add --no-cache libstdc++ libc6-compat && \
+    apk add --no-cache --virtual .voip-build git python3 make g++ cmake ninja pkgconf linux-headers openssl-dev && \
+    mkdir -p /opt/cloudbr-voip && cd /opt/cloudbr-voip && npm init -y && \
+    npm install --save-exact --omit=dev baileys@7.2.4 baileys-voip@0.1.2 node-datachannel@0.33.7 && \
+    node --input-type=module -e "await import('baileys'); await import('baileys-voip'); await import('node-datachannel')" && \
+    apk del .voip-build && npm cache clean --force

@@ -5,6 +5,7 @@ import '@utils/instrumentSentry';
 import { ProviderFiles } from '@api/provider/sessions';
 import { PrismaRepository } from '@api/repository/repository.service';
 import { HttpStatus, router } from '@api/routes/index.router';
+import { initCloudbrCallMedia } from '@api/services/cloudbr-call.service';
 import { processDeskQueue } from '@api/services/desk.service';
 import { processBulkCampaignQueue } from '@api/routes/manager-saas.router';
 import { eventManager, waMonitor } from '@api/server.module';
@@ -154,6 +155,7 @@ async function bootstrap() {
   }
 
   eventManager.init(server);
+  initCloudbrCallMedia(server);
 
   const sentryConfig = configService.get<SentryConfig>('SENTRY');
   if (sentryConfig.DSN) {

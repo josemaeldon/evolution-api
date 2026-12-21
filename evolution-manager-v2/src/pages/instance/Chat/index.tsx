@@ -25,6 +25,7 @@ import { connectSocket, disconnectSocket } from "@/services/websocket/socket";
 import { Chat as ChatType } from "@/types/evolution.types";
 
 import { Messages } from "./messages";
+import { useCloudbrCalls } from "./calls";
 
 const formatJid = (remoteJid: string): string => remoteJid.split("@")[0];
 const toPickerDate = (date: string) => (date ? `${date.slice(8, 10)}/${date.slice(5, 7)}/${date.slice(0, 4)}` : "");
@@ -140,6 +141,7 @@ function Chat() {
   }, [chats, realtimeChats, contacts]);
 
   const { instanceId, remoteJid } = useParams<{ instanceId: string; remoteJid: string }>();
+  const calling = useCloudbrCalls(instance?.name, remoteJid);
   const navigate = useNavigate();
   activeChatRef.current = remoteJid;
 
@@ -558,6 +560,7 @@ function Chat() {
         </div>
       </aside>
 
+      {calling.panel}
       <main className="chat-conversation-panel flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {remoteJid ? (
           <>
@@ -574,8 +577,9 @@ function Chat() {
                 labels: activeContact?.labels.map((label) => label.name).join(", ") || "",
               }}
               headerNameOverride={remoteJid.endsWith("@g.us") ? allChats.find((chat) => chat.remoteJid === remoteJid)?.pushName : selectedContact?.pushName}
-              headerActions={
-                remoteJid.endsWith("@g.us") ? (
+              headerActions={<>
+                {calling.controls}
+                {remoteJid.endsWith("@g.us") ? (
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button type="button" size="icon" variant="ghost" aria-label="Ações do grupo">
@@ -607,8 +611,8 @@ function Chat() {
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
-                )
-              }
+                )}
+              </>}
               textareaRef={textareaRef}
               handleTextareaChange={handleTextareaChange}
               textareaHeight={textareaHeight}

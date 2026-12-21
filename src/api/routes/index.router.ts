@@ -6,6 +6,7 @@ import { ChatbotRouter } from '@api/integrations/chatbot/chatbot.router';
 import { EventRouter } from '@api/integrations/event/event.router';
 import { getLocalStorageFilePath } from '@api/integrations/storage/s3/libs/minio.server';
 import { StorageRouter } from '@api/integrations/storage/storage.router';
+import { cloudbrCallRouter } from '@api/routes/cloudbr-call.router';
 import { managerSaasRouter } from '@api/routes/manager-saas.router';
 import { prismaRepository, waMonitor } from '@api/server.module';
 import { configService, Database, Facebook, Websocket } from '@config/env.config';
@@ -253,6 +254,7 @@ router
   .use('/pix', new PixRouter(prismaRepository, authGuard['apikey']).router)
   .use('/forms', new ChatFormRouter().router)
   .use('/portal', new PortalRouter().router)
+  .use('/cloudbr-calls', cloudbrCallRouter)
   .use('/call', new CallRouter(...guards).router)
   .use('/chat', new ChatRouter(...guards).router)
   .use('/automations', new AutomationRouter().router)

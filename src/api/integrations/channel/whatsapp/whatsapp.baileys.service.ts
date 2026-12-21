@@ -1,3 +1,4 @@
+import { attachCloudbrCalls, loadCallRuntime } from '@api/services/cloudbr-call.service';
 import { getCollectionsDto } from '@api/dto/business.dto';
 import { OfferCallDto } from '@api/dto/call.dto';
 import {
@@ -816,7 +817,17 @@ export class BaileysStartupService extends ChannelStartupService {
 
     this.endSession = false;
 
-    this.client = makeWASocket(socketConfig);
+    // Existing Wavoip, call rejection and the patched legacy socket keep their behavior.
+    const callRuntime = !this.localSettings.wavoipToken && !this.localSettings.rejectCall
+      ? await loadCallRuntime(this.instance.name)?.catch(() => {
+          this.logger.warn('CloudBR calling runtime unavailable; using legacy Baileys');
+          return null;
+        }) : null;
+    this.client = callRuntime ? callRuntime.baileys.default(socketConfig) as WASocket : makeWASocket(socketConfig);
+    if (callRuntime) {
+      try { attachCloudbrCalls(this.instance.name, this.client, callRuntime.voip); }
+      catch { this.logger.warn('CloudBR call manager could not start'); }
+    }
 
     if (this.localSettings.wavoipToken && this.localSettings.wavoipToken.length > 0) {
       useVoiceCallsBaileys(this.localSettings.wavoipToken, this.client, this.connectionStatus.state as any, true);
