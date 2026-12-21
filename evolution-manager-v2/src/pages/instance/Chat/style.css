@@ -68,3 +68,69 @@
   .chat-composer { padding-top: 0.25rem; }
   .chat-composer-tools button { min-height: 32px; }
 }
+
+/* Use paired chat-specific colors instead of the theme's bright brand green.
+   Keep all message text and controls readable against their actual surface. */
+.chat-bubble {
+  --chat-bubble-bg: #f1f4f3;
+  --chat-bubble-text: #202b27;
+  --chat-bubble-secondary: #46554f;
+  --chat-bubble-surface: #ffffff;
+  --chat-bubble-hover: #e0e7e4;
+  --chat-bubble-border: #697b72;
+  background-color: var(--chat-bubble-bg);
+  color: var(--chat-bubble-text);
+}
+.chat-bubble--outgoing {
+  --chat-bubble-bg: #dcf5e8;
+  --chat-bubble-text: #153c2d;
+  --chat-bubble-secondary: #315a49;
+  --chat-bubble-surface: #f1fcf5;
+  --chat-bubble-hover: #bfe9d2;
+  --chat-bubble-border: #527b67;
+}
+.dark .chat-bubble {
+  --chat-bubble-bg: #262a29;
+  --chat-bubble-text: #f4f7f5;
+  --chat-bubble-secondary: #c5d0ca;
+  --chat-bubble-surface: #343b38;
+  --chat-bubble-hover: #46524c;
+  --chat-bubble-border: #92a69c;
+}
+.dark .chat-bubble--outgoing {
+  --chat-bubble-bg: #124638;
+  --chat-bubble-text: #f1fff9;
+  --chat-bubble-secondary: #c6e9d9;
+  --chat-bubble-surface: #205747;
+  --chat-bubble-hover: #276551;
+  --chat-bubble-border: #87c6ae;
+}
+.chat-bubble .chat-bubble-body {
+  color: var(--chat-bubble-text);
+}
+.chat-bubble .chat-bubble-secondary {
+  color: var(--chat-bubble-secondary);
+}
+.chat-bubble :is(.chat-bubble-card, .chat-bubble-quote, .chat-bubble-action) {
+  background-color: var(--chat-bubble-surface);
+  color: var(--chat-bubble-text);
+  border-color: var(--chat-bubble-border);
+}
+.chat-bubble .chat-bubble-action {
+  display: flex;
+  min-height: 40px;
+  align-items: center;
+  justify-content: center;
+  overflow-wrap: anywhere;
+}
+.chat-bubble :is(button.chat-bubble-action, a.chat-bubble-action, button.chat-bubble-quote):hover {
+  background-color: var(--chat-bubble-hover);
+}
+.chat-bubble :is(button.chat-bubble-action, a.chat-bubble-action, button.chat-bubble-quote, textarea.chat-bubble-card):focus-visible {
+  outline: 2px solid var(--chat-bubble-border);
+  outline-offset: 2px;
+}
+.chat-interactive-content {
+  min-width: min(14rem, 100%);
+  max-width: min(24rem, 100%);
+}

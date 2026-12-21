@@ -246,7 +246,7 @@ const WhatsAppFormattedText = ({ text, className = "" }: { text: string; classNa
         quoteLines.push(lines[index].replace(/^\s*>\s?/, ""));
         index += 1;
       }
-      blocks.push(<blockquote key={`quote-${index}`} className="border-l-2 border-current/40 pl-3 opacity-90">{quoteLines.map((quoteLine, lineIndex) => <div key={lineIndex}>{renderWhatsAppInline(quoteLine, `quote-${index}-${lineIndex}`)}</div>)}</blockquote>);
+      blocks.push(<blockquote key={`quote-${index}`} className="border-l-2 border-current pl-3">{quoteLines.map((quoteLine, lineIndex) => <div key={lineIndex}>{renderWhatsAppInline(quoteLine, `quote-${index}-${lineIndex}`)}</div>)}</blockquote>);
       continue;
     }
 
@@ -376,14 +376,14 @@ const ChatMetaAiMessage = ({ richResponse }: { richResponse: Record<string, any>
       {content.suggestions.length > 0 && (
         <div className="flex flex-wrap gap-2" aria-label="Sugestões da Meta AI">
           {content.suggestions.map((suggestion) => (
-            <span key={suggestion} className="rounded-full border bg-background/70 px-3 py-1 text-xs text-muted-foreground">
+            <span key={suggestion} className="chat-bubble-card rounded-full border px-3 py-1 text-xs">
               {suggestion}
             </span>
           ))}
         </div>
       )}
       {!content.text && content.images.length === 0 && content.suggestions.length === 0 && (
-        <span className="text-sm text-muted-foreground">Resposta da Meta AI indisponível</span>
+        <span className="text-sm chat-bubble-secondary">Resposta da Meta AI indisponível</span>
       )}
     </div>
   );
@@ -505,11 +505,11 @@ const QuotedContent = ({ message, onJump }: { message: Message; onJump: (message
   const targetId = quotedMessageId(message);
   const content = <WhatsAppFormattedText text={preview} className="line-clamp-2" />;
   return targetId ? (
-    <button type="button" onClick={() => onJump(targetId)} aria-label="Ir para a mensagem mencionada" className="mb-2 block w-full max-w-full overflow-hidden rounded border-l-2 border-current bg-black/10 px-2 py-1 text-left text-xs opacity-80 hover:opacity-100">
+    <button type="button" onClick={() => onJump(targetId)} aria-label="Ir para a mensagem mencionada" className="mb-2 block w-full max-w-full overflow-hidden chat-bubble-quote rounded border-l-2 px-2 py-1 text-left text-xs">
       {content}
     </button>
   ) : (
-    <div className="mb-2 max-w-full overflow-hidden rounded border-l-2 border-current bg-black/10 px-2 py-1 text-xs opacity-80">{content}</div>
+    <div className="mb-2 max-w-full overflow-hidden chat-bubble-quote rounded border-l-2 px-2 py-1 text-xs">{content}</div>
   );
 };
 
@@ -549,18 +549,18 @@ const MessageContent = ({ message, instanceName, token }: { message: Message; in
       const hasCoordinates = typeof latitude === "number" && Number.isFinite(latitude) && typeof longitude === "number" && Number.isFinite(longitude);
 
       return (
-        <div className="max-w-xs rounded-lg bg-muted p-3">
+        <div className="chat-bubble-card max-w-xs rounded-lg border p-3">
           <div className="mb-2 flex items-center gap-2 font-medium">
             <span aria-hidden="true">📍</span> Localização
           </div>
           {location?.name && <p className="text-sm font-medium">{location.name}</p>}
-          {location?.address && <p className="text-xs text-muted-foreground">{location.address}</p>}
+          {location?.address && <p className="text-xs chat-bubble-secondary">{location.address}</p>}
           {hasCoordinates && (
             <a
               href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${latitude},${longitude}`)}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="mt-2 inline-block text-sm text-primary hover:underline">
+              className="mt-2 inline-block text-sm font-medium underline underline-offset-2">
               Abrir no mapa
             </a>
           )}
@@ -637,19 +637,19 @@ const MessageContent = ({ message, instanceName, token }: { message: Message; in
       return <ChatMetaAiMessage richResponse={message.message.richResponseMessage} />;
 
     case "secretEncryptedMessage":
-      return <span className="text-sm text-muted-foreground">Mensagem editada (conteúdo indisponível)</span>;
+      return <span className="text-sm chat-bubble-secondary">Mensagem editada (conteúdo indisponível)</span>;
 
     case "albumMessage": {
       const images = Number(message.message?.albumMessage?.expectedImageCount) || 0;
       const videos = Number(message.message?.albumMessage?.expectedVideoCount) || 0;
       const parts = [images && `${images} foto${images === 1 ? "" : "s"}`, videos && `${videos} vídeo${videos === 1 ? "" : "s"}`].filter(Boolean);
-      return <span className="text-sm text-muted-foreground">Álbum com {parts.join(" e ") || "mídias"} · Aguardando mídias</span>;
+      return <span className="text-sm chat-bubble-secondary">Álbum com {parts.join(" e ") || "mídias"} · Aguardando mídias</span>;
     }
 
     default:
       // Fallback for unknown message types
       return (
-        <div className="text-xs text-muted-foreground bg-muted p-2 rounded max-w-xs">
+        <div className="chat-bubble-card text-xs border p-2 rounded max-w-xs">
           <details>
             <summary>Unknown message type: {messageType}</summary>
             <pre className="mt-2 whitespace-pre-wrap break-all text-xs">{JSON.stringify(message.message, null, 2)}</pre>
@@ -689,7 +689,7 @@ const DeferredMessageContent = ({ message, instanceName, token }: { message: Mes
   if (!isMedia) return <MessageContent message={message} instanceName={instanceName} token={token} />;
   return (
     <div ref={containerRef} className={visible ? undefined : "min-h-20 min-w-32"}>
-      {visible ? <MessageContent message={message} instanceName={instanceName} token={token} /> : <span className="text-xs text-muted-foreground">{messagePreview(message)}</span>}
+      {visible ? <MessageContent message={message} instanceName={instanceName} token={token} /> : <span className="text-xs chat-bubble-secondary">{messagePreview(message)}</span>}
     </div>
   );
 };
@@ -1640,12 +1640,12 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
           {messageActions(message)}
           <div className="min-w-0">
             {message.managerSenderName && <div className="mb-1 px-1 text-right text-xs font-semibold text-primary">{message.managerSenderName}:</div>}
-            <div className="rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground">
+            <div className="chat-bubble chat-bubble--outgoing rounded-lg px-3 py-2 text-sm">
               {isGroupChat && (
                 <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 text-xs">
                   <span className="min-w-0 break-words font-semibold">{displayName}</span>
-                  {senderPhone && <span className="whitespace-nowrap opacity-80">+{senderPhone}</span>}
-                  {username && senderName && <span className="w-full opacity-80">@{username.replace(/^@/, "")}</span>}
+                  {senderPhone && <span className="whitespace-nowrap chat-bubble-secondary">+{senderPhone}</span>}
+                  {username && senderName && <span className="w-full chat-bubble-secondary">@{username.replace(/^@/, "")}</span>}
                 </div>
               )}
               <QuotedContent message={message} onJump={jumpToQuotedMessage} />
@@ -1672,12 +1672,12 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
         <div className="chat-message-row flex min-w-0 max-w-[85%] items-start gap-1">
           {isGroup && <GroupSenderAvatar jid={senderJid} name={senderName || ""} src={senderPicture} instanceName={instance?.name} />}
           <div className="min-w-0">
-            <div className="rounded-lg border bg-muted px-3 py-2 text-sm text-foreground">
+            <div className="chat-bubble rounded-lg px-3 py-2 text-sm">
               {isGroup && (
                 <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 text-xs">
                   <span className="min-w-0 break-words font-semibold" style={{ color: getSenderColor(senderKey) }}>{displayName}</span>
-                  {senderPhone && <span className="whitespace-nowrap text-muted-foreground">+{senderPhone}</span>}
-                  {username && senderName && <span className="w-full text-muted-foreground">@{username.replace(/^@/, "")}</span>}
+                  {senderPhone && <span className="whitespace-nowrap chat-bubble-secondary">+{senderPhone}</span>}
+                  {username && senderName && <span className="w-full chat-bubble-secondary">@{username.replace(/^@/, "")}</span>}
                 </div>
               )}
               <QuotedContent message={message} onJump={jumpToQuotedMessage} />

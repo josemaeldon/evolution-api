@@ -48,8 +48,8 @@ export function ChatInteractiveMessage({ message }: { message: Message }) {
     (message.messageType.startsWith("pollCreationMessage") ? content : null);
   if (poll) return <div className="space-y-2">
     <p className="font-medium">{poll.name || "Enquete"}</p>
-    {asArray(poll.options).map((option: any, index: number) => <div key={index} className="rounded-md border px-3 py-2 text-sm">{option.optionName || option.name || `Opção ${index + 1}`}</div>)}
-    <p className="text-xs opacity-70">{poll.selectableOptionsCount > 1 ? `Até ${poll.selectableOptionsCount} escolhas` : "Uma escolha"}</p>
+    {asArray(poll.options).map((option: any, index: number) => <div key={index} className="chat-bubble-card rounded-md border px-3 py-2 text-sm">{option.optionName || option.name || `Opção ${index + 1}`}</div>)}
+    <p className="text-xs chat-bubble-secondary">{poll.selectableOptionsCount > 1 ? `Até ${poll.selectableOptionsCount} escolhas` : "Uma escolha"}</p>
   </div>;
   if (content.pollUpdateMessage || message.messageType === "pollUpdateMessage") {
     const selected = (content.pollUpdateMessage || content).vote?.selectedOptions;
@@ -61,9 +61,9 @@ export function ChatInteractiveMessage({ message }: { message: Message }) {
     <p className="font-medium">{list.title || "Lista"}</p>
     {list.description && <p className="whitespace-pre-wrap">{list.description}</p>}
     {asArray(list.sections).map((section: any, index: number) => <div key={index} className="space-y-1">
-      {section.title && <p className="text-xs font-semibold opacity-75">{section.title}</p>}
-      {asArray(section.rows).map((row: any, rowIndex: number) => <div key={row.rowId || rowIndex} className="rounded-md border px-3 py-2">
-        <p>{row.title}</p>{row.description && <p className="text-xs opacity-70">{row.description}</p>}
+      {section.title && <p className="text-xs font-semibold chat-bubble-secondary">{section.title}</p>}
+      {asArray(section.rows).map((row: any, rowIndex: number) => <div key={row.rowId || rowIndex} className="chat-bubble-card rounded-md border px-3 py-2">
+        <p>{row.title}</p>{row.description && <p className="text-xs chat-bubble-secondary">{row.description}</p>}
       </div>)}
     </div>)}
   </div>;
@@ -73,8 +73,8 @@ export function ChatInteractiveMessage({ message }: { message: Message }) {
   const buttons = interactive?.nativeFlowMessage?.buttons || buttonsMessage?.buttons;
   if (interactive || buttons) {
     const body = interactive?.body?.text || buttonsMessage?.contentText || buttonsMessage?.text || "Mensagem interativa";
-    return <div className="min-w-56 max-w-sm space-y-2">
-      <p className="whitespace-pre-wrap">{body}</p>
+    return <div className="chat-interactive-content space-y-2">
+      <p className="chat-bubble-body whitespace-pre-wrap">{body}</p>
       {asArray(buttons).map((button: any, index: number) => {
         const params = parse(button.buttonParamsJson);
         const label = params.display_text || button.buttonText?.displayText || button.displayText || `Opção ${index + 1}`;
@@ -86,7 +86,7 @@ export function ChatInteractiveMessage({ message }: { message: Message }) {
         if (button.name === "payment_info") {
           const payment = asArray(params.payment_settings).find((setting: any) => setting.type === "pix_static_code")?.pix_static_code;
           const amount = params.total_amount?.value;
-          return <div key={index} className="rounded-md border px-3 py-2 text-sm">
+          return <div key={index} className="chat-bubble-card rounded-md border px-3 py-2 text-sm">
             <p className="font-medium">Pagamento Pix</p>
             {payment?.merchant_name && <p>{payment.merchant_name}</p>}
             {typeof amount === "number" && amount > 0 && <p>{(amount / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</p>}
@@ -94,13 +94,13 @@ export function ChatInteractiveMessage({ message }: { message: Message }) {
           </div>;
         }
         return <div key={index} className="space-y-1">
-          {copyCode && copyError === index && <textarea readOnly aria-label="Código para copiar" value={copyCode} onFocus={(event) => event.target.select()} className="h-20 w-full resize-none rounded-md border bg-background p-2 text-xs break-all" />}
-          {copyCode ? <button type="button" className="w-full rounded-md border px-3 py-2 text-center text-sm font-medium hover:bg-muted" onClick={async () => {
+          {copyCode && copyError === index && <textarea readOnly aria-label="Código para copiar" value={copyCode} onFocus={(event) => event.target.select()} className="chat-bubble-card h-20 w-full resize-none rounded-md border p-2 text-xs break-all" />}
+          {copyCode ? <button type="button" className="chat-bubble-action w-full rounded-md border px-3 py-2 text-center text-sm font-semibold" onClick={async () => {
             try { await navigator.clipboard.writeText(copyCode); setCopied(index); setCopyError(null); } catch { setCopied(null); setCopyError(index); }
           }}>{copied === index ? "Código copiado" : dynamicPix ? "Copiar código Pix" : label}</button>
-            : url ? <a className="block rounded-md border px-3 py-2 text-center text-sm font-medium hover:bg-muted" href={url} target="_blank" rel="noopener noreferrer">{label}</a>
-              : <div className="rounded-md border px-3 py-2 text-center text-sm opacity-80">{label}</div>}
-          {dynamicPix && url && <a className="block rounded-md border px-3 py-2 text-center text-sm font-medium hover:bg-muted" href={url} target="_blank" rel="noopener noreferrer">Abrir e Pagar</a>}
+            : url ? <a className="chat-bubble-action w-full rounded-md border px-3 py-2 text-center text-sm font-semibold" href={url} target="_blank" rel="noopener noreferrer">{label}</a>
+              : <div className="chat-bubble-action rounded-md border px-3 py-2 text-center text-sm font-semibold">{label}</div>}
+          {dynamicPix && url && <a className="chat-bubble-action w-full rounded-md border px-3 py-2 text-center text-sm font-semibold" href={url} target="_blank" rel="noopener noreferrer">Abrir e Pagar</a>}
           {copyCode && copyError === index && <p role="status" className="text-xs">Não foi possível copiar automaticamente. Selecione o código acima e copie manualmente.</p>}
         </div>;
       })}
