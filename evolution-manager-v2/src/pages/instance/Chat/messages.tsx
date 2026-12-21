@@ -1763,7 +1763,7 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
           <div className="flex min-w-0 items-center gap-2">
             {onBack && <Button type="button" variant="ghost" size="icon" className="chat-back-button h-10 w-10 shrink-0" onClick={onBack} aria-label={t("chat.back")}><ArrowLeft className="h-5 w-5" /></Button>}
             <Avatar className="h-10 w-10 shrink-0">
-              <ProfileAvatarImage jid={remoteJid} alt={headerName} />
+              <ProfileAvatarImage jid={remoteJid} alt={headerName || "Foto do contato"} />
               <AvatarFallback className="bg-muted text-muted-foreground">
                 <User className="h-5 w-5" />
               </AvatarFallback>

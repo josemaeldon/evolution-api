@@ -148,7 +148,7 @@ test('raw WhatsApp signal is visible immediately, reconciles with actual ringing
   const service=await import('data:text/javascript;base64,'+Buffer.from(stripTypeScriptTypes(source)).toString('base64'));
   const manager=new EventEmitter();manager.ringing=new Map();manager.destroy=()=>{};
   const sock={ev:new EventEmitter(),ws:new EventEmitter()};
-  const call=new EventEmitter();call.status='connecting';call.hangup=()=>{};
+  const call=new EventEmitter();call.status='connecting';let hangups=0;call.hangup=()=>{hangups++;};
   let accepts=0;const diagnostics=[];
   service.attachCloudbrCalls('raw-test',sock,{createCallManager:()=>manager,CallStatus:{Connecting:'connecting',Ended:'ended'}},msg=>diagnostics.push(msg));
   sock.ev.emit('connection.update',{connection:'open'});
@@ -173,6 +173,14 @@ test('raw WhatsApp signal is visible immediately, reconciles with actual ringing
   assert.ok(diagnostics.includes('incoming signal: waiting for VoIP offer'));
   assert.ok(diagnostics.includes('incoming ready: VoIP offer reconciled'));
   assert.equal(service.endCloudbrCall('raw-test','a',first.id),true);
+  // The HTTP fallback after a socket ends the call must not produce 409 or another hangup.
+  assert.equal(service.endCloudbrCall('raw-test','a',first.id),true);
+  assert.equal(hangups,1);
+  assert.deepEqual(service.cloudbrCallJids('raw-test',first.id),[]);
+  assert.ok(service.cloudbrCallJids('raw-test',first.id,true).length);
+  assert.equal(service.endCloudbrCall('raw-test','b',first.id),false);
+  assert.equal(service.endCloudbrCall('another-instance','a',first.id),false);
+  assert.match(read('src/api/routes/cloudbr-call.router.ts'),/cloudbrCallJids\(req.params.instanceName,req.params.id,true\)/);
   // Late replay cannot resurrect an ended call.
   sock.ws.emit('CB:call',packet);
   assert.equal(service.cloudbrCallStatus('raw-test','a').calls.length,0);

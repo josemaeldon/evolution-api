@@ -59,6 +59,8 @@ function finish(c: Entry, failed = false) {
   const timer = setTimeout(() => calls.delete(c.id), 10 * 60_000); timer.unref();
 }
 function stop(c: Entry, failed = false) {
+  // A socket hangup and its disconnect/HTTP fallback can occur together.
+  if (terminal(c)) return;
   const call = c.call; const offer = c.offer;
   finish(c, failed);
   if (call) void Promise.resolve(call.hangup()).catch(() => undefined);
@@ -215,11 +217,12 @@ export async function acceptCloudbrCall(instance: string, actor: string, id: str
 }
 export function endCloudbrCall(instance: string, actor: string, id: string) {
   const c = calls.get(id);
-  if (!c || c.instance !== instance || terminal(c) || !canAccessCall(c.owner, actor)) return false;
-  stop(c); return true;
+  if (!c || c.instance !== instance || !canAccessCall(c.owner, actor)) return false;
+  if (!terminal(c)) stop(c);
+  return true;
 }
-export function cloudbrCallJids(instance: string, id: string) {
-  const c = calls.get(id); return c?.instance === instance && !terminal(c) ? c.aliases || [c.jid] : [];
+export function cloudbrCallJids(instance: string, id: string, includeTerminal = false) {
+  const c = calls.get(id); return c?.instance === instance && (includeTerminal || !terminal(c)) ? c.aliases || [c.jid] : [];
 }
 
 // Live media is transient, bounded and attached only to the single-use claim token.

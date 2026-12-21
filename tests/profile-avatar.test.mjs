@@ -88,6 +88,7 @@ test('all chat and contact avatars use the authenticated image route instead of 
   assert.match(component, /fetchProfilePictureImage/);
   assert.match(component, /URL\.revokeObjectURL/);
   assert.match(component, /retry: false/);
+  assert.match(read('evolution-manager-v2/src/pages/instance/Chat/messages.tsx'),/alt=\{headerName \|\| "Foto do contato"\}/);
   for (const page of ['Chat/index.tsx', 'Chat/messages.tsx', 'Contacts/index.tsx']) {
     const source = read('evolution-manager-v2/src/pages/instance/' + page);
     assert.match(source, /ProfileAvatarImage/);

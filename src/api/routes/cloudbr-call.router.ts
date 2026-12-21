@@ -79,7 +79,9 @@ cloudbrCallRouter.post('/:instanceName/:id/accept',async(req,res)=>{
   catch{return res.status(409).json({error:'Não foi possível atender a ligação'});}
 });
 cloudbrCallRouter.post('/:instanceName/:id/end',async(req,res)=>{
-  const jids=cloudbrCallJids(req.params.instanceName,req.params.id);
+  // Retained terminal calls still undergo the same instance and assignment checks.
+  // A repeated hangup from the same authorized actor is a successful no-op.
+  const jids=cloudbrCallJids(req.params.instanceName,req.params.id,true);
   if(!jids.length||!await access(req,jids,req.params.instanceName,true)||!endCloudbrCall(req.params.instanceName,actor(req),req.params.id))
     return res.status(409).json({error:'Chamada indisponível'});
   return res.sendStatus(204);
