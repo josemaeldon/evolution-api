@@ -130,6 +130,7 @@ model Instance {
   DeskTicket DeskTicket[]
   DeskTask DeskTask[]
   DeskMessageMark DeskMessageMark[]
+  ManagerConversationEntry ManagerConversationEntry[]
 
   @@index([companyId])
 }
@@ -1201,4 +1202,29 @@ model AutomationRevision {
   definition Json @db.JsonB
   createdAt DateTime @default(now())
   @@index([flowId, createdAt])
+}
+
+
+model ManagerConversationEntry {
+  id String @id @default(cuid())
+  instanceId String
+  instance Instance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+  remoteJid String @db.VarChar(100)
+  aliases String[] @default([])
+  kind String @db.VarChar(20)
+  ownerKey String? @db.VarChar(128)
+  callId String?
+  body String? @db.Text
+  direction String? @db.VarChar(20)
+  video Boolean?
+  callStatus String? @db.VarChar(32)
+  acceptedAt DateTime?
+  activeAt DateTime?
+  endedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([instanceId, callId])
+  @@index([instanceId, remoteJid, createdAt])
+  @@index([instanceId, ownerKey, createdAt])
+  @@index([aliases], type: Gin)
 }

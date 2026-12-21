@@ -33,7 +33,7 @@ export function incomingCallJids(offer: { callerPn?: unknown; caller?: unknown; 
 // Read only signaling metadata. Never store raw encrypted call nodes or media.
 export type IncomingSignal = { id: string; caller?: string; callerPn?: string; from?: string; isVideo?: boolean; isGroup?: boolean };
 type SignalNode = { tag?: string; attrs?: Record<string, string>; content?: unknown };
-export function rawCallSignal(node: SignalNode): { kind: 'offer' | 'end'; offer: IncomingSignal } | null {
+export function rawCallSignal(node: SignalNode): { kind: 'offer' | 'end'; offer: IncomingSignal; endStatus?: string } | null {
   if (node?.tag !== 'call' || node.attrs?.offline || !Array.isArray(node.content)) return null;
   const child = (node.content as SignalNode[]).find(n => ['offer', 'terminate', 'reject', 'accept', 'timeout'].includes(n?.tag || ''));
   const attrs = child?.attrs;
@@ -42,6 +42,6 @@ export function rawCallSignal(node: SignalNode): { kind: 'offer' | 'end'; offer:
     callerPn: attrs.caller_pn, from: node.attrs?.from || attrs.from,
     isGroup: attrs.type === 'group' || !!attrs['group-jid'] || !!node.attrs?.from?.endsWith('@g.us'),
     isVideo: Array.isArray(child.content) && child.content.some(n => n?.tag === 'video') };
-  if (child.tag !== 'offer') return { kind: 'end', offer };
+  if (child.tag !== 'offer') return { kind: 'end', offer, endStatus: child.tag };
   return incomingCallJids(offer).length ? { kind: 'offer', offer } : null;
 }

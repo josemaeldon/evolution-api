@@ -1,3 +1,4 @@
+import { writeCallHistory } from '@api/services/conversation-history.service';
 import { GroupMetadataGate } from '@api/services/group-metadata-gate';
 import { attachCloudbrCalls, cloudbrSocketRuntime, loadCallRuntime, registerCloudbrSocketRuntime } from '@api/services/cloudbr-call.service';
 import { diagnosticRelayAttributes, nativeButtonParameters, nativeFlowEnvelope, nativeFlowPayload, nativeInteractiveRelayNodes } from '@api/services/cloudbr-interactive.logic';
@@ -829,7 +830,7 @@ export class BaileysStartupService extends ChannelStartupService {
     this.client = callRuntime ? callRuntime.baileys.default(socketConfig) as WASocket : makeWASocket(socketConfig);
     if (callRuntime) {
       registerCloudbrSocketRuntime(this.client, callRuntime.baileys);
-      try { attachCloudbrCalls(this.instance.name, this.client, callRuntime.voip, message => this.logger.warn(`[CloudBR Call] ${message}`)); }
+      try { attachCloudbrCalls(this.instance.name, this.client, callRuntime.voip, message => this.logger.warn(`[CloudBR Call] ${message}`), writeCallHistory); }
       catch { this.logger.warn('CloudBR call manager could not start'); }
     }
 

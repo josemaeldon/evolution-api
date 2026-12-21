@@ -1,0 +1,9 @@
+# Conversation timeline
+
+The manager chat shows one persistent row per CloudBR call (direction, voice/video, outcome, timestamps and duration when media became active). The row is updated as signaling progresses. Incoming and outgoing calls are recorded from deployment onward; older in-memory calls cannot be reconstructed. An explicit local rejection is distinguished from missed/unanswered calls. Provider rejection is recorded when an explicit rejection signal/reason is available. No audio/video content is persisted.
+
+The sticky-note button opens a separate private composer. Notes are stored only in ManagerConversationEntry, not Message, and are excluded from WhatsApp sends, message hooks, exports and automation. The owner comes from the authenticated SaaS user ID; legacy global administrators use the hash of the global API key as their identity. Sharing that credential means sharing the same identity, so individual SaaS accounts are required for privacy between operators. Instance-only API keys cannot access these endpoints. No note text or raw API key is logged by the history writer.
+
+Authenticated GET /chat/conversationHistory/:instanceName accepts remoteJid and an optional before cursor; it returns up to 100 authorized entries and nextCursor. POST /chat/conversationNote/:instanceName accepts remoteJid and body (1–10000 characters). Reads are private/no-store; only the creator sees notes, while calls are visible to authorized instance users. The open chat polls history every five seconds and loads older pages on request.
+
+Deploy the additive 20261221020000_conversation_timeline migration for PostgreSQL or PgBouncer and rebuild the manager/backend. No VoIP, Pix or native button wire format changes. Test real incoming voice/video, accept/reject, outgoing calls, and two independent user sessions after deployment. Call persistence is asynchronous and a database failure is logged without interrupting the live call.

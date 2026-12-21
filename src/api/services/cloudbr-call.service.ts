@@ -36,20 +36,36 @@ export function loadCallRuntime(instance: string) {
 }
 
 type State = 'incoming' | 'offering' | 'ringing' | 'connecting' | 'active' | 'ended' | 'failed';
+export type CallHistorySnapshot = {
+  id: string; instanceName: string; jid: string; aliases: string[]; direction: 'incoming' | 'outgoing';
+  video: boolean; status: string; createdAt: number; acceptedAt?: number; activeAt?: number; endedAt?: number;
+};
+type HistoryWriter = (snapshot: CallHistorySnapshot) => Promise<void>;
 type Entry = {
   id: string; instance: string; jid: string; video: boolean; state: State; owner: string | null;
   direction: 'incoming' | 'outgoing'; createdAt: number; endedAt?: number; activeAt?: number;
   aliases?: string[]; callerName?: string; remoteId?: string; offer?: any; signalOnly?: boolean; rejectSignal?: () => Promise<unknown>; call?: any; token?: string; tokenExpires?: number;
+  acceptedAt?: number; declined?: boolean; history?: HistoryWriter; historyTail?: Promise<void>; historyError?: () => void;
   socket?: Socket; dispose?: () => void; timer?: NodeJS.Timeout;
 };
-type Engine = { manager: any; voip: any; ready: boolean; reconcile: () => void; detach: () => void };
+type Engine = { history?: HistoryWriter; historyError?: () => void; manager: any; voip: any; ready: boolean; reconcile: () => void; detach: () => void };
 const engines = new Map<string, Engine>();
 const calls = new Map<string, Entry>();
 const terminal = (c: Entry) => c.state === 'ended' || c.state === 'failed';
 const view = (c: Entry) => ({ id: c.id, instanceName: c.instance, jid: c.jid, callerName: c.callerName, video: c.video, direction: c.direction, state: c.state,
   answerable: c.state === 'incoming' && !!c.offer, createdAt: c.createdAt, activeAt: c.activeAt, endedAt: c.endedAt });
 const activeCalls = (instance: string) => [...calls.values()].filter(c => c.instance === instance && !terminal(c));
-function notify(c: Entry) { c.socket?.emit('state', view(c)); }
+function persistHistory(c: Entry) {
+  if (!c.history) return;
+  const status = c.declined ? 'declined' : c.state === 'failed' ? 'failed' :
+    c.state === 'ended' ? (c.acceptedAt ? 'ended' : c.direction === 'incoming' ? 'missed' : 'unanswered') :
+    c.acceptedAt ? 'accepted' : c.state === 'incoming' ? 'ringing' : c.state;
+  const snapshot: CallHistorySnapshot = { id: c.id, instanceName: c.instance, jid: c.jid,
+    aliases: [...new Set([c.jid, ...(c.aliases || [])])], direction: c.direction, video: c.video,
+    status, createdAt: c.createdAt, acceptedAt: c.acceptedAt, activeAt: c.activeAt, endedAt: c.endedAt };
+  c.historyTail = (c.historyTail || Promise.resolve()).then(() => c.history!(snapshot)).catch(() => { c.historyError?.(); });
+}
+function notify(c: Entry) { persistHistory(c); c.socket?.emit('state', view(c)); }
 function finish(c: Entry, failed = false) {
   if (terminal(c)) return;
   c.state = failed ? 'failed' : 'ended'; c.endedAt = Date.now(); c.token = undefined;
@@ -70,12 +86,12 @@ function stop(c: Entry, failed = false) {
 function timeout(c: Entry, ms: number) {
   clearTimeout(c.timer); c.timer = setTimeout(() => stop(c, true), ms); c.timer.unref();
 }
-export function attachCloudbrCalls(instance: string, socket: any, voip: any, diagnostic: (message: string) => void = () => undefined) {
+export function attachCloudbrCalls(instance: string, socket: any, voip: any, diagnostic: (message: string) => void = () => undefined, history?: HistoryWriter) {
   const previous = engines.get(instance);
   if (previous) { previous.detach(); void Promise.resolve(previous.manager.destroy()).catch(() => undefined); activeCalls(instance).forEach(c => finish(c)); }
   const manager = voip.createCallManager(socket);
   let lastError = 0;
-  const engine: Engine = { manager, voip, ready: false, reconcile: () => undefined, detach: () => undefined };
+  const engine: Engine = { history, historyError: () => { try { diagnostic('call history persistence failed'); } catch {} }, manager, voip, ready: false, reconcile: () => undefined, detach: () => undefined };
   engines.set(instance, engine);
   const current = () => engines.get(instance) === engine;
   const report = (message: string) => { try { diagnostic(message); } catch { /* diagnostics must not break signaling */ } };
@@ -92,6 +108,7 @@ export function attachCloudbrCalls(instance: string, socket: any, voip: any, dia
         existing.aliases = [...new Set([...aliases, ...(existing.aliases || [])])];
         existing.jid = aliases[0]; existing.video = !!offer.isVideo;
         if (typeof offer.name === 'string') existing.callerName = offer.name.slice(0, 100);
+        persistHistory(existing);
         report('incoming ready: VoIP offer reconciled');
       }
       return;
@@ -99,9 +116,9 @@ export function attachCloudbrCalls(instance: string, socket: any, voip: any, dia
     if (activeCalls(instance).length >= 8) { report('incoming ignored: pending limit'); return; }
     const c: Entry = { id: randomUUID(), instance, jid: aliases[0], aliases, callerName: typeof offer.name === 'string' ? offer.name.slice(0, 100) : undefined,
       video: !!offer.isVideo, direction: 'incoming', state: 'incoming', owner: null, createdAt: Date.now(), remoteId: offer.id,
-      offer: native ? offer : undefined, signalOnly: !native };
+      offer: native ? offer : undefined, signalOnly: !native, history, historyError: engine.historyError };
     if (!native && typeof socket.rejectCall === 'function') c.rejectSignal = () => socket.rejectCall(offer.id, offer.from || offer.caller);
-    calls.set(c.id, c);
+    calls.set(c.id, c); persistHistory(c);
     c.timer = setTimeout(() => finish(c), 60_000); c.timer.unref();
     report(native ? 'incoming ready: VoIP offer' : 'incoming signal: waiting for VoIP offer');
   };
@@ -110,23 +127,29 @@ export function attachCloudbrCalls(instance: string, socket: any, voip: any, dia
     if (!current() || !manager.ringing?.values) return;
     for (const offer of manager.ringing.values()) register(offer, true);
   };
-  const endOffer = (id: string) => {
+  const endOffer = (id: string, status?: string) => {
     const entry = lookup(id);
-    if (entry && !terminal(entry) && entry.state === 'incoming') finish(entry);
+    if (!entry) return;
+    // Preserve explicit rejection even if the provider's end event arrived first.
+    if (status === 'reject' && !entry.acceptedAt) {
+      entry.declined = true;
+      persistHistory(entry);
+    }
+    if (!terminal(entry) && entry.state === 'incoming') finish(entry);
   };
   const raw = (packet: any) => {
     if (!current()) return;
     const signal = rawCallSignal(packet);
     if (!signal) return;
     if (signal.kind === 'offer') { register(signal.offer, false); engine.reconcile(); }
-    else endOffer(signal.offer.id);
+    else endOffer(signal.offer.id, signal.endStatus);
   };
   const nativeEvents = (events: any[]) => {
     if (!current() || !Array.isArray(events)) return;
     for (const event of events) {
       if (event.offline) continue;
       if (event.status === 'offer') register(event, false);
-      else if (['terminate', 'reject', 'accept', 'timeout'].includes(event.status)) endOffer(event.id);
+      else if (['terminate', 'reject', 'accept', 'timeout'].includes(event.status)) endOffer(event.id, event.status);
     }
     engine.reconcile();
   };
@@ -181,10 +204,16 @@ function engineFor(instance: string) {
 function bind(c: Entry, call: any, engine: Engine) {
   if (terminal(c)) { void Promise.resolve(call.hangup()).catch(() => undefined); return; }
   c.call = call; c.offer = undefined;
+  if (!c.remoteId && typeof call.id === 'string') c.remoteId = call.id;
   const state = () => {
+    if (terminal(c)) return;
     const status = call.status;
-    if (status === engine.voip.CallStatus.Ended) { finish(c, call.state?.endReason?.by === 'media'); return; }
-    if (status === engine.voip.CallStatus.Active) { c.state = 'active'; c.activeAt ||= Date.now(); if (c.socket) clearTimeout(c.timer); }
+    if (status === engine.voip.CallStatus.Ended) {
+      const reason = call.state?.endReason;
+      if (!c.acceptedAt && [reason, reason?.reason, reason?.type, reason?.code].some(value => typeof value === 'string' && /^(reject(ed)?|declin(e|ed))$/i.test(value))) c.declined = true;
+      finish(c, reason?.by === 'media'); return;
+    }
+    if (status === engine.voip.CallStatus.Active) { c.state = 'active'; c.activeAt ||= Date.now(); c.acceptedAt ||= c.activeAt; if (c.socket) clearTimeout(c.timer); }
     else if (status === engine.voip.CallStatus.Ringing) c.state = 'ringing';
     else if (status === engine.voip.CallStatus.Connecting) c.state = 'connecting';
     else c.state = 'offering';
@@ -197,8 +226,8 @@ export async function placeCloudbrCall(instance: string, actor: string, jid: str
   if ([...calls.values()].some(c => c.instance === instance && c.direction === 'outgoing' && Date.now() - c.createdAt < 3000)) throw new Error('Aguarde antes de discar novamente');
   if (!isDirectCallJid(jid)) throw new Error('Contato inválido');
   if (activeCalls(instance).some(c => c.owner !== null)) throw new Error('Já existe uma chamada em atendimento nesta instância');
-  const c: Entry = { id: randomUUID(), instance, jid, video, direction: 'outgoing', state: 'offering', owner: actor, createdAt: Date.now() };
-  calls.set(c.id,c); timeout(c, 60_000);
+  const c: Entry = { id: randomUUID(), instance, jid, video, direction: 'outgoing', state: 'offering', owner: actor, createdAt: Date.now(), history: engine.history, historyError: engine.historyError };
+  calls.set(c.id,c); persistHistory(c); timeout(c, 60_000);
   try { bind(c, await engine.manager.place(jid,{video,fps:CALL_FPS}), engine); if (terminal(c)) throw new Error('Chamada encerrada'); return reserve(c,actor); }
   catch (error) { stop(c,true); throw error; }
 }
@@ -212,13 +241,13 @@ export async function acceptCloudbrCall(instance: string, actor: string, id: str
   catch (error) { if (!terminal(c)) { c.owner = null; c.state = 'incoming'; } throw error; }
   if (terminal(c)) throw new Error('Chamada encerrada');
   timeout(c,60_000);
-  try { bind(c,await c.offer.accept({video:c.video,fps:CALL_FPS}),engine); if (terminal(c)) throw new Error('Chamada encerrada'); return reserve(c,actor); }
+  try { const accepted = await c.offer.accept({video:c.video,fps:CALL_FPS}); if (!terminal(c)) c.acceptedAt ||= Date.now(); bind(c,accepted,engine); if (terminal(c)) throw new Error('Chamada encerrada'); return reserve(c,actor); }
   catch (error) { stop(c,true); throw error; }
 }
 export function endCloudbrCall(instance: string, actor: string, id: string) {
   const c = calls.get(id);
   if (!c || c.instance !== instance || !canAccessCall(c.owner, actor)) return false;
-  if (!terminal(c)) stop(c);
+  if (!terminal(c)) { if (c.direction === 'incoming' && c.state === 'incoming') c.declined = true; stop(c); }
   return true;
 }
 export function cloudbrCallJids(instance: string, id: string, includeTerminal = false) {

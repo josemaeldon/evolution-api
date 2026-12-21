@@ -42,6 +42,7 @@ import { connectSocket, disconnectSocket } from "@/services/websocket/socket";
 import { MediaOptions, validateChatAttachment } from "../EmbedChatMessage/InputMessage/media-options";
 import { SelectedMedia } from "../EmbedChatMessage/InputMessage/selected-media";
 import { useChatPresence } from "./use-chat-presence";
+import { type ConversationEntry, PrivateNoteComposer, TimelineEntry, useConversationTimeline } from "./conversation-timeline";
 
 type MessagesProps = {
   onBack?: () => void;
@@ -727,6 +728,10 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
   const { instance } = useInstance();
   const { data: managerAccount } = useManagerAccount();
   const { remoteJid } = useParams<{ remoteJid: string }>();
+  const companyMode = localStorage.getItem("managerSaas") === "company";
+  const timelineScope = companyMode ? (managerAccount?.id ? `${managerAccount.companyId}|${managerAccount.id}` : "") :
+    (getToken(TOKEN_ID.TOKEN) ? `global|${getToken(TOKEN_ID.API_URL)}` : "");
+  const timeline = useConversationTimeline(timelineScope, instance?.name || "", remoteJid || "");
   const isGroupChat = Boolean(remoteJid?.endsWith("@g.us"));
   const { data: groupParticipants = [] } = useQuery({
     queryKey: ["groupParticipants", instance?.name, remoteJid],
@@ -1430,6 +1435,26 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
     return grouped;
   }, [visibleMessages, t, locale]);
 
+  const timelineGroups = useMemo(() => {
+    type Item = { date: Date; message: Message; entry?: never } | { date: Date; entry: ConversationEntry; message?: never };
+    const items: Item[] = groupedMessages.flatMap((group) => group.messages.map((message) => ({ date: getMessageTimestamp(message), message })));
+    const firstMessage = items[0]?.date.getTime();
+    const entries = new Map((timeline.data?.pages || []).flatMap((page) => page.records).map((entry) => [entry.id, entry]));
+    if (timelineScope) for (const entry of entries.values()) {
+      const date = new Date(entry.createdAt);
+      if (hasOlder && firstMessage !== undefined && date.getTime() < firstMessage) continue;
+      items.push({ date, entry });
+    }
+    items.sort((a, b) => a.date.getTime() - b.date.getTime());
+    const groups: { day: string; date: string; items: Item[] }[] = [];
+    for (const item of items) {
+      const day = item.date.toDateString();
+      if (groups[groups.length - 1]?.day !== day) groups.push({ day, date: formatDateSeparator(item.date, t, locale), items: [] });
+      groups[groups.length - 1].items.push(item);
+    }
+    return groups;
+  }, [groupedMessages, timeline.data, timelineScope, hasOlder, t, locale]);
+
   useLayoutEffect(() => {
     const container = scrollContainerRef.current;
     if (!container || !messages) return;
@@ -1443,7 +1468,7 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
       initialScrollDoneRef.current = true;
     }
     if (container.scrollHeight <= container.clientHeight + 100 && hasOlder && !loadingOlder) loadOlder();
-  }, [allMessages, messages, scrollToBottom, hasOlder, loadingOlder, loadOlder, olderPages.length]);
+  }, [allMessages, messages, scrollToBottom, hasOlder, loadingOlder, loadOlder, olderPages.length, timeline.data]);
 
   useEffect(() => {
     if (contactTyping && nearBottomRef.current) scrollToBottom();
@@ -1782,10 +1807,13 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
               Carregar mensagens anteriores
             </button>
           )}
-          {groupedMessages.map((group, groupIndex) => (
-            <div key={groupIndex}>
+          {timeline.hasNextPage && !timeline.isFetchingNextPage && <button type="button" className="py-2 text-center text-xs text-primary hover:underline" onClick={() => void timeline.fetchNextPage()}>Carregar registros anteriores de chamadas e anotações</button>}
+          {timeline.isError && <button type="button" className="py-2 text-center text-xs text-muted-foreground" onClick={() => void timeline.refetch()}>Não foi possível carregar chamadas e anotações. Tentar novamente.</button>}
+          {timelineGroups.map((group) => (
+            <div key={group.day}>
               <DateSeparator date={group.date} />
-              {group.messages.map((message) => (message.key.fromMe ? renderBubbleRight(message) : renderBubbleLeft(message)))}
+              {group.items.map((item) => item.entry ? <TimelineEntry key={item.entry.id} entry={item.entry} locale={locale} /> :
+                (item.message.key.fromMe ? renderBubbleRight(item.message) : renderBubbleLeft(item.message)))}
             </div>
           ))}
           {contactTyping && (
@@ -1836,6 +1864,7 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
             <div className="chat-composer-row flex min-w-0 items-center gap-1 px-2 py-1.5">
               {!recordingActive && <div className="chat-composer-tools flex min-w-0 shrink-0 items-center gap-1 flex-wrap">
               <div className="flex flex-shrink-0 items-center">{instance && <MediaOptions instance={instance} setSelectedMedia={setSelectedMedia} />}</div>
+              <PrivateNoteComposer key={`${timelineScope}|${instance?.name}|${remoteJid}`} scope={timelineScope} instance={instance?.name || ""} jid={remoteJid || ""} />
               {!recordingActive && <ChatEmojiPicker label="Inserir emoji" onSelect={insertEmoji} disabled={isSending} />}
               {!recordingActive && instance?.name && (
                 <ChatQuickMessages

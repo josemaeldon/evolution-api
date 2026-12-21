@@ -1,3 +1,6 @@
+import { authGuard } from '@api/guards/auth.guard';
+import { getManagerPrincipal, globalManagerKey } from '@api/services/manager-saas.service';
+import { conversationActor, conversationWhere, normalizeNote } from '@api/services/conversation-history.logic';
 import { RouterBroker } from '@api/abstract/abstract.router';
 import {
   ArchiveChatDto,
@@ -52,10 +55,47 @@ import { RequestHandler, Router } from 'express';
 
 import { HttpStatus } from './index.router';
 
+const timelineSelect = { id: true, kind: true, body: true, direction: true, video: true, callStatus: true,
+  acceptedAt: true, activeAt: true, endedAt: true, createdAt: true } as const;
+
 export class ChatRouter extends RouterBroker {
   constructor(...guards: RequestHandler[]) {
     super();
     this.router
+      .get(this.routerPath('conversationHistory'), authGuard.apikey, async (req, res) => {
+        const actor = conversationActor(getManagerPrincipal(req)?.userId, globalManagerKey(req) ? req.get('apikey') : undefined);
+        const jid = normalizeAvatarJid(req.query.remoteJid);
+        if (!actor || !jid) return res.status(HttpStatus.BAD_REQUEST).json({ error: 'Conversa inválida' });
+        const instance = await prismaRepository.instance.findUnique({ where: { name: req.params.instanceName }, select: { id: true } });
+        if (!instance) return res.status(HttpStatus.NOT_FOUND).json({ error: 'Instância não encontrada' });
+        const where = conversationWhere(instance.id, jid, actor);
+        const cursor = req.query.before;
+        if (cursor !== undefined && (typeof cursor !== 'string' || cursor.length > 100)) return res.status(HttpStatus.BAD_REQUEST).json({ error: 'Cursor inválido' });
+        const previous = typeof cursor === 'string' ? await prismaRepository.managerConversationEntry.findFirst({
+          where: { ...where, id: cursor }, select: { id: true, createdAt: true },
+        }) : null;
+        if (cursor && !previous) return res.status(HttpStatus.BAD_REQUEST).json({ error: 'Cursor inválido' });
+        const records = await prismaRepository.managerConversationEntry.findMany({
+          where: { ...where, ...(previous ? { OR: [{ createdAt: { lt: previous.createdAt } }, { createdAt: previous.createdAt, id: { lt: previous.id } }] } : {}) },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 101, select: timelineSelect,
+        });
+        res.set('Cache-Control', 'private, no-store');
+        return res.json({ records: records.slice(0, 100), nextCursor: records.length > 100 ? records[99].id : null });
+      })
+      .post(this.routerPath('conversationNote'), authGuard.apikey, async (req, res) => {
+        const actor = conversationActor(getManagerPrincipal(req)?.userId, globalManagerKey(req) ? req.get('apikey') : undefined);
+        const jid = normalizeAvatarJid(req.body?.remoteJid);
+        const body = normalizeNote(req.body?.body);
+        if (!actor || !jid || !body) return res.status(HttpStatus.BAD_REQUEST).json({ error: 'Informe uma anotação de até 10.000 caracteres' });
+        const instance = await prismaRepository.instance.findUnique({ where: { name: req.params.instanceName }, select: { id: true } });
+        if (!instance) return res.status(HttpStatus.NOT_FOUND).json({ error: 'Instância não encontrada' });
+        const record = await prismaRepository.managerConversationEntry.create({
+          data: { instanceId: instance.id, remoteJid: jid, kind: 'note', ownerKey: actor, body },
+          select: timelineSelect,
+        });
+        res.set('Cache-Control', 'private, no-store');
+        return res.status(HttpStatus.CREATED).json(record);
+      })
       .get(this.routerPath('quickMessages'), ...guards, async (req, res) => {
         const instance = await prismaRepository.instance.findUnique({
           where: { name: req.params.instanceName },
