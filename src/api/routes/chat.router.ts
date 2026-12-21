@@ -22,6 +22,7 @@ import {
 import { InstanceDto } from '@api/dto/instance.dto';
 import { Query } from '@api/repository/repository.service';
 import { chatController, prismaRepository } from '@api/server.module';
+import { enforceDeskAssignment } from '@api/services/desk.service';
 import { managerSender, recordManagerSender, runIdempotentSend } from '@api/services/manager-message.service';
 import { Contact, Message, MessageUpdate } from '@prisma/client';
 import {
@@ -176,7 +177,7 @@ export class ChatRouter extends RouterBroker {
 
         return res.status(HttpStatus.CREATED).json(response);
       })
-      .post(this.routerPath('forwardMessage'), ...guards, async (req, res) => {
+      .post(this.routerPath('forwardMessage'), ...guards, enforceDeskAssignment, async (req, res) => {
         const response = await runIdempotentSend(req, async () => {
           const sender = await managerSender(req);
           const sent = await this.dataValidate<ForwardMessageDto>({

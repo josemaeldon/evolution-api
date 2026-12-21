@@ -27,6 +27,8 @@ import {
   resolveCompanyStorageTarget,
 } from '@api/services/manager-storage.service';
 import { Prisma } from '@prisma/client';
+import { deskRouter } from './desk.router';
+import { validDeskDate } from '@api/services/desk.logic';
 import { scrypt as scryptCallback } from 'crypto';
 import { Router } from 'express';
 import { promisify } from 'util';
@@ -216,6 +218,8 @@ router.use(async (req, res, next) => {
   setManagerPrincipal(req, principal);
   next();
 });
+
+router.use('/instance/:instanceId/desk', deskRouter);
 
 router.get('/socket-ticket', async (req, res) => {
   const principal = getManagerPrincipal(req);
@@ -919,6 +923,7 @@ router.get('/instance/:instanceId/campaigns', async (req, res) => {
       message: true,
       mediaFileName: true,
       intervalSeconds: true,
+      nextSendAt: true,
       createdAt: true,
       Recipients: { select: { status: true } },
     },
@@ -957,6 +962,8 @@ router.post('/instance/:instanceId/campaigns', async (req, res) => {
   const birthdayDate = birthdaySelected ? parseCalendarDate(req.body?.birthdayDate) : null;
   const randomCount = Number(req.body?.randomCount || 0);
   const intervalSeconds = Number(req.body?.intervalSeconds ?? 30);
+  const scheduled = req.body?.scheduledAt == null ? null : validDeskDate(req.body.scheduledAt);
+  if (req.body?.scheduledAt != null && !scheduled) return res.status(400).json(fail('Data de agendamento inválida'));
   const image = req.body?.image;
   const imageProvided = image !== undefined && image !== null;
   const mediaData = image?.data === undefined ? null : String(image.data);
@@ -1053,6 +1060,7 @@ router.post('/instance/:instanceId/campaigns', async (req, res) => {
           mediaFileName,
           status: 'queued',
           intervalSeconds,
+          nextSendAt: scheduled,
           Recipients: { create: groupJids.map((remoteJid) => ({ remoteJid })) },
         },
         include: { _count: { select: { Recipients: true } } },
@@ -1128,6 +1136,7 @@ router.post('/instance/:instanceId/campaigns', async (req, res) => {
       mediaFileName,
       status: 'queued',
       intervalSeconds,
+      nextSendAt: scheduled,
       Recipients: { create: contacts.map(({ remoteJid }) => ({ remoteJid })) },
     },
     include: { _count: { select: { Recipients: true } } },
@@ -1145,6 +1154,25 @@ router.patch('/instance/:instanceId/campaigns/:campaignId', async (req, res) => 
     data: { status },
   });
   return campaign.count ? res.json({ success: true }) : res.status(404).json(fail('Campanha não encontrada'));
+});
+
+router.post('/instance/:instanceId/campaigns/:campaignId/retry-failed', async (req, res) => {
+  const instance = await managedInstance(req, res);
+  if (!instance) return;
+  if (req.body?.confirmed !== true) return res.status(400).json(fail('Confirme que verificou as falhas e o risco de duplicidade'));
+  const count = await prismaRepository.$transaction(async tx => {
+    const campaign = await tx.bulkCampaign.updateMany({
+      where: { id: req.params.campaignId, instanceId: instance.id, status: 'completed', Recipients: { some: { status: 'failed' }, none: { status: 'sending' } } },
+      data: { status: 'queued', nextSendAt: new Date() },
+    });
+    if (!campaign.count) return 0;
+    return (await tx.bulkCampaignRecipient.updateMany({
+      where: { campaignId: req.params.campaignId, status: 'failed' },
+      data: { status: 'queued', error: null },
+    })).count;
+  });
+  if (!count) return res.status(409).json(fail('Nenhuma falha disponível para reprocessar'));
+  return res.json({ count });
 });
 
 router.delete('/instance/:instanceId/campaigns/:campaignId', async (req, res) => {
@@ -1173,13 +1201,18 @@ export async function processBulkCampaignQueue() {
   try {
     await prismaRepository.bulkCampaignRecipient.updateMany({
       where: { status: 'sending', updatedAt: { lt: new Date(Date.now() - 10 * 60_000) } },
-      data: { status: 'queued' },
+      data: { status: 'review', error: 'Envio interrompido; confirme a entrega antes de reenviar' },
+    });
+    await prismaRepository.bulkCampaign.updateMany({
+      where: { status: 'processing', Recipients: { none: { status: { in: ['queued', 'sending'] } } } },
+      data: { status: 'completed' },
     });
     const recipient = await prismaRepository.bulkCampaignRecipient.findFirst({
       where: {
         status: 'queued',
         Campaign: {
           status: { in: ['queued', 'processing'] },
+          Recipients: { none: { status: 'sending' } },
           OR: [{ nextSendAt: null }, { nextSendAt: { lte: new Date() } }],
         },
       },
@@ -1187,12 +1220,22 @@ export async function processBulkCampaignQueue() {
       orderBy: { createdAt: 'asc' },
     });
     if (!recipient) return;
-    const claimed = await prismaRepository.bulkCampaignRecipient.updateMany({
-      where: { id: recipient.id, status: 'queued' },
-      data: { status: 'sending' },
+    const claimed = await prismaRepository.$transaction(async tx => {
+      const reservation = await tx.bulkCampaign.updateMany({
+        where: {
+          id: recipient.campaignId, status: { in: ['queued', 'processing'] },
+          OR: [{ nextSendAt: null }, { nextSendAt: { lte: new Date() } }],
+          Recipients: { none: { status: 'sending' } },
+        },
+        data: { status: 'processing', nextSendAt: new Date(Date.now() + recipient.Campaign.intervalSeconds * 1000) },
+      });
+      if (!reservation.count) return false;
+      const result = await tx.bulkCampaignRecipient.updateMany({
+        where: { id: recipient.id, status: 'queued' }, data: { status: 'sending' },
+      });
+      return Boolean(result.count);
     });
-    if (!claimed.count) return;
-    await prismaRepository.bulkCampaign.update({ where: { id: recipient.campaignId }, data: { status: 'processing' } });
+    if (!claimed) return;
     try {
       if (recipient.Campaign.targetType === 'groups') {
         if (!recipient.remoteJid.endsWith('@g.us')) throw new Error('Destinatário não é um grupo');

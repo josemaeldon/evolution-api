@@ -11,7 +11,7 @@ import { saasApi } from "@/lib/queries/saas";
 
 type Label = { id: string; name: string; color: string };
 type Group = { id: string; subject: string; size: number };
-type Campaign = { id: string; targetType: "contacts" | "groups"; status: string; message: string; mediaFileName?: string | null; intervalSeconds: number; createdAt: string; counts: Record<string, number> };
+type Campaign = { id: string; targetType: "contacts" | "groups"; status: string; message: string; mediaFileName?: string | null; intervalSeconds: number; createdAt: string; nextSendAt?: string | null; counts: Record<string, number> };
 type Organization = { labels: Label[] };
 
 const statusLabel: Record<string, string> = { queued: "Na fila", processing: "Em andamento", paused: "Pausada", completed: "Concluída" };
@@ -39,6 +39,8 @@ export default function BulkMessaging() {
   const [imagePreview, setImagePreview] = useState("");
   const [draggingImage, setDraggingImage] = useState(false);
   const [intervalSeconds, setIntervalSeconds] = useState(20);
+  const [scheduledAt, setScheduledAt] = useState("");
+  const [creating, setCreating] = useState(false);
   const messageRef = useRef<HTMLTextAreaElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const [selectedLabels, setSelectedLabels] = useState<string[]>([]);
@@ -82,7 +84,8 @@ export default function BulkMessaging() {
     queryClient.invalidateQueries({ queryKey: ["contactOrganization", instance?.id] });
   };
   const createCampaign = async () => {
-    if (!instance || (!message.trim() && !image) || !confirmedConsent) return;
+    if (!instance || (!message.trim() && !image) || !confirmedConsent || creating) return;
+    setCreating(true);
     try {
       const imageData = image
         ? await new Promise<string>((resolve, reject) => {
@@ -101,11 +104,13 @@ export default function BulkMessaging() {
         targetType: mode === "groupChats" ? "groups" : "contacts",
         randomCount: mode === "random" ? Number(randomCount) : 0,
         intervalSeconds,
+        ...(scheduledAt ? { scheduledAt: new Date(scheduledAt).toISOString() } : {}),
         confirmedConsent: true,
       });
       setMessage("");
       setImage(null);
       setIntervalSeconds(20);
+      setScheduledAt("");
       setConfirmedConsent(false);
       setSelectedLabels([]);
       setSelectedGroups([]);
@@ -115,7 +120,7 @@ export default function BulkMessaging() {
       toast.success("Campanha adicionada à fila");
     } catch (error: any) {
       toast.error(error?.response?.data?.error || "Não foi possível criar a campanha");
-    }
+    } finally { setCreating(false); }
   };
   const chooseImage = (file?: File) => {
     if (!file) return;
@@ -204,6 +209,7 @@ export default function BulkMessaging() {
           </select>
           <p className="mt-1 text-xs text-muted-foreground">Intervalo fixo de 20 a 60 segundos, em passos de 10 segundos.</p>
         </div>
+        <label className="block max-w-xs text-sm">Início programado (opcional)<Input type="datetime-local" value={scheduledAt} onChange={e=>setScheduledAt(e.target.value)} /></label>
         {mode === "labels" ? (
           <div className="flex flex-wrap gap-3">
             {(organization.data?.labels || []).map((label) => (
@@ -346,7 +352,7 @@ export default function BulkMessaging() {
         <Button
           onClick={createCampaign}
           disabled={
-            (!message.trim() && !image) ||
+            creating || (!message.trim() && !image) ||
             !confirmedConsent ||
             (mode === "labels" ? !selectedLabels.length : mode === "random" ? !Number(randomCount) || Number(randomCount) > 500 : mode === "groupChats" ? !selectedTargetGroups.length : !selectedGroups.length)
           }>
@@ -372,10 +378,13 @@ export default function BulkMessaging() {
                       {campaign.intervalSeconds < 60 ? `${campaign.intervalSeconds}s` : `${campaign.intervalSeconds / 60} min`}
                     </span>
                   </div>
+                  {campaign.nextSendAt && campaign.status === "queued" && <p className="text-xs">Próximo envio: {new Date(campaign.nextSendAt).toLocaleString("pt-BR")}</p>}
+                  {!!campaign.counts?.review && <p className="text-xs text-amber-600">{campaign.counts.review} envios interrompidos — verificar entrega manualmente</p>}
                   {campaign.mediaFileName && <p className="mt-1 text-xs text-muted-foreground">Inclui imagem: {campaign.mediaFileName}</p>}
                   <p className="mt-1 whitespace-pre-wrap break-words text-sm text-muted-foreground">{campaign.message}</p>
                   <time className="text-xs text-muted-foreground">{new Date(campaign.createdAt).toLocaleString("pt-BR")}</time>
                 </div>
+                {campaign.status === "completed" && !!campaign.counts?.failed && <Button size="sm" variant="outline" onClick={async()=>{if(!instance||!window.confirm("Verificou que as mensagens com falha não chegaram? Reprocessar pode duplicar mensagens em casos de confirmação incerta."))return;try{await saasApi.post(`/saas/instance/${instance.id}/campaigns/${campaign.id}/retry-failed`,{confirmed:true});invalidate();}catch(e:any){toast.error(e?.response?.data?.error || "Não foi possível reprocessar");}}}>Reprocessar falhas</Button>}
                 {canToggle && (
                   <Button type="button" variant="outline" size="sm" onClick={() => setCampaignStatus(campaign.id, campaign.status === "paused" ? "queued" : "paused")}>
                     {campaign.status === "paused" ? <Play className="mr-1.5 h-4 w-4" /> : <Pause className="mr-1.5 h-4 w-4" />}

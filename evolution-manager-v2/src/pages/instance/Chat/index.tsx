@@ -70,6 +70,13 @@ function Chat() {
   const previousServerUnreadRef = useRef(new Map<string, number>());
   const [search, setSearch] = useState("");
   const [kind, setKind] = useState<ChatKind>("contacts");
+  const [showArchived, setShowArchived] = useState(false);
+  const { data: deskPrefs = [] } = useQuery<{remoteJid: string; pinned: boolean; archived: boolean; muted: boolean}[]>({
+    queryKey: ["desk", instance?.id, "preferences"],
+    queryFn: async () => (await saasApi.get(`/saas/instance/${instance?.id}/desk/preferences`)).data,
+    enabled: !!instance?.id, refetchInterval: 15000, retry: false,
+  });
+  const deskPrefsByJid = useMemo(() => new Map(deskPrefs.map(p => [p.remoteJid, p])), [deskPrefs]);
   const [labelFilter, setLabelFilter] = useState("");
   const [contactsOpen, setContactsOpen] = useState(false);
   const [contactSearch, setContactSearch] = useState("");
@@ -417,14 +424,16 @@ function Chat() {
     const filtered = allChats.filter(
       (c) =>
         c.remoteJid !== "0@s.whatsapp.net" &&
+        (!!deskPrefsByJid.get(c.remoteJid)?.archived === showArchived) &&
         (isContacts ? c.remoteJid.includes("@s.whatsapp.net") : c.remoteJid.includes("@g.us")) &&
         (isContacts || !participatingGroupsLoaded || participatingGroupIds.has(c.remoteJid)) &&
         (!labelFilter || contactLabelsByJid.get(c.remoteJid)?.some((label) => label.id === labelFilter)),
     );
+    filtered.sort((a,b) => Number(!!deskPrefsByJid.get(b.remoteJid)?.pinned) - Number(!!deskPrefsByJid.get(a.remoteJid)?.pinned));
     if (!search.trim()) return filtered;
     const q = search.toLowerCase();
     return filtered.filter((c) => (c.pushName && c.pushName.toLowerCase().includes(q)) || c.remoteJid.toLowerCase().includes(q));
-  }, [allChats, kind, search, contactLabelsByJid, labelFilter, participatingGroupsLoaded, participatingGroupIds]);
+  }, [allChats, kind, search, contactLabelsByJid, labelFilter, participatingGroupsLoaded, participatingGroupIds, deskPrefsByJid, showArchived]);
 
   const activeContact = organization?.contacts.find((contact) => contact.remoteJid === remoteJid);
   const activeContactName = activeContact?.customName?.trim() || activeContact?.pushName?.trim() || selectedContact?.pushName || (remoteJid ? formatJid(remoteJid) : "");
@@ -489,6 +498,7 @@ function Chat() {
 
           <div className="flex items-center justify-between">
             <span className="text-xs text-muted-foreground">{t("chat.count", { count: visibleChats.length })}</span>
+            <Button size="sm" variant="ghost" onClick={()=>setShowArchived(x=>!x)}>{showArchived?"Conversas":"Arquivadas"}</Button>
           </div>
         </div>
 
@@ -502,7 +512,7 @@ function Chat() {
           ) : (
             visibleChats.map((chat) => {
               const selected = remoteJid === chat.remoteJid;
-              const name = chat.pushName || formatJid(chat.remoteJid);
+              const name = (deskPrefsByJid.get(chat.remoteJid)?.pinned ? "★ " : "") + (chat.pushName || formatJid(chat.remoteJid));
               const unreadCount = selected ? 0 : (unreadOverrides[chat.remoteJid] ?? chat.unreadCount ?? 0);
 
               return (
@@ -528,6 +538,7 @@ function Chat() {
                         )}
                       </div>
                       <p className="truncate text-sm text-muted-foreground">{formatJid(chat.remoteJid)}</p>
+                      {deskPrefsByJid.get(chat.remoteJid)?.muted && <span className="mt-1 text-xs text-muted-foreground">Silenciada</span>}
                       {chat.finalizedAt && <span className="mt-1 inline-block rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">Finalizada</span>}
                       {contactLabelsByJid.get(chat.remoteJid)?.length ? (
                         <div className="mt-1 flex flex-wrap gap-1">
@@ -586,6 +597,7 @@ function Chat() {
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
+                      <DropdownMenuItem onClick={() => navigate(`/manager/instance/${instanceId}/desk?jid=${encodeURIComponent(remoteJid)}`)}>Gerenciar atendimento</DropdownMenuItem>
                       <DropdownMenuItem onClick={() => openContactForm(selectedContact ? "edit" : "contact", selectedContact || { remoteJid })}>
                         {selectedContact ? "Editar contato" : "Adicionar contato"}
                       </DropdownMenuItem>

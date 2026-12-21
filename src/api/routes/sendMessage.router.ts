@@ -15,6 +15,7 @@ import {
   SendTemplateDto,
   SendTextDto,
 } from '@api/dto/sendMessage.dto';
+import { enforceDeskAssignment } from '@api/services/desk.service';
 import { sendMessageController } from '@api/server.module';
 import {
   managerSender,
@@ -50,7 +51,7 @@ export class MessageRouter extends RouterBroker {
   constructor(...guards: RequestHandler[]) {
     super();
     this.router
-      .post(this.routerPath('sendTemplate'), ...guards, async (req, res) => {
+      .post(this.routerPath('sendTemplate'), ...guards, enforceDeskAssignment, async (req, res) => {
         const response = await this.dataValidate<SendTemplateDto>({
           request: req,
           schema: templateMessageSchema,
@@ -60,7 +61,7 @@ export class MessageRouter extends RouterBroker {
 
         return res.status(HttpStatus.CREATED).json(await recordManagerRequest(req, response));
       })
-      .post(this.routerPath('sendText'), ...guards, async (req, res) => {
+      .post(this.routerPath('sendText'), ...guards, enforceDeskAssignment, async (req, res) => {
         const response = await runIdempotentSend(req, async () => {
           const sender = await managerSender(req);
           const signed = !!sender?.signMessages;
@@ -79,7 +80,7 @@ export class MessageRouter extends RouterBroker {
 
         return res.status(HttpStatus.CREATED).json(response);
       })
-      .post(this.routerPath('sendMedia'), ...guards, upload.single('file'), async (req, res) => {
+      .post(this.routerPath('sendMedia'), ...guards, upload.single('file'), enforceDeskAssignment, async (req, res) => {
         const response = await runIdempotentSend(req, async () => {
           const sender = await managerSender(req);
           const signed = !!sender?.signMessages && ['image', 'video', 'document'].includes(req.body?.mediatype);
@@ -97,7 +98,7 @@ export class MessageRouter extends RouterBroker {
 
         return res.status(HttpStatus.CREATED).json(response);
       })
-      .post(this.routerPath('sendPtv'), ...guards, upload.single('file'), async (req, res) => {
+      .post(this.routerPath('sendPtv'), ...guards, upload.single('file'), enforceDeskAssignment, async (req, res) => {
         const bodyData = req.body;
 
         const response = await this.dataValidate<SendPtvDto>({
@@ -109,7 +110,7 @@ export class MessageRouter extends RouterBroker {
 
         return res.status(HttpStatus.CREATED).json(await recordManagerRequest(req, response));
       })
-      .post(this.routerPath('sendWhatsAppAudio'), ...guards, upload.single('file'), async (req, res) => {
+      .post(this.routerPath('sendWhatsAppAudio'), ...guards, upload.single('file'), enforceDeskAssignment, async (req, res) => {
         const response = await runIdempotentSend(req, async () => {
           const sender = await managerSender(req);
           const sent = await this.dataValidate<SendAudioDto>({
@@ -141,7 +142,7 @@ export class MessageRouter extends RouterBroker {
 
         return res.status(HttpStatus.CREATED).json(response);
       })
-      .post(this.routerPath('sendSticker'), ...guards, upload.single('file'), async (req, res) => {
+      .post(this.routerPath('sendSticker'), ...guards, upload.single('file'), enforceDeskAssignment, async (req, res) => {
         const bodyData = req.body;
 
         const response = await this.dataValidate<SendStickerDto>({
@@ -153,7 +154,7 @@ export class MessageRouter extends RouterBroker {
 
         return res.status(HttpStatus.CREATED).json(await recordManagerRequest(req, response));
       })
-      .post(this.routerPath('sendLocation'), ...guards, async (req, res) => {
+      .post(this.routerPath('sendLocation'), ...guards, enforceDeskAssignment, async (req, res) => {
         const response = await this.dataValidate<SendLocationDto>({
           request: req,
           schema: locationMessageSchema,
@@ -163,7 +164,7 @@ export class MessageRouter extends RouterBroker {
 
         return res.status(HttpStatus.CREATED).json(await recordManagerRequest(req, response));
       })
-      .post(this.routerPath('sendContact'), ...guards, async (req, res) => {
+      .post(this.routerPath('sendContact'), ...guards, enforceDeskAssignment, async (req, res) => {
         const response = await this.dataValidate<SendContactDto>({
           request: req,
           schema: contactMessageSchema,
@@ -183,7 +184,7 @@ export class MessageRouter extends RouterBroker {
 
         return res.status(HttpStatus.CREATED).json(response);
       })
-      .post(this.routerPath('sendPoll'), ...guards, async (req, res) => {
+      .post(this.routerPath('sendPoll'), ...guards, enforceDeskAssignment, async (req, res) => {
         const response = await runIdempotentSend(req, async () => {
           const sent = await this.dataValidate<SendPollDto>({
             request: req,
@@ -196,7 +197,7 @@ export class MessageRouter extends RouterBroker {
 
         return res.status(HttpStatus.CREATED).json(response);
       })
-      .post(this.routerPath('sendFlow'), ...guards, async (req, res) => {
+      .post(this.routerPath('sendFlow'), ...guards, enforceDeskAssignment, async (req, res) => {
         const response = await runIdempotentSend(req, async () => {
           const sent = await this.dataValidate<SendFlowDto>({
             request: req,
@@ -209,7 +210,7 @@ export class MessageRouter extends RouterBroker {
 
         return res.status(HttpStatus.CREATED).json(response);
       })
-      .post(this.routerPath('sendList'), ...guards, async (req, res) => {
+      .post(this.routerPath('sendList'), ...guards, enforceDeskAssignment, async (req, res) => {
         const response = await runIdempotentSend(req, async () => {
           const sent = await this.dataValidate<SendListDto>({
             request: req,
@@ -222,7 +223,7 @@ export class MessageRouter extends RouterBroker {
 
         return res.status(HttpStatus.CREATED).json(response);
       })
-      .post(this.routerPath('sendButtons'), ...guards, async (req, res) => {
+      .post(this.routerPath('sendButtons'), ...guards, enforceDeskAssignment, async (req, res) => {
         const response = await runIdempotentSend(req, async () => {
           const sent = await this.dataValidate<SendButtonsDto>({
             request: req,

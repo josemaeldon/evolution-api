@@ -11,7 +11,7 @@ import { api } from "@/lib/queries/api";
 
 type Period = { start: string; end: string };
 type Day = { day: number; periods: Period[] };
-type Config = { enabled: boolean; timezone: string; schedule: Day[]; message: string; responseMode: "message" | "flow"; flowId: string | null };
+type Config = { enabled: boolean; timezone: string; schedule: Day[]; exceptions: {from: string; to: string; label: string}[]; message: string; responseMode: "message" | "flow"; flowId: string | null };
 type Flow = { id: string; name: string };
 
 const WEEKDAYS = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
@@ -19,6 +19,7 @@ const DEFAULT_CONFIG: Config = {
   enabled: false,
   timezone: "America/Belem",
   schedule: [],
+  exceptions: [],
   message: "Olá! Recebemos sua mensagem fora do nosso horário de atendimento. Responderemos assim que possível.",
   responseMode: "message",
   flowId: null,
@@ -125,6 +126,17 @@ export function OfficeHours() {
           })}
         </div>
 
+        <div className="rounded-lg border p-5 space-y-4">
+          <h2 className="font-semibold">Feriados, férias e exceções</h2>
+          <p className="text-sm text-muted-foreground">Nestes períodos o atendimento é considerado fechado, mesmo que o horário semanal esteja aberto.</p>
+          {config.exceptions.map((entry,index)=><div className="flex flex-wrap gap-2 items-center" key={index}>
+            <Input aria-label="Descrição" placeholder="Ex.: Férias" value={entry.label} onChange={e=>setConfig(c=>({...c,exceptions:c.exceptions.map((x,i)=>i===index?{...x,label:e.target.value}:x)}))}/>
+            <Input aria-label="Início" type="date" value={entry.from} onChange={e=>setConfig(c=>({...c,exceptions:c.exceptions.map((x,i)=>i===index?{...x,from:e.target.value}:x)}))}/>
+            <Input aria-label="Fim" type="date" value={entry.to} onChange={e=>setConfig(c=>({...c,exceptions:c.exceptions.map((x,i)=>i===index?{...x,to:e.target.value}:x)}))}/>
+            <Button variant="ghost" size="icon" aria-label="Remover exceção" onClick={()=>setConfig(c=>({...c,exceptions:c.exceptions.filter((_,i)=>i!==index)}))}><Trash2 className="h-4 w-4"/></Button>
+          </div>)}
+          <Button variant="outline" disabled={config.exceptions.length>=100} onClick={()=>setConfig(c=>({...c,exceptions:[...c.exceptions,{from:"",to:"",label:""}]}))}>Adicionar período de fechamento</Button>
+        </div>
         <div className="rounded-lg border p-5 space-y-4">
           <div>
             <h2 className="font-semibold">Resposta fora do expediente</h2>

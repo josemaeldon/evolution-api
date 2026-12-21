@@ -5,6 +5,7 @@ type ProviderSupport = Record<Provider, boolean>;
 export const FEATURES = {
   dashboard: { api: true, go: true },
   chat: { api: true, go: false },
+  desk: { api: true, go: false },
   automation: { api: true, go: false },
   settings: { api: true, go: true },
   charges: { api: true, go: false },

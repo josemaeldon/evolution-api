@@ -7,6 +7,7 @@ import { InstanceLayout } from "@/layout/InstanceLayout";
 import { MainLayout } from "@/layout/MainLayout";
 
 import Dashboard from "@/pages/Dashboard";
+import { DeskPage } from "@/pages/instance/Desk";
 import { Chat } from "@/pages/instance/Chat";
 import { Automation } from "@/pages/instance/Automation";
 import { Charges } from "@/pages/instance/Charges";
@@ -124,6 +125,10 @@ const router = createBrowserRouter([
         </InstanceLayout>
       </ProtectedRoute>
     ),
+  },
+  {
+    path: "/manager/instance/:instanceId/desk",
+    element: <ProtectedRoute feature="chat"><InstanceLayout><DeskPage /></InstanceLayout></ProtectedRoute>,
   },
   {
     path: "/manager/instance/:instanceId/automation",

@@ -50,6 +50,11 @@ export function Automation() {
   const [definition, setDefinition] = useState<AutomationDefinition>(emptyDefinition);
   const [selectedNodeId, setSelectedNodeId] = useState("");
   const [dirty, setDirty] = useState(false);
+  const [simulate, setSimulate] = useState(false);
+  const [simulationNode, setSimulationNode] = useState("");
+  const [simulationSteps, setSimulationSteps] = useState(0);
+  const [simulationError, setSimulationError] = useState("");
+  const importRef = useRef<HTMLInputElement>(null);
   const [saving, setSaving] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const [settings, setSettings] = useState<AutomationSettings>({ defaultFlowId: null, triggerMode: "off", keyword: null });
@@ -72,6 +77,17 @@ export function Automation() {
     queryFn: async () => (await api.get(`/automations/${instance!.name}/settings`)).data,
     enabled: Boolean(instance?.name),
   });
+  const revisions = useQuery<{id:string;name:string;definition:AutomationDefinition;createdAt:string}[]>({
+    queryKey:["automationRevisions",instance?.name,flowId],
+    queryFn:async()=>(await api.get(`/automations/${instance!.name}/${flowId}/revisions`)).data,
+    enabled:!!instance?.name&&!!flowId,
+  });
+  const sessions = useQuery<{id:string;remoteJid:string;step:number;status:string;updatedAt:string}[]>({
+    queryKey:["automationSessions",instance?.name,flowId],
+    queryFn:async()=>(await api.get(`/automations/${instance!.name}/${flowId}/sessions`)).data,
+    enabled:!!instance?.name&&!!flowId,refetchInterval:30000,
+  });
+  const simNode = definition.nodes.find(n=>n.id===simulationNode);
   const selectedNode = definition.nodes.find((node) => node.id === selectedNodeId);
   const worldWidth = Math.max(WORLD_WIDTH, ...definition.nodes.map((node) => node.x + NODE_WIDTH + 120));
   const worldHeight = Math.max(WORLD_HEIGHT, ...definition.nodes.map((node) => node.y + 300));
@@ -232,6 +248,7 @@ export function Automation() {
         : await api.post<AutomationFlow>(`/automations/${instance.name}`, payload);
       setFlowId(response.data.id);
       setDirty(false);
+      await queryClient.invalidateQueries({ queryKey: ["automationRevisions", instance.name] });
       await queryClient.invalidateQueries({ queryKey: ["automations", instance.name] });
       toast.success("Fluxo salvo.");
     } catch (cause: any) {
@@ -239,6 +256,30 @@ export function Automation() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const exportFlow = () => {
+    const url = URL.createObjectURL(new Blob([JSON.stringify({name,definition},null,2)],{type:"application/json"}));
+    const a=document.createElement("a");a.href=url;a.download="fluxo-automacao.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  };
+  const importFlow = async(file?:File) => {
+    if(!file||!instance?.name)return;
+    if(file.size>512000){toast.error("Arquivo muito grande");return;}
+    if(dirty&&!window.confirm("Descartar as mudanças não salvas?"))return;
+    try {
+      const raw=JSON.parse(await file.text());
+      const {data}=await api.post<{name:string;definition:AutomationDefinition}>(`/automations/${instance.name}/validate-definition`,raw);
+      setFlowId(null);setName(data.name);setDefinition(data.definition);setSelectedNodeId(data.definition.startNodeId);setDirty(true);setSimulate(false);fitToScreen(data.definition.nodes);
+      toast.success("Fluxo importado como rascunho");
+    }catch{toast.error("Não foi possível importar: verifique o JSON e as conexões");}
+    finally{if(importRef.current)importRef.current.value="";}
+  };
+  const startSimulation = () => {setSimulationNode(definition.startNodeId);setSimulationSteps(0);setSimulationError("");setSimulate(true);};
+  const advanceSimulation = (buttonId:string) => {
+    const target=definition.edges.find(e=>e.source===simulationNode&&e.buttonId===buttonId)?.target;
+    if(!target||!definition.nodes.some(n=>n.id===target)){setSimulationError("Botão sem destino válido");return;}
+    if(simulationSteps>=100){setSimulationError("Limite de passos atingido: verifique se há ciclos");return;}
+    setSimulationNode(target);setSimulationSteps(n=>n+1);setSimulationError("");
   };
 
   const saveSettings = async () => {
@@ -281,6 +322,19 @@ export function Automation() {
         <div><h1 className="flex items-center gap-2 text-2xl font-semibold"><Workflow className="h-6 w-6 text-primary" /> Automação</h1><p className="mt-1 text-sm text-muted-foreground">Monte conversas com botões e conecte cada escolha à próxima etapa.</p></div>
         <div className="flex gap-2"><Button type="button" variant="outline" onClick={resetNew}><Plus className="mr-2 h-4 w-4" /> Novo fluxo</Button><Button type="button" disabled={saving} onClick={save}><Save className="mr-2 h-4 w-4" /> {saving ? "Salvando…" : "Salvar fluxo"}</Button></div>
       </div>
+      <section className="rounded-xl border bg-card p-4 space-y-3">
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={exportFlow}>Exportar JSON</Button>
+          <Button variant="outline" onClick={()=>importRef.current?.click()}>Importar JSON</Button>
+          <input type="file" accept=".json,application/json" className="hidden" ref={importRef} onChange={e=>importFlow(e.target.files?.[0])}/>
+          <Button variant="outline" onClick={startSimulation}>Simular fluxo</Button>
+        </div>
+        {simulate&&<div className="rounded border p-3 space-y-2"><div className="flex items-center justify-between gap-2"><strong>Simulação local, sem envio</strong><Button variant="ghost" onClick={()=>setSimulate(false)}>Fechar</Button></div>
+          {simNode?<><p className="font-semibold">{simNode.title}</p><p className="whitespace-pre-wrap">{simNode.body}</p>{simNode.kind==="buttons"?simNode.buttons.map(b=><Button key={b.id} variant="outline" className="mr-2" onClick={()=>advanceSimulation(b.id)}>{b.label}</Button>):<p className="text-sm text-muted-foreground">Fim do fluxo</p>}</>:<p>Etapa inicial inválida.</p>}
+          {simulationError&&<p role="alert" className="text-destructive">{simulationError}</p>}<Button size="sm" variant="outline" onClick={startSimulation}>Reiniciar</Button>
+        </div>}
+        {flowId&&<details><summary className="cursor-pointer font-medium text-sm">Versões salvas e sessões atuais</summary><div className="mt-3 space-y-2">{revisions.data?.map(r=><div key={r.id} className="flex flex-wrap gap-2 items-center justify-between border-b py-2"><span className="text-sm">{r.name} · {new Date(r.createdAt).toLocaleString("pt-BR")}</span><Button size="sm" variant="outline" onClick={()=>{if(dirty&&!window.confirm("Substituir alterações não salvas?"))return;setName(r.name);setDefinition(r.definition);setSelectedNodeId(r.definition.startNodeId);setDirty(true);setSimulate(false);fitToScreen(r.definition.nodes);}}>Restaurar como rascunho</Button></div>)}<p className="text-xs text-muted-foreground">Sessões atuais (até 100; reiniciar um contato substitui a sessão anterior).</p>{sessions.data?.map(session=><div key={session.id} className="text-sm">{session.remoteJid.split("@")[0]} · etapa {session.step+1} · {session.status} · {new Date(session.updatedAt).toLocaleString("pt-BR")}</div>)}</div></details>}
+      </section>
       <section className="grid gap-3 rounded-xl border bg-card p-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] md:items-end" aria-label="Disparo automático">
         <div className="space-y-1"><label htmlFor="automation-default-flow" className="text-sm font-medium">Fluxo padrão</label><select id="automation-default-flow" className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={settings.defaultFlowId || ""} onChange={(event) => setSettings((current) => ({ ...current, defaultFlowId: event.target.value || null }))}><option value="">Selecione um fluxo salvo</option>{flows.map((flow) => <option key={flow.id} value={flow.id}>{flow.name}</option>)}</select></div>
         <div className="space-y-1"><label htmlFor="automation-trigger" className="text-sm font-medium">Quando disparar</label><select id="automation-trigger" className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={settings.triggerMode} onChange={(event) => setSettings((current) => ({ ...current, triggerMode: event.target.value as AutomationSettings["triggerMode"] }))}><option value="off">Somente envio manual no chat</option><option value="new_conversation">Nova conversa</option><option value="keyword">Palavra-chave</option></select></div>

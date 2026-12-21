@@ -9,6 +9,11 @@ export const officeHoursSchema: JSONSchema7 = {
     message: { type: 'string', maxLength: 4000 },
     responseMode: { type: 'string', enum: ['message', 'flow'] },
     flowId: { type: ['string', 'null'], maxLength: 100 },
+    exceptions: {
+      type: 'array', maxItems: 100,
+      items: { type: 'object', additionalProperties: false, required: ['from', 'to', 'label'],
+        properties: { from: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, to: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, label: { type: 'string', maxLength: 100 } } },
+    },
     schedule: {
       type: 'array',
       maxItems: 7,

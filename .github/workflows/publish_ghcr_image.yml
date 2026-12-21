@@ -19,6 +19,14 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Set up Node for regression tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Run service desk and chat contrast regressions
+        run: node --test tests/service-desk.test.mjs tests/chat-message-contrast.test.mjs
+
       - name: Normalize image name
         id: image
         run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"

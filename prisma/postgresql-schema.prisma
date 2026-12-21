@@ -126,6 +126,10 @@ model Instance {
   PixProviderPreference PixProviderPreference?
   ChatForm                ChatForm[]
   ContentPortal            ContentPortal?
+  DeskDepartment DeskDepartment[]
+  DeskTicket DeskTicket[]
+  DeskTask DeskTask[]
+  DeskMessageMark DeskMessageMark[]
 
   @@index([companyId])
 }
@@ -158,6 +162,7 @@ model ManagerUser {
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt
   sessions     ManagerSession[]
+  deskAgent DeskAgent?
 
   @@index([companyId])
 }
@@ -485,6 +490,7 @@ model Setting {
   officeEnabled   Boolean   @default(false) @db.Boolean
   officeTimezone  String    @default("America/Belem") @db.VarChar(100)
   officeSchedule  Json      @default("[]") @db.JsonB
+  officeExceptions Json @default("[]") @db.JsonB
   officeMessage   String    @default("") @db.Text
   officeResponseMode String @default("message") @db.VarChar(20)
   officeFlowId    String?   @db.VarChar(100)
@@ -747,6 +753,7 @@ model AutomationFlow {
   updatedAt  DateTime            @updatedAt @db.Timestamp
   Instance   Instance            @relation(fields: [instanceId], references: [id], onDelete: Cascade)
   sessions   AutomationSession[]
+  revisions AutomationRevision[]
 
   @@index([instanceId, name])
 }
@@ -1090,4 +1097,92 @@ model PixProviderPreference {
   instanceId String @id
   provider String @db.VarChar(20)
   Instance Instance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+}
+
+model DeskDepartment {
+  id String @id @default(cuid())
+  instanceId String
+  instance Instance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+  name String @db.VarChar(100)
+  autoAssign Boolean @default(false)
+  members String[] @default([])
+  createdAt DateTime @default(now())
+  @@unique([instanceId, name])
+}
+model DeskAgent {
+  userId String @id
+  user ManagerUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  availability String @default("away") @db.VarChar(20)
+  updatedAt DateTime @updatedAt
+}
+model DeskTicket {
+  id String @id @default(cuid())
+  instanceId String
+  instance Instance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+  remoteJid String @db.VarChar(100)
+  departmentId String?
+  assigneeId String?
+  status String @default("waiting") @db.VarChar(20)
+  stage String @default("new") @db.VarChar(30)
+  version Int @default(0)
+  openedAt DateTime @default(now())
+  assignedAt DateTime?
+  firstResponseAt DateTime?
+  closedAt DateTime?
+  pinned Boolean @default(false)
+  archived Boolean @default(false)
+  muted Boolean @default(false)
+  satisfaction Int?
+  customFields Json @default("{}")
+  updatedAt DateTime @updatedAt
+  events DeskEvent[]
+  @@unique([instanceId, remoteJid])
+  @@index([instanceId, status, openedAt])
+  @@index([instanceId, assigneeId, status])
+}
+model DeskEvent {
+  id String @id @default(cuid())
+  ticketId String
+  ticket DeskTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  actorId String?
+  kind String @db.VarChar(30)
+  detail Json @default("{}")
+  createdAt DateTime @default(now())
+  @@index([ticketId, createdAt])
+}
+model DeskTask {
+  id String @id @default(cuid())
+  instanceId String
+  instance Instance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+  remoteJid String @db.VarChar(100)
+  creatorId String?
+  kind String @db.VarChar(20)
+  body String @db.Text
+  dueAt DateTime
+  status String @default("pending") @db.VarChar(20)
+  error String? @db.VarChar(500)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([status, dueAt])
+  @@index([instanceId, remoteJid])
+}
+model DeskMessageMark {
+  id String @id @default(cuid())
+  instanceId String
+  instance Instance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+  remoteJid String @db.VarChar(100)
+  keyId String @db.VarChar(100)
+  pinned Boolean @default(false)
+  favorite Boolean @default(false)
+  @@unique([instanceId, remoteJid, keyId])
+}
+
+model AutomationRevision {
+  id String @id @default(cuid())
+  flowId String
+  flow AutomationFlow @relation(fields: [flowId], references: [id], onDelete: Cascade)
+  name String @db.VarChar(120)
+  definition Json @db.JsonB
+  createdAt DateTime @default(now())
+  @@index([flowId, createdAt])
 }

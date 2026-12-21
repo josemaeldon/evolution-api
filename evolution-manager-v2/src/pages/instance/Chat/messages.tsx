@@ -1,4 +1,5 @@
 import "./style.css";
+import { deliveryLabel, mergeDeliveryStatus } from "./message-status";
 import { ArrowLeft, Bold, Braces, Code2, Copy, Forward, Italic, List, ListOrdered, MoreHorizontal, Quote, Reply, Send, Strikethrough, Trash2, Upload, User, X } from "lucide-react";
 import { ReactNode, RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -797,6 +798,7 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
     textareaRef.current.focus();
   }, [focusRequest, isSending, recordingActive, textareaRef]);
   const [realtimeMessages, setRealtimeMessages] = useState<Message[]>([]);
+  const [deliveryStatuses, setDeliveryStatuses] = useState<Record<string, string>>({});
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [forwardSource, setForwardSource] = useState<Message | null>(null);
   const [forwardSearch, setForwardSearch] = useState("");
@@ -1154,14 +1156,14 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
 
   // Combine React Query messages with real-time updates
   const allMessages = useMemo(() => {
-    if (!messages) return realtimeMessages;
+    if (!messages && !realtimeMessages.length) return [];
 
     // Merge messages from React Query with real-time updates
     const messageMap = new Map();
 
     // First add all messages from React Query
     olderPages.flat().forEach((message) => messageMap.set(message.key.id, message));
-    messages.forEach((message) => messageMap.set(message.key.id, message));
+    (messages || []).forEach((message) => messageMap.set(message.key.id, message));
 
     // Then add/update with real-time messages
     realtimeMessages.forEach((message) => {
@@ -1169,6 +1171,7 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
       messageMap.set(message.key.id, {
         ...stored,
         ...message,
+        status: mergeDeliveryStatus(stored?.status, message.status) || message.status || stored?.status,
         pushName: usefulSenderName(message.pushName) || usefulSenderName(stored?.pushName) || message.pushName || stored?.pushName,
         managerSenderId: message.managerSenderId ?? stored?.managerSenderId,
         managerSenderName: message.managerSenderName ?? stored?.managerSenderName,
@@ -1176,8 +1179,8 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
       });
     });
 
-    return Array.from(messageMap.values()).filter((message: Message) => !removedIds.has(message.key.id) && !message.key.deleted && message.status !== "DELETED");
-  }, [messages, olderPages, realtimeMessages, removedIds]);
+    return Array.from(messageMap.values()).map((message: Message) => ({ ...message, status: mergeDeliveryStatus(message.status, deliveryStatuses[message.key.id]) })).filter((message: Message) => !removedIds.has(message.key.id) && !message.key.deleted && message.status !== "DELETED");
+  }, [messages, olderPages, realtimeMessages, removedIds, deliveryStatuses]);
 
   const jumpToQuotedMessage = async (messageId: string) => {
     const findTarget = () => Array.from(document.querySelectorAll<HTMLElement>("[data-message-id]"))
@@ -1293,13 +1296,19 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
       });
     };
 
-    // Function to update message status (simplified - just log for now)
     const updateMessageStatus = (data: any) => {
-      if (!instance) return;
       if (data.instance !== instance.name) return;
-
-      console.log("Received message status update:", data);
-      // TODO: Implement proper message status updates when Message type supports it
+      const updates = Array.isArray(data.data) ? data.data : [data.data];
+      setDeliveryStatuses(previous => {
+        const next = { ...previous };
+        for (const update of updates) {
+          if (!update || (update.remoteJid || update.key?.remoteJid) !== remoteJid) continue;
+          const id = update.keyId || update.key?.id;
+          const status = mergeDeliveryStatus(next[id], update.status);
+          if (id && status) next[id] = status;
+        }
+        return next;
+      });
     };
 
     // Set up event listeners
@@ -1455,6 +1464,7 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
     setForwardSource(null);
     setRemovedIds(new Set());
     setRealtimeMessages([]); // Clear real-time messages when switching chats
+    setDeliveryStatuses({});
     setOlderPages([]);
     loadingOlderRef.current = false;
     restoreScrollRef.current = null;
@@ -1654,6 +1664,7 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
             <ReactionBadges reactions={reactionsByTarget.get(message.key.id)} />
             <span className="mt-0.5 block px-1 text-right text-[11px] text-muted-foreground">
               {formatMessageTime(getMessageTimestamp(message), locale)}
+              {deliveryLabel(message.status) && ` · ${deliveryLabel(message.status)}`}
               {message.status === "EDITED" && " · editada"}
             </span>
           </div>

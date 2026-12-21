@@ -1,0 +1,34 @@
+// Pure policy functions shared by the HTTP layer and worker.
+export type DeskActor = { role: string; userId?: string };
+export type DeskTicketState = { assigneeId: string | null; status: string };
+export function normalizeDeskJid(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const raw = value.trim().toLowerCase();
+  const jid = /^[+\d ().-]+$/.test(raw) ? raw.replace(/\D/g, '') : raw;
+  if (/^\d{5,20}$/.test(jid)) return jid + '@s.whatsapp.net';
+  return /^\d{5,20}@(s\.whatsapp\.net|lid)$/.test(jid) ? jid : null;
+}
+export const deskStages = ['new', 'qualified', 'negotiation', 'won', 'lost'] as const;
+export const deskAvailability = ['available', 'busy', 'away'] as const;
+export function canManageTicket(actor: DeskActor, ticket: DeskTicketState): boolean {
+  return actor.role === 'superadmin' || actor.role === 'admin' ||
+    Boolean(actor.userId && ticket.assigneeId === actor.userId);
+}
+export function canClaimTicket(actor: DeskActor, ticket: DeskTicketState): boolean {
+  return canManageTicket(actor, ticket) || (ticket.status === 'waiting' && !ticket.assigneeId && !!actor.userId);
+}
+export function chooseDeskAgent(users: { id: string; load: number }[]): string | null {
+  return [...users].sort((a, b) => a.load - b.load || a.id.localeCompare(b.id))[0]?.id || null;
+}
+export function validDeskDate(value: unknown, now = Date.now()): Date | null {
+  if (typeof value !== 'string' || !/(Z|[+-]\d\d:\d\d)$/.test(value)) return null;
+  const d = new Date(value);
+  return Number.isFinite(d.getTime()) && d.getTime() > now && d.getTime() < now + 366 * 86400000 ? d : null;
+}
+export function deskMetrics(rows: { openedAt: Date; firstResponseAt: Date | null; closedAt: Date | null }[]) {
+  const average = (values: number[]) => values.length ? Math.round(values.reduce((a, b) => a + b, 0) / values.length) : null;
+  return {
+    firstResponseSeconds: average(rows.flatMap(r => r.firstResponseAt ? [Math.max(0, (r.firstResponseAt.getTime() - r.openedAt.getTime()) / 1000)] : [])),
+    resolutionSeconds: average(rows.flatMap(r => r.closedAt ? [Math.max(0, (r.closedAt.getTime() - r.openedAt.getTime()) / 1000)] : [])),
+  };
+}

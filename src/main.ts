@@ -5,6 +5,7 @@ import '@utils/instrumentSentry';
 import { ProviderFiles } from '@api/provider/sessions';
 import { PrismaRepository } from '@api/repository/repository.service';
 import { HttpStatus, router } from '@api/routes/index.router';
+import { processDeskQueue } from '@api/services/desk.service';
 import { processBulkCampaignQueue } from '@api/routes/manager-saas.router';
 import { eventManager, waMonitor } from '@api/server.module';
 import { startSicoobReconciliation } from '@api/services/sicoob-pix.service';
@@ -168,6 +169,7 @@ async function bootstrap() {
   initWA()
     .then(() => {
       setInterval(() => {
+        processDeskQueue().catch((error) => logger.error('Desk queue error: ' + error));
         processBulkCampaignQueue().catch((error) => logger.error('Bulk campaign queue error: ' + error));
       }, 30_000).unref();
     })
