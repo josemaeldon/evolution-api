@@ -1222,6 +1222,8 @@ model ManagerConversationEntry {
   aliases String[] @default([])
   kind String @db.VarChar(20)
   ownerKey String? @db.VarChar(128)
+  noteCompanyId String?
+  noteEditedAt DateTime?
   callId String?
   body String? @db.Text
   direction String? @db.VarChar(20)
@@ -1235,6 +1237,7 @@ model ManagerConversationEntry {
   @@unique([instanceId, callId])
   @@index([instanceId, remoteJid, createdAt])
   @@index([instanceId, ownerKey, createdAt])
+  @@index([instanceId, noteCompanyId, createdAt], map: "ManagerConversationEntry_noteCompany_idx")
   @@index([aliases], type: Gin)
 }
 

@@ -33,7 +33,7 @@ test('private notes use authenticated identity and tenant, not a client-supplied
   const block = route.slice(route.indexOf(".get(this.routerPath('conversationHistory')"), route.indexOf(".get(this.routerPath('quickMessages')"));
   assert.match(block, /conversationHistory'\), authGuard.apikey/);
   assert.match(block, /conversationNote'\), authGuard.apikey/);
-  assert.match(block, /kind: 'note', ownerKey: actor/);
+  assert.match(block, /kind: 'note', ownerKey: access.actor/);
   assert.doesNotMatch(block, /sendMessage|webhook|req\.body\?\.ownerKey/);
   assert.match(block, /private, no-store/);
 });
@@ -90,7 +90,58 @@ test('migration is identical for supported providers and call writes are upserts
   assert.match(read('src/api/services/conversation-history.service.ts'), /managerConversationEntry\.upsert/);
   assert.match(read('src/api/services/conversation-history.service.ts'), /instanceId_callId/);
   const ui = read('evolution-manager-v2/src/pages/instance/Chat/conversation-timeline.tsx');
-  assert.match(ui, /Anotação privada · Só você/);
+  assert.match(ui, /Anotação privada ·/);
   assert.match(ui, /apiGlobal\.post\(`\/chat\/conversationNote/);
   assert.doesNotMatch(ui, /\/message\/send|useSendMessage/);
+});
+
+
+test('note access permits admins of the same company but never normal agents or foreign company notes', () => {
+  const a = logic.noteAccess('alice', 'user', 'company-a');
+  const admin = logic.noteAccess('admin-a', 'admin', 'company-a');
+  const other = logic.noteAccess('admin-b', 'admin', 'company-b');
+  const global = logic.noteAccess(undefined, undefined, undefined, 'secret');
+  const jid = '123456789@s.whatsapp.net';
+  const row = { id: 'note', instanceId: 'instance', remoteJid: jid, kind: 'note', ownerKey: a.actor, noteCompanyId: 'company-a' };
+  const matches = (record, filter) => Object.entries(filter).every(([key, value]) => record[key] === value);
+  assert.equal(logic.noteAccess(undefined, 'admin', 'company-a'), null);
+  assert.equal(logic.noteAccess('alice', 'admin', undefined), null);
+  assert.equal(logic.noteAccess('alice', 'unknown', 'company-a'), null);
+  assert.ok(matches(row, logic.privateNoteWhere('instance', jid, 'note', a)));
+  assert.ok(matches(row, logic.privateNoteWhere('instance', jid, 'note', admin)));
+  assert.ok(matches(row, logic.privateNoteWhere('instance', jid, 'note', global)));
+  assert.ok(!matches(row, logic.privateNoteWhere('instance', jid, 'note', other)));
+  assert.ok(!matches(row, logic.privateNoteWhere('instance', jid, 'note', logic.noteAccess('bob', 'user', 'company-a'))));
+  assert.ok(!matches(row, logic.privateNoteWhere('wrong-instance', jid, 'note', admin)));
+  assert.ok(!matches(row, logic.privateNoteWhere('instance', 'other-jid', 'note', admin)));
+  assert.ok(!matches({...row, kind:'call'}, logic.privateNoteWhere('instance', jid, 'note', global)));
+  assert.deepEqual(logic.conversationWhere('instance', jid, admin.actor, admin).AND[1].OR[1], {kind:'note',noteCompanyId:'company-a'});
+  assert.deepEqual(logic.conversationWhere('instance', jid, a.actor, a).AND[1].OR[1], {kind:'note',noteCompanyId:'company-a',ownerKey:a.actor});
+  const route = read('src/api/routes/chat.router.ts');
+  const patch = route.slice(route.indexOf(".patch('/conversationNote/"),route.indexOf(".get(this.routerPath('quickMessages')"));
+  assert.match(patch,/managerConversationEntry\.updateMany/);
+  assert.match(patch,/managerConversationEntry\.deleteMany/);
+  assert.equal((patch.match(/where: privateNoteWhere/g)||[]).length,2);
+  assert.doesNotMatch(patch,/req\.body\??\.ownerKey|req\.body\??\.role|sendMessage/);
+  const migration = '20261221040000_manage_private_notes/migration.sql';
+  assert.equal(read('prisma/postgresql-migrations/'+migration), read('prisma/psql_bouncer-migrations/'+migration));
+  assert.match(read('prisma/postgresql-migrations/'+migration), /noteCompanyId.*u\."companyId"/);
+});
+
+test('private note formatting shares the chat formatter and supports all textual styles', async () => {
+  const {formatTextSelection} = await import(moduleUrl(read('evolution-manager-v2/src/pages/instance/Chat/whatsapp-formatting.ts')));
+  for (const [format, expected] of Object.entries({bold:'*texto*',italic:'_texto_',strike:'~texto~',monospace:'```texto```',inlineCode:'`texto`',quote:'> texto',bullet:'- texto',numbered:'1. texto'})) {
+    const result = formatTextSelection('texto',0,5,format);
+    assert.equal(result.next,expected);
+    assert.equal(result.next.slice(result.selectionStart,result.selectionEnd),'texto');
+  }
+  assert.equal(formatTextSelection('a\nb',0,3,'numbered').next,'1. a\n2. b');
+  const ui=read('evolution-manager-v2/src/pages/instance/Chat/conversation-timeline.tsx');
+  assert.match(ui,/NoteEditor body=/);
+  assert.match(ui,/WhatsAppFormattedText/);
+  assert.match(ui,/apiGlobal\.patch/);
+  assert.match(ui,/apiGlobal\.delete/);
+  assert.match(ui,/Excluir anotação privada/);
+  assert.match(read('evolution-manager-v2/src/pages/instance/Chat/messages.tsx'), /from "\.\/whatsapp-formatting"/);
+  assert.doesNotMatch(ui,/useSendMessage|useSendMedia|sendPresence/);
 });

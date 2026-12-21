@@ -1,6 +1,6 @@
 import { authGuard } from '@api/guards/auth.guard';
 import { getManagerPrincipal, globalManagerKey } from '@api/services/manager-saas.service';
-import { conversationActor, conversationWhere, normalizeNote } from '@api/services/conversation-history.logic';
+import { conversationWhere, normalizeNote, noteAccess, privateNoteWhere } from '@api/services/conversation-history.logic';
 import { RouterBroker } from '@api/abstract/abstract.router';
 import {
   ArchiveChatDto,
@@ -51,24 +51,29 @@ import {
   updateMessageSchema,
   whatsappNumberSchema,
 } from '@validate/validate.schema';
-import { RequestHandler, Router } from 'express';
+import { Request, RequestHandler, Router } from 'express';
 
 import { HttpStatus } from './index.router';
 
 const timelineSelect = { id: true, kind: true, body: true, direction: true, video: true, callStatus: true,
-  acceptedAt: true, activeAt: true, endedAt: true, createdAt: true } as const;
+  acceptedAt: true, activeAt: true, endedAt: true, createdAt: true, noteEditedAt: true } as const;
+
+function authenticatedNoteAccess(req: Request) {
+  const principal = getManagerPrincipal(req);
+  return noteAccess(principal?.userId, principal?.role, principal?.companyId, globalManagerKey(req) ? req.get('apikey') : undefined);
+}
 
 export class ChatRouter extends RouterBroker {
   constructor(...guards: RequestHandler[]) {
     super();
     this.router
       .get(this.routerPath('conversationHistory'), authGuard.apikey, async (req, res) => {
-        const actor = conversationActor(getManagerPrincipal(req)?.userId, globalManagerKey(req) ? req.get('apikey') : undefined);
+        const access = authenticatedNoteAccess(req);
         const jid = normalizeAvatarJid(req.query.remoteJid);
-        if (!actor || !jid) return res.status(HttpStatus.BAD_REQUEST).json({ error: 'Conversa inválida' });
-        const instance = await prismaRepository.instance.findUnique({ where: { name: req.params.instanceName }, select: { id: true } });
+        if (!access || !jid) return res.status(HttpStatus.BAD_REQUEST).json({ error: 'Conversa inválida' });
+        const instance = await prismaRepository.instance.findUnique({ where: { name: req.params.instanceName, ...(access.companyId ? { companyId: access.companyId } : {}) }, select: { id: true, companyId: true } });
         if (!instance) return res.status(HttpStatus.NOT_FOUND).json({ error: 'Instância não encontrada' });
-        const where = conversationWhere(instance.id, jid, actor);
+        const where = conversationWhere(instance.id, jid, access.actor, access);
         const cursor = req.query.before;
         if (cursor !== undefined && (typeof cursor !== 'string' || cursor.length > 100)) return res.status(HttpStatus.BAD_REQUEST).json({ error: 'Cursor inválido' });
         const previous = typeof cursor === 'string' ? await prismaRepository.managerConversationEntry.findFirst({
@@ -77,24 +82,71 @@ export class ChatRouter extends RouterBroker {
         if (cursor && !previous) return res.status(HttpStatus.BAD_REQUEST).json({ error: 'Cursor inválido' });
         const records = await prismaRepository.managerConversationEntry.findMany({
           where: { ...where, ...(previous ? { OR: [{ createdAt: { lt: previous.createdAt } }, { createdAt: previous.createdAt, id: { lt: previous.id } }] } : {}) },
-          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 101, select: timelineSelect,
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 101, select: { ...timelineSelect, ownerKey: true },
         });
         res.set('Cache-Control', 'private, no-store');
-        return res.json({ records: records.slice(0, 100), nextCursor: records.length > 100 ? records[99].id : null });
+        const page = records.slice(0, 100);
+        const userIds = [...new Set(page.filter(r => r.kind === 'note' && r.ownerKey?.startsWith('user:')).map(r => r.ownerKey!.slice(5)))];
+        const authors = userIds.length ? await prismaRepository.managerUser.findMany({
+          where: { id: { in: userIds }, ...(access.companyId ? { companyId: access.companyId } : {}) }, select: { id: true, name: true },
+        }) : [];
+        const authorNames = new Map(authors.map(u => [u.id, u.name]));
+        return res.json({ records: page.map(({ ownerKey, ...record }) => ({
+          ...record,
+          ...(record.kind === 'note' ? {
+            isOwn: ownerKey === access.actor,
+            authorName: ownerKey?.startsWith('user:') ? authorNames.get(ownerKey.slice(5)) || 'Usuário removido' : 'Superadministrador',
+          } : {}),
+        })), nextCursor: records.length > 100 ? records[99].id : null });
       })
       .post(this.routerPath('conversationNote'), authGuard.apikey, async (req, res) => {
-        const actor = conversationActor(getManagerPrincipal(req)?.userId, globalManagerKey(req) ? req.get('apikey') : undefined);
+        const access = authenticatedNoteAccess(req);
         const jid = normalizeAvatarJid(req.body?.remoteJid);
         const body = normalizeNote(req.body?.body);
-        if (!actor || !jid || !body) return res.status(HttpStatus.BAD_REQUEST).json({ error: 'Informe uma anotação de até 10.000 caracteres' });
-        const instance = await prismaRepository.instance.findUnique({ where: { name: req.params.instanceName }, select: { id: true } });
+        if (!access || !jid || !body) return res.status(HttpStatus.BAD_REQUEST).json({ error: 'Informe uma anotação de até 10.000 caracteres' });
+        const instance = await prismaRepository.instance.findUnique({ where: { name: req.params.instanceName, ...(access.companyId ? { companyId: access.companyId } : {}) }, select: { id: true, companyId: true } });
         if (!instance) return res.status(HttpStatus.NOT_FOUND).json({ error: 'Instância não encontrada' });
+        const now = new Date();
         const record = await prismaRepository.managerConversationEntry.create({
-          data: { instanceId: instance.id, remoteJid: jid, kind: 'note', ownerKey: actor, body },
+          data: { instanceId: instance.id, remoteJid: jid, kind: 'note', ownerKey: access.actor, noteCompanyId: instance.companyId, body, createdAt: now, updatedAt: now },
           select: timelineSelect,
         });
         res.set('Cache-Control', 'private, no-store');
-        return res.status(HttpStatus.CREATED).json(record);
+        return res.status(HttpStatus.CREATED).json({ ...record, isOwn: true });
+      })
+      .patch('/conversationNote/:instanceName/:noteId', authGuard.apikey, async (req, res) => {
+        const access = authenticatedNoteAccess(req);
+        const jid = normalizeAvatarJid(req.body?.remoteJid);
+        const body = normalizeNote(req.body?.body);
+        if (!access || !jid || !body || req.params.noteId.length > 100)
+          return res.status(HttpStatus.BAD_REQUEST).json({ error: 'Anotação inválida' });
+        const instance = await prismaRepository.instance.findUnique({
+          where: { name: req.params.instanceName, ...(access.companyId ? { companyId: access.companyId } : {}) }, select: { id: true },
+        });
+        if (!instance) return res.status(HttpStatus.NOT_FOUND).json({ error: 'Instância não encontrada' });
+        const changed = await prismaRepository.managerConversationEntry.updateMany({
+          where: privateNoteWhere(instance.id, jid, req.params.noteId, access),
+          data: { body, noteEditedAt: new Date() },
+        });
+        res.set('Cache-Control', 'private, no-store');
+        if (!changed.count) return res.status(HttpStatus.NOT_FOUND).json({ error: 'Anotação não encontrada' });
+        return res.status(204).send();
+      })
+      .delete('/conversationNote/:instanceName/:noteId', authGuard.apikey, async (req, res) => {
+        const access = authenticatedNoteAccess(req);
+        const jid = normalizeAvatarJid(req.query.remoteJid);
+        if (!access || !jid || req.params.noteId.length > 100)
+          return res.status(HttpStatus.BAD_REQUEST).json({ error: 'Anotação inválida' });
+        const instance = await prismaRepository.instance.findUnique({
+          where: { name: req.params.instanceName, ...(access.companyId ? { companyId: access.companyId } : {}) }, select: { id: true },
+        });
+        if (!instance) return res.status(HttpStatus.NOT_FOUND).json({ error: 'Instância não encontrada' });
+        const changed = await prismaRepository.managerConversationEntry.deleteMany({
+          where: privateNoteWhere(instance.id, jid, req.params.noteId, access),
+        });
+        res.set('Cache-Control', 'private, no-store');
+        if (!changed.count) return res.status(HttpStatus.NOT_FOUND).json({ error: 'Anotação não encontrada' });
+        return res.status(204).send();
       })
       .get(this.routerPath('quickMessages'), ...guards, async (req, res) => {
         const instance = await prismaRepository.instance.findUnique({
