@@ -56,7 +56,7 @@ export function DeskPage() {
   const tickets = data.data?.tickets || [];
   const tasks = data.data?.tasks || [];
   const canEdit = !!ticket && (isAdmin || ticket.assigneeId === account?.id);
-  const eligibleClaim = ticket?.status === "waiting" && !ticket.assigneeId && !!account?.id;
+  const eligibleClaim = (ticket?.status === "waiting" || ticket?.status === "active") && !ticket.assigneeId && !!account?.id;
   const selectTicket = (value: string) => { setParams({ jid: value }); setTab("queue"); setQuery(""); setPage(1); setNote(""); setDepartment(""); setTarget(""); };
   const run = async (action: () => Promise<unknown>) => {
     if (busy) return;
@@ -143,7 +143,7 @@ export function DeskPage() {
               <Button disabled={busy||!taskBody.trim()||!due} onClick={()=>run(()=>saasApi.post(base+"/tasks",{remoteJid:jid,body:taskBody,dueAt:new Date(due).toISOString(),kind:taskKind}))}>Agendar</Button>
             </>}
             <h3 className="font-medium">Histórico de atendimento</h3>
-            {detail.data?.events.map(e=><div key={e.id} className="rounded border p-2 text-sm"><strong>{({opened:"Aberto",auto_assigned:"Distribuído automaticamente",claim:"Assumido",transfer:"Transferido",queue:"Enviado à fila",close:"Encerrado",note:"Nota interna",stage:"Etapa alterada",rating:"Avaliação",fields:"Campos alterados",preferences:"Preferências"} as Record<string,string>)[e.kind]||e.kind}</strong><p className="text-xs text-muted-foreground">{new Date(e.createdAt).toLocaleString("pt-BR")} · {e.actorId?nameOf(e.actorId):"Sistema"}</p>{typeof e.detail.note==="string"&&<p className="whitespace-pre-wrap">{e.detail.note}</p>}{typeof e.detail.to==="string"&&<p>Para {nameOf(e.detail.to)}</p>}</div>)}
+            {detail.data?.events.map(e=><div key={e.id} className="rounded border p-2 text-sm"><strong>{({opened:"Aberto",conversation_status:"Status alterado no chat",auto_assigned:"Distribuído automaticamente",claim:"Assumido",transfer:"Transferido",queue:"Enviado à fila",close:"Encerrado",note:"Nota interna",stage:"Etapa alterada",rating:"Avaliação",fields:"Campos alterados",preferences:"Preferências"} as Record<string,string>)[e.kind]||e.kind}</strong><p className="text-xs text-muted-foreground">{new Date(e.createdAt).toLocaleString("pt-BR")} · {e.actorId?nameOf(e.actorId):"Sistema"}</p>{typeof e.detail.note==="string"&&<p className="whitespace-pre-wrap">{e.detail.note}</p>}{typeof e.detail.to==="string"&&<p>Para {nameOf(e.detail.to)}</p>}</div>)}
           </>}
         </>}
       </section>

@@ -52,6 +52,7 @@ type MessagesProps = {
   contactVariables?: { name: string; phone: string; birthDate: string; anniversary: string; age: string; labels: string };
   headerNameOverride?: string;
   headerActions?: ReactNode;
+  headerStatus?: ReactNode;
   textareaRef: RefObject<HTMLTextAreaElement>;
   handleTextareaChange: () => void;
   textareaHeight: string;
@@ -632,7 +633,7 @@ const withoutManagerSignature = (message: Message): Message => {
   return { ...message, message: content };
 };
 
-function Messages({ onBack, contacts = [], contactVariables, headerNameOverride, headerActions, textareaRef, handleTextareaChange, textareaHeight, lastMessageRef, scrollToBottom }: MessagesProps) {
+function Messages({ onBack, contacts = [], contactVariables, headerNameOverride, headerActions, headerStatus, textareaRef, handleTextareaChange, textareaHeight, lastMessageRef, scrollToBottom }: MessagesProps) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const locale = i18n.language;
@@ -1663,7 +1664,10 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
             </Avatar>
             <div className="min-w-0 flex-1">
               <h3 className="truncate font-semibold">{headerName}</h3>
-              <p className="truncate text-xs text-muted-foreground">{headerSub}</p>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <p className="min-w-0 truncate text-xs text-muted-foreground">{headerSub}</p>
+                {headerStatus}
+              </div>
             </div>
             {headerActions}
           </div>

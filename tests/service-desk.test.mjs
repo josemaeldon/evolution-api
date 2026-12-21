@@ -135,3 +135,56 @@ test('legacy button-to-text flow remains valid', () => {
   const f={startNodeId:'a',nodes:[stage('a','buttons',['ok']),stage('b','text')],edges:[{source:'a',buttonId:'ok',target:'b'}]};
   assert.equal(nextAutomationNode(parseAutomationDefinition(f),'a','ok').kind,'text');
 });
+
+test('conversation status uses existing queue lifecycle, releases assignment and reopens without stale metrics', async () => {
+  const { isConversationStatus, planConversationStatus, canSetConversationStatus } = await loadTs('src/api/services/desk.logic.ts');
+  const now = new Date('2026-12-21T19:00:00Z');
+  assert.equal(isConversationStatus('waiting'), true);
+  assert.equal(isConversationStatus('active'), true);
+  assert.equal(isConversationStatus('closed'), true);
+  for (const value of ['open', 'done', 1, {}, null]) assert.equal(isConversationStatus(value), false);
+  const user = { role: 'user', userId: 'u1' };
+  assert.equal(canSetConversationStatus(user, null), true);
+  assert.equal(canSetConversationStatus(user, {status:'waiting',assigneeId:null}), true);
+  assert.equal(canSetConversationStatus(user, {status:'active',assigneeId:'u2'}), false);
+  assert.equal(canSetConversationStatus({role:'admin',userId:'u3'}, {status:'active',assigneeId:'u2'}), true);
+  assert.equal(canSetConversationStatus({role:'user'}, null), false);
+  assert.deepEqual(planConversationStatus(null, 'waiting', 'u1', now), {status:'waiting',assigneeId:null,assignedAt:null,closedAt:null});
+  assert.deepEqual(planConversationStatus(null, 'active', 'u1', now), {status:'active',assigneeId:'u1',assignedAt:now,closedAt:null});
+  assert.deepEqual(planConversationStatus({status:'active',assigneeId:'u1'}, 'waiting', 'u1', now), {status:'waiting',assigneeId:null,assignedAt:null,closedAt:null});
+  assert.deepEqual(planConversationStatus({status:'active',assigneeId:'u1'}, 'closed', 'u1', now), {status:'closed',closedAt:now});
+  const reopened = planConversationStatus({status:'closed',assigneeId:'u1'}, 'active', 'u2', now);
+  assert.equal(reopened.assigneeId,'u2');
+  assert.equal(reopened.closedAt,null);
+  assert.equal(reopened.openedAt,now);
+  assert.equal(reopened.firstResponseAt,null);
+  assert.equal(reopened.satisfaction,null);
+  assert.equal(reopened.stage,'new');
+  assert.equal(planConversationStatus(null,'active',undefined,now).assigneeId,null);
+  assert.equal(canClaimTicket(user,{status:'active',assigneeId:null}),true);
+});
+
+test('conversation status routes are tenant scoped, versioned and batched, with no WhatsApp sends', () => {
+  const route = read('src/api/routes/desk.router.ts');
+  const start = route.indexOf("deskRouter.post('/conversation-statuses'");
+  const end = route.indexOf("deskRouter.post('/departments'",start);
+  const block = route.slice(start,end);
+  assert.match(block,/raw.length > 500/);
+  assert.match(block,/instanceId: s.instance.id, remoteJid: \{ in: jids \}/);
+  assert.match(block,/canSetConversationStatus\(s.actor, ticket\)/);
+  assert.match(block,/ticket\?\.version \?\? null/);
+  assert.match(block,/where: \{ id: ticket.id, instanceId: s.instance.id, version: ticket.version \}/);
+  assert.match(block,/kind: 'conversation_status'/);
+  assert.match(block,/department.members.includes\(actorId\)/);
+  assert.match(block,/P2002/);
+  assert.doesNotMatch(block,/sendMessage|sendPresence|webhook/);
+  const ui = read('evolution-manager-v2/src/pages/instance/Chat/index.tsx');
+  assert.match(ui,/ContactConversationMenu/);
+  assert.match(ui,/headerStatus=/);
+  assert.match(ui,/justify-between gap-2[\s\S]{0,200}ConversationStatusBadge/);
+  assert.match(ui,/statusByJid.get\(jid\)\?\.version \?\? null/);
+  const submenu = read('evolution-manager-v2/src/pages/instance/Chat/conversation-status.tsx');
+  assert.match(submenu,/Status da Conversa/);
+  assert.match(submenu,/Menu.SubContent/);
+  for (const label of ['Aberta','Em atendimento','Encerrada']) assert.ok(submenu.includes(label));
+});

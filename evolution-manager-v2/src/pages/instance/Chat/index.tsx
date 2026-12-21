@@ -17,7 +17,7 @@ import { useInstance } from "@/contexts/InstanceContext";
 
 import { useFindChats } from "@/lib/queries/chat/findChats";
 import { api } from "@/lib/queries/api";
-import { saasApi } from "@/lib/queries/saas";
+import { saasApi, useManagerAccount } from "@/lib/queries/saas";
 import { getToken, TOKEN_ID } from "@/lib/queries/token";
 import { cn } from "@/lib/utils";
 
@@ -27,6 +27,7 @@ import { Chat as ChatType } from "@/types/evolution.types";
 
 import { Messages } from "./messages";
 import { useCloudbrCalls } from "./calls";
+import { ContactConversationMenu, ConversationMenuItem, ConversationStatusBadge, conversationStatusLabels, type ConversationStatus, type ConversationStatusRecord } from "./conversation-status";
 
 const formatJid = (remoteJid: string): string => remoteJid.split("@")[0];
 const toPickerDate = (date: string) => (date ? `${date.slice(8, 10)}/${date.slice(5, 7)}/${date.slice(0, 4)}` : "");
@@ -62,6 +63,9 @@ function Chat() {
   const [textareaHeight] = useState("auto");
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const { instance } = useInstance();
+  const { data: managerAccount } = useManagerAccount();
+  const [statusBusy, setStatusBusy] = useState(false);
+  const statusBusyRef = useRef(false);
 
   const [realtimeChats, setRealtimeChats] = useState<ChatType[]>([]);
   const [unreadOverrides, setUnreadOverrides] = useState<Record<string, number>>({});
@@ -438,6 +442,55 @@ function Chat() {
     return filtered.filter((c) => (c.pushName && c.pushName.toLowerCase().includes(q)) || c.remoteJid.toLowerCase().includes(q));
   }, [allChats, kind, search, contactLabelsByJid, labelFilter, participatingGroupsLoaded, participatingGroupIds, deskPrefsByJid, showArchived]);
 
+  const statusJids = useMemo(() => [...new Set([
+    ...allChats.map(c => c.remoteJid), ...(remoteJid ? [remoteJid] : []),
+  ].filter(jid => /^\d{5,20}@(s\.whatsapp\.net|lid)$/.test(jid)))].sort(), [allChats, remoteJid]);
+  const accountScope = managerAccount?.id || (managerAccount?.role === "superadmin" ? "global" : "");
+  const statusKey = ["desk", instance?.id, "conversation-statuses", accountScope, statusJids];
+  const statusQuery = useQuery<ConversationStatusRecord[]>({
+    queryKey: statusKey,
+    enabled: !!instance?.id && !!accountScope && statusJids.length > 0,
+    queryFn: async ({ signal }) => {
+      const results: ConversationStatusRecord[] = [];
+      // Batch requests: only stored tickets are returned; never call WhatsApp for a status.
+      for (let i = 0; i < statusJids.length; i += 500) {
+        const response = await saasApi.post<ConversationStatusRecord[]>(`/saas/instance/${instance!.id}/desk/conversation-statuses`,
+          { remoteJids: statusJids.slice(i, i + 500) }, { signal });
+        results.push(...response.data);
+      }
+      return results;
+    },
+    refetchInterval: 5000, retry: false, gcTime: 0,
+  });
+  const statusByJid = useMemo(() => new Map((statusQuery.data || []).map(record => [record.remoteJid, record])), [statusQuery.data]);
+  const statusFor = (jid: string, finalizedAt?: unknown): ConversationStatus | undefined =>
+    statusQuery.data ? statusByJid.get(jid)?.status || (finalizedAt ? "closed" : "waiting") : undefined;
+  const selectedStatus = remoteJid ? statusFor(remoteJid, allChats.find(c => c.remoteJid === remoteJid)?.finalizedAt) : undefined;
+  const changeConversationStatus = async (status: ConversationStatus) => {
+    if (!instance?.id || !remoteJid || !statusQuery.data || statusBusyRef.current) return;
+    const jid = remoteJid;
+    const id = instance.id;
+    statusBusyRef.current = true;
+    setStatusBusy(true);
+    try {
+      const { data } = await saasApi.patch<ConversationStatusRecord>(`/saas/instance/${id}/desk/conversation-status/${encodeURIComponent(jid)}`, {
+        status, version: statusByJid.get(jid)?.version ?? null,
+      });
+      await queryClient.cancelQueries({ queryKey: statusKey, exact: true });
+      queryClient.setQueryData<ConversationStatusRecord[]>(statusKey, previous => [
+        ...(previous || []).filter(item => item.remoteJid !== jid), data,
+      ]);
+      toast.success(`Conversa: ${conversationStatusLabels[data.status]}`);
+    } catch (error) {
+      const response = error as { response?: { data?: { error?: string } } };
+      toast.error(response.response?.data?.error || "Não foi possível alterar o status da conversa");
+    } finally {
+      await queryClient.invalidateQueries({ queryKey: ["desk", id] });
+      statusBusyRef.current = false;
+      setStatusBusy(false);
+    }
+  };
+
   const activeContact = organization?.contacts.find((contact) => contact.remoteJid === remoteJid);
   const activeContactName = activeContact?.customName?.trim() || activeContact?.pushName?.trim() || selectedContact?.pushName || (remoteJid ? formatJid(remoteJid) : "");
   const activeBirthDate = activeContact?.birthDate?.slice(0, 10) || "";
@@ -540,9 +593,12 @@ function Chat() {
                           </span>
                         )}
                       </div>
-                      <p className="truncate text-sm text-muted-foreground">{formatJid(chat.remoteJid)}</p>
+                      <div className="flex min-w-0 items-center justify-between gap-2">
+                        <p className="min-w-0 truncate text-sm text-muted-foreground">{formatJid(chat.remoteJid)}</p>
+                        {kind === "contacts" && <ConversationStatusBadge status={statusFor(chat.remoteJid, chat.finalizedAt)} />}
+                      </div>
                       {deskPrefsByJid.get(chat.remoteJid)?.muted && <span className="mt-1 text-xs text-muted-foreground">Silenciada</span>}
-                      {chat.finalizedAt && <span className="mt-1 inline-block rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">Finalizada</span>}
+                      {kind === "groups" && chat.finalizedAt && <span className="mt-1 inline-block rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">Finalizada</span>}
                       {contactLabelsByJid.get(chat.remoteJid)?.length ? (
                         <div className="mt-1 flex flex-wrap gap-1">
                           {contactLabelsByJid.get(chat.remoteJid)?.map((label) => (
@@ -577,6 +633,7 @@ function Chat() {
                 labels: activeContact?.labels.map((label) => label.name).join(", ") || "",
               }}
               headerNameOverride={remoteJid.endsWith("@g.us") ? allChats.find((chat) => chat.remoteJid === remoteJid)?.pushName : selectedContact?.pushName}
+              headerStatus={/^\d{5,20}@(s\.whatsapp\.net|lid)$/.test(remoteJid) ? <ConversationStatusBadge status={selectedStatus} /> : undefined}
               headerActions={<>
                 {calling.controls}
                 {remoteJid.endsWith("@g.us") ? (
@@ -593,24 +650,18 @@ function Chat() {
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
-                ) : remoteJid.endsWith("@s.whatsapp.net") && (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button type="button" size="icon" variant="ghost" aria-label="Ações da conversa">
-                        <MoreVertical className="h-4 w-4" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem onClick={() => navigate(`/manager/instance/${instanceId}/desk?jid=${encodeURIComponent(remoteJid)}`)}>Gerenciar atendimento</DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => openContactForm(selectedContact ? "edit" : "contact", selectedContact || { remoteJid })}>
-                        {selectedContact ? "Editar contato" : "Adicionar contato"}
-                      </DropdownMenuItem>
-                      {selectedContact && <DropdownMenuItem onClick={() => deleteContact(remoteJid)}>Excluir contato</DropdownMenuItem>}
-                      <DropdownMenuItem className="text-destructive" onClick={deleteConversation}>
-                        <Trash2 className="mr-2 h-4 w-4" /> Excluir conversa
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                ) : /^\d{5,20}@(s\.whatsapp\.net|lid)$/.test(remoteJid) && (
+                  <ContactConversationMenu status={selectedStatus} disabled={statusBusy || !statusQuery.data} onChange={status => void changeConversationStatus(status)}
+                    trigger={<Button type="button" size="icon" variant="ghost" aria-label="Ações da conversa"><MoreVertical className="h-4 w-4" /></Button>}>
+                    <ConversationMenuItem onSelect={() => navigate(`/manager/instance/${instanceId}/desk?jid=${encodeURIComponent(remoteJid)}`)}>Gerenciar atendimento</ConversationMenuItem>
+                    <ConversationMenuItem onSelect={() => openContactForm(selectedContact ? "edit" : "contact", selectedContact || { remoteJid })}>
+                      {selectedContact ? "Editar contato" : "Adicionar contato"}
+                    </ConversationMenuItem>
+                    {selectedContact && <ConversationMenuItem onSelect={() => void deleteContact(remoteJid)}>Excluir contato</ConversationMenuItem>}
+                    <ConversationMenuItem destructive onSelect={() => void deleteConversation()}>
+                      <Trash2 className="h-4 w-4" /> Excluir conversa
+                    </ConversationMenuItem>
+                  </ContactConversationMenu>
                 )}
               </>}
               textareaRef={textareaRef}

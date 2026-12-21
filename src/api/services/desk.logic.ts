@@ -15,7 +15,7 @@ export function canManageTicket(actor: DeskActor, ticket: DeskTicketState): bool
     Boolean(actor.userId && ticket.assigneeId === actor.userId);
 }
 export function canClaimTicket(actor: DeskActor, ticket: DeskTicketState): boolean {
-  return canManageTicket(actor, ticket) || (ticket.status === 'waiting' && !ticket.assigneeId && !!actor.userId);
+  return canManageTicket(actor, ticket) || ((ticket.status === 'waiting' || ticket.status === 'active') && !ticket.assigneeId && !!actor.userId);
 }
 export function chooseDeskAgent(users: { id: string; load: number }[]): string | null {
   return [...users].sort((a, b) => a.load - b.load || a.id.localeCompare(b.id))[0]?.id || null;
@@ -31,4 +31,25 @@ export function deskMetrics(rows: { openedAt: Date; firstResponseAt: Date | null
     firstResponseSeconds: average(rows.flatMap(r => r.firstResponseAt ? [Math.max(0, (r.firstResponseAt.getTime() - r.openedAt.getTime()) / 1000)] : [])),
     resolutionSeconds: average(rows.flatMap(r => r.closedAt ? [Math.max(0, (r.closedAt.getTime() - r.openedAt.getTime()) / 1000)] : [])),
   };
+}
+
+// Chat and desk use one lifecycle; the chat only changes the displayed labels.
+export const conversationStatuses = ['waiting', 'active', 'closed'] as const;
+export type ConversationStatus = typeof conversationStatuses[number];
+export function isConversationStatus(value: unknown): value is ConversationStatus {
+  return typeof value === 'string' && conversationStatuses.includes(value as ConversationStatus);
+}
+export function canSetConversationStatus(actor: DeskActor, ticket: DeskTicketState | null): boolean {
+  if (actor.role === 'admin' || actor.role === 'superadmin') return true;
+  return actor.role === 'user' && !!actor.userId && (!ticket?.assigneeId || ticket.assigneeId === actor.userId);
+}
+export function planConversationStatus(ticket: DeskTicketState | null, status: ConversationStatus, actorId: string | undefined, now: Date) {
+  const reopening = ticket?.status === 'closed' && status !== 'closed';
+  const cycle = reopening ? { openedAt: now, firstResponseAt: null, satisfaction: null, stage: 'new' } : {};
+  if (status === 'waiting') return { ...cycle, status, assigneeId: null, assignedAt: null, closedAt: null };
+  if (status === 'active') return {
+    ...cycle, status, assigneeId: reopening ? actorId || null : ticket?.assigneeId || actorId || null,
+    ...(!ticket?.assigneeId || reopening || ticket.status !== 'active' ? { assignedAt: now } : {}), closedAt: null,
+  };
+  return { status, closedAt: now };
 }
