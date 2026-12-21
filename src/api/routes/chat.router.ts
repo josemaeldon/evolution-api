@@ -23,6 +23,7 @@ import { InstanceDto } from '@api/dto/instance.dto';
 import { Query } from '@api/repository/repository.service';
 import { chatController, prismaRepository } from '@api/server.module';
 import { enforceDeskAssignment } from '@api/services/desk.service';
+import { loadProfileAvatar, normalizeAvatarJid, profileAvatarCache, refreshAvatarUrl } from '@api/services/profile-avatar.service';
 import { managerSender, recordManagerSender, runIdempotentSend } from '@api/services/manager-message.service';
 import { Contact, Message, MessageUpdate } from '@prisma/client';
 import {
@@ -200,6 +201,39 @@ export class ChatRouter extends RouterBroker {
         });
 
         return res.status(HttpStatus.OK).json(response);
+      })
+      // The Manager never loads expiring WhatsApp CDN URLs directly.
+      .post(this.routerPath('fetchProfilePictureImage'), ...guards, async (req, res) => {
+        res.set('Cache-Control', 'private, no-store');
+        const jid = normalizeAvatarJid(req.body?.number);
+        if (!jid) return res.sendStatus(HttpStatus.BAD_REQUEST);
+        const instance = await prismaRepository.instance.findUnique({
+          where: { name: req.params.instanceName },
+          select: { id: true, name: true, ownerJid: true, profilePicUrl: true },
+        });
+        if (!instance) return res.sendStatus(HttpStatus.NOT_FOUND);
+        const image = await profileAvatarCache.get(instance.id + '|' + jid, async () => {
+          const contact = await prismaRepository.contact.findUnique({
+            where: { remoteJid_instanceId: { remoteJid: jid, instanceId: instance.id } },
+            select: { profilePicUrl: true },
+          });
+          const self = normalizeAvatarJid(instance.ownerJid) === jid;
+          return loadProfileAvatar(
+            contact?.profilePicUrl || (self ? instance.profilePicUrl : null),
+            async () => refreshAvatarUrl(instance.id, async () =>
+              (await chatController.fetchProfilePicture({ instanceName: instance.name } as InstanceDto, { number: jid })).profilePictureUrl),
+            async url => {
+              if (url.length > 500 || !contact) return;
+              await prismaRepository.contact.updateMany({
+                where: { remoteJid: jid, instanceId: instance.id, profilePicUrl: contact.profilePicUrl },
+                data: { profilePicUrl: url },
+              });
+            },
+          );
+        });
+        if (!image) return res.status(204).end();
+        res.set('X-Content-Type-Options', 'nosniff');
+        return res.type(image.contentType).send(image.body);
       })
       .post(this.routerPath('getBase64FromMediaMessage'), ...guards, async (req, res) => {
         const response = await this.dataValidate<getBase64FromMediaMessageDto>({

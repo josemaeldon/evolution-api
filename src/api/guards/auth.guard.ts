@@ -16,6 +16,7 @@ const USER_CHAT_ACTIONS = new Set([
   'forwardMessage',
   'quickMessages',
   'fetchProfilePictureUrl',
+  'fetchProfilePictureImage',
   'getBase64FromMediaMessage',
   'updateMessage',
   'sendPresence',

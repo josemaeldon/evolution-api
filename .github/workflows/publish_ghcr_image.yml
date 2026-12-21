@@ -29,7 +29,7 @@ jobs:
           node-version: '24'
 
       - name: Run service desk and chat contrast regressions
-        run: node --test tests/service-desk.test.mjs tests/chat-message-contrast.test.mjs tests/cloudbr-call.test.mjs tests/pix-url-only.test.mjs
+        run: node --test tests/service-desk.test.mjs tests/chat-message-contrast.test.mjs tests/cloudbr-call.test.mjs tests/pix-url-only.test.mjs tests/profile-avatar.test.mjs
 
       - name: Normalize image name
         id: image

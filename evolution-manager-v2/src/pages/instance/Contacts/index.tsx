@@ -1,4 +1,5 @@
-import { Avatar, AvatarFallback, AvatarImage } from "@evoapi/design-system/avatar";
+import { ProfileAvatarImage } from "@/components/profile-avatar-image";
+import { Avatar, AvatarFallback } from "@evoapi/design-system/avatar";
 import { Button } from "@evoapi/design-system/button";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { MessageCircle, Plus, Search, Trash2, UserRound } from "lucide-react";
@@ -134,7 +135,7 @@ export default function Contacts() {
         {visibleContacts.map((contact) => (
           <div key={contact.remoteJid} className="flex flex-wrap items-center gap-3 rounded-lg border p-3 sm:flex-nowrap">
             <Avatar className="h-10 w-10 flex-shrink-0">
-              <AvatarImage src={contact.profilePicUrl} alt={contact.pushName || contact.remoteJid} />
+              <ProfileAvatarImage jid={contact.remoteJid} alt={contact.pushName || contact.remoteJid} />
               <AvatarFallback><UserRound className="h-5 w-5" /></AvatarFallback>
             </Avatar>
             <div className="min-w-0 flex-1">

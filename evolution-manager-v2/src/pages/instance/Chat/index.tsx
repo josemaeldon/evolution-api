@@ -1,5 +1,6 @@
+import { ProfileAvatarImage } from "@/components/profile-avatar-image";
 import "./style.css";
-import { Avatar, AvatarFallback, AvatarImage } from "@evoapi/design-system/avatar";
+import { Avatar, AvatarFallback } from "@evoapi/design-system/avatar";
 import { Button } from "@evoapi/design-system/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@evoapi/design-system/dropdown-menu";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -525,7 +526,7 @@ function Chat() {
                   className={cn("block w-full cursor-pointer p-4 text-left transition-colors", selected ? "border-l-2 border-l-primary bg-primary/10" : "border-b border-border/50 hover:bg-accent")}>
                   <div className="flex items-start gap-3">
                     <Avatar className="h-10 w-10 flex-shrink-0">
-                      <AvatarImage src={chat.profilePicUrl} alt={name} />
+                      <ProfileAvatarImage jid={chat.remoteJid} alt={name} />
                       <AvatarFallback className="bg-muted text-muted-foreground">{kind === "groups" ? <Users className="h-5 w-5" /> : <User className="h-5 w-5" />}</AvatarFallback>
                     </Avatar>
                     <div className="min-w-0 flex-1">
@@ -664,7 +665,7 @@ function Chat() {
                     handleChat(contact.remoteJid);
                   }}>
                   <Avatar className="h-10 w-10 flex-shrink-0">
-                    <AvatarImage src={contact.profilePicUrl} alt={name} />
+                    <ProfileAvatarImage jid={contact.remoteJid} alt={name} />
                     <AvatarFallback>
                       <User className="h-5 w-5" />
                     </AvatarFallback>
@@ -711,7 +712,7 @@ function Chat() {
             {managedContacts.map((contact) => (
               <div key={contact.remoteJid} className="flex flex-wrap items-center gap-2 rounded-md border p-2 sm:flex-nowrap">
                 <Avatar className="h-9 w-9 flex-shrink-0">
-                  <AvatarImage src={contact.profilePicUrl} alt={contact.pushName || formatJid(contact.remoteJid)} />
+                  <ProfileAvatarImage jid={contact.remoteJid} alt={contact.pushName || formatJid(contact.remoteJid)} />
                   <AvatarFallback>
                     <User className="h-4 w-4" />
                   </AvatarFallback>

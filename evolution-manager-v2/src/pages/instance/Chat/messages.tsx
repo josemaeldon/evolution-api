@@ -1,3 +1,4 @@
+import { ProfileAvatarImage } from "@/components/profile-avatar-image";
 import "./style.css";
 import { deliveryLabel, mergeDeliveryStatus } from "./message-status";
 import { ArrowLeft, Bold, Braces, Code2, Copy, Forward, Italic, List, ListOrdered, MoreHorizontal, Quote, Reply, Send, Strikethrough, Trash2, Upload, User, X } from "lucide-react";
@@ -6,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { useParams } from "react-router-dom";
 import { toast } from "react-toastify";
 
-import { Avatar, AvatarFallback, AvatarImage } from "@evoapi/design-system/avatar";
+import { Avatar, AvatarFallback } from "@evoapi/design-system/avatar";
 import { Button } from "@evoapi/design-system/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@evoapi/design-system/dropdown-menu";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -63,18 +64,10 @@ const usefulSenderName = (name?: string | null) => {
   return value && !/^\+?\d[\d\s().:-]*$/.test(value) && !/@(?:lid|s\.whatsapp\.net)$/i.test(value) ? value : undefined;
 };
 
-function GroupSenderAvatar({ jid, name, src, instanceName }: { jid?: string; name: string; src?: string; instanceName?: string }) {
-  const { data: picture } = useQuery({
-    queryKey: ["groupSenderPicture", instanceName, jid],
-    queryFn: async () => (await api.post(`/chat/fetchProfilePictureUrl/${instanceName}`, { number: jid })).data?.profilePictureUrl as string | undefined,
-    enabled: Boolean(instanceName && jid && !src),
-    staleTime: 30 * 60 * 1000,
-    retry: false,
-    refetchOnWindowFocus: false,
-  });
+function GroupSenderAvatar({ jid, name }: { jid?: string; name: string }) {
   return (
     <Avatar className="mb-5 h-8 w-8 shrink-0 self-end">
-      <AvatarImage src={src || picture} alt={`Foto de ${name}`} />
+      <ProfileAvatarImage jid={jid} alt={`Foto de ${name}`} />
       <AvatarFallback className="bg-muted text-xs">{usefulSenderName(name) ? name.replace(/^~\s*/, "").slice(0, 1).toUpperCase() : <User className="h-4 w-4" />}</AvatarFallback>
     </Avatar>
   );
@@ -1629,15 +1622,13 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
     const senderName = customSenderName || messageSenderName || contactSenderName || groupSenderName || (message.key.fromMe ? usefulSenderName(instance?.profileName) : undefined);
     const senderPhone = groupSenderPhone || participantCandidates.find((jid) => jid.endsWith("@s.whatsapp.net"))?.split("@")[0];
     const senderJid = senderPhone ? `${senderPhone}@s.whatsapp.net` : participantCandidates[0];
-    const senderPicture = (message.key.fromMe ? instance?.profilePicUrl : undefined) || senderContacts.map((contact) => contact?.profilePicUrl).find(Boolean) || participantCandidates
-      .map((jid) => groupParticipantIdentity.pictures.get(jid)).find(Boolean);
     const displayName = senderName ? `${customSenderName ? "" : "~ "}${senderName}` : username ? `@${username.replace(/^@/, "")}` : message.key.fromMe ? "Você" : "Nome indisponível";
 
-    return { senderKey, senderName, senderPhone, senderJid, senderPicture, displayName, username };
+    return { senderKey, senderName, senderPhone, senderJid, displayName, username };
   };
 
   const renderBubbleRight = (message: Message) => {
-    const { senderName, senderPhone, senderJid, senderPicture, displayName, username } = getGroupSenderIdentity(message);
+    const { senderName, senderPhone, senderJid, displayName, username } = getGroupSenderIdentity(message);
     return (
       <div key={message.key.id} data-message-id={message.key.id} className="mb-4 flex justify-end">
         <div className="chat-message-row flex min-w-0 max-w-[85%] items-start gap-1">
@@ -1668,7 +1659,7 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
               {message.status === "EDITED" && " · editada"}
             </span>
           </div>
-          {isGroupChat && <GroupSenderAvatar jid={senderJid} name={senderName || ""} src={senderPicture} instanceName={instance?.name} />}
+          {isGroupChat && <GroupSenderAvatar jid={senderJid} name={senderName || ""} />}
         </div>
       </div>
     );
@@ -1676,12 +1667,12 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
 
   const renderBubbleLeft = (message: Message) => {
     const isGroup = !!remoteJid?.endsWith("@g.us");
-    const { senderKey, senderName, senderPhone, senderJid, senderPicture, displayName, username } = getGroupSenderIdentity(message);
+    const { senderKey, senderName, senderPhone, senderJid, displayName, username } = getGroupSenderIdentity(message);
 
     return (
       <div key={message.key.id} data-message-id={message.key.id} className="mb-4 flex justify-start">
         <div className="chat-message-row flex min-w-0 max-w-[85%] items-start gap-1">
-          {isGroup && <GroupSenderAvatar jid={senderJid} name={senderName || ""} src={senderPicture} instanceName={instance?.name} />}
+          {isGroup && <GroupSenderAvatar jid={senderJid} name={senderName || ""} />}
           <div className="min-w-0">
             <div className="chat-bubble rounded-lg px-3 py-2 text-sm">
               {isGroup && (
@@ -1772,7 +1763,7 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
           <div className="flex min-w-0 items-center gap-2">
             {onBack && <Button type="button" variant="ghost" size="icon" className="chat-back-button h-10 w-10 shrink-0" onClick={onBack} aria-label={t("chat.back")}><ArrowLeft className="h-5 w-5" /></Button>}
             <Avatar className="h-10 w-10 shrink-0">
-              <AvatarImage src={chat?.profilePicUrl} alt={headerName} />
+              <ProfileAvatarImage jid={remoteJid} alt={headerName} />
               <AvatarFallback className="bg-muted text-muted-foreground">
                 <User className="h-5 w-5" />
               </AvatarFallback>
@@ -1972,7 +1963,7 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
                 className={`flex w-full items-center gap-3 rounded-lg p-2 text-left hover:bg-accent ${forwardSelectedJid === contact.remoteJid ? "bg-accent" : ""}`}
                 onClick={() => setForwardSelectedJid(contact.remoteJid)}>
                 <Avatar className="h-9 w-9 shrink-0">
-                  <AvatarImage src={contact.profilePicUrl} alt={contact.pushName || contact.remoteJid} />
+                  <ProfileAvatarImage jid={contact.remoteJid} alt={contact.pushName || contact.remoteJid} />
                   <AvatarFallback>
                     <User className="h-4 w-4" />
                   </AvatarFallback>
