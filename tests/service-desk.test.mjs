@@ -186,7 +186,7 @@ test('conversation status routes are tenant scoped, versioned and batched, with 
   const submenu = read('evolution-manager-v2/src/pages/instance/Chat/conversation-status.tsx');
   assert.match(submenu,/Status da Conversa/);
   assert.match(submenu,/Menu.SubContent/);
-  for (const label of ['Aberta','Em atendimento','Encerrada']) assert.ok(submenu.includes(label));
+  for (const label of ['Livre','Em atendimento','Encerrada']) assert.ok(submenu.includes(label));
 });
 
 test('explicit opening is required even for assigned agents and administrators', async () => {

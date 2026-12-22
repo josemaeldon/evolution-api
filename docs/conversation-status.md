@@ -1,9 +1,9 @@
 # Conversation status inside CloudBR Chat
 
-The contact conversation header and right side of the chat list show **Aberta**, **Em atendimento** or **Encerrada**. The three-dot contact menu contains a Status da Conversa submenu. Group conversations remain separate, as the desk intentionally supports only individual WhatsApp and LID contacts.
+The contact conversation header and right side of the chat list show **Livre**, **Em atendimento** or **Encerrada**. The three-dot contact menu contains a Status da Conversa submenu. Group conversations remain separate, as the desk intentionally supports only individual WhatsApp and LID contacts.
 
 The status is the existing DeskTicket lifecycle, not a second independent status:
-- Aberta = waiting: releases the current assignment and returns the conversation to the queue while retaining its department. Department auto-distribution continues to operate.
+- Livre = waiting: releases the current assignment and returns the conversation to the queue while retaining its department. Department auto-distribution continues to operate.
 - Em atendimento = active: assigns the acting company user when unassigned or reopening, or preserves the current assignment. The global superadmin without a company user can mark an unassigned conversation active; a company agent may claim it afterward. No synthetic user IDs are created.
 - Encerrada = closed: records closedAt and preserves the assignee for historical metrics.
 - Reopening a closed ticket resets cycle timestamps, satisfaction and the current funnel stage.
