@@ -11,6 +11,7 @@ type PresenceEvent = {
   data?: {
     id?: string;
     idAlt?: string | null;
+    sequence?: number;
     presences?: Record<string, { lastKnownPresence?: string } | string>;
   };
 };
@@ -37,10 +38,10 @@ export function useChatPresence(instanceName?: string, token?: string, _integrat
       if (!canSendPresence) return;
       requestQueue.current = requestQueue.current
         .catch(() => undefined)
-        .then(() => api.post(`/chat/sendPresence/${instanceName}`, { number: remoteJid, presence, delay: 0 }, requestConfig))
+        .then(() => api.post(`/chat/sendPresence/${instanceName}`, { number: normalizedRemoteJid, presence, delay: 0 }, { ...requestConfig, timeout: 5000 }))
         .catch((error) => console.error("Failed to update typing presence:", error));
     },
-    [canSendPresence, instanceName, remoteJid, requestConfig],
+    [canSendPresence, instanceName, normalizedRemoteJid, requestConfig],
   );
 
   const stopTyping = useCallback(() => {
@@ -71,7 +72,14 @@ export function useChatPresence(instanceName?: string, token?: string, _integrat
     [canSendPresence, sendPresence, stopTyping],
   );
 
-  useEffect(() => () => stopTyping(), [stopTyping]);
+  useEffect(() => {
+    const onVisibility = () => { if (document.hidden) stopTyping(); };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      stopTyping();
+    };
+  }, [stopTyping]);
 
   useEffect(() => {
     setContactTyping(false);
@@ -86,12 +94,20 @@ export function useChatPresence(instanceName?: string, token?: string, _integrat
       incomingTimer.current = null;
       setContactTyping(false);
     };
+    let lastSequence = 0;
     const handlePresence = (event: PresenceEvent) => {
       const data = event.data;
       const selectedJid = normalizedRemoteJid;
       const presenceJids = new Set([data?.id, data?.idAlt, ...Object.keys(data?.presences || {})].map(normalizeJid).filter((jid): jid is string => typeof jid === "string" && jid.length > 0));
       if (event.instance && event.instance !== instanceName) return;
       if (!data || !selectedJid || ![...presenceJids].some((jid) => contactJids.has(jid))) return;
+      if (typeof data.sequence === "number") {
+        if (data.sequence <= lastSequence) return;
+        lastSequence = data.sequence;
+      } else if (lastSequence) {
+        // Legacy webhook may arrive after a more recent direct presence event.
+        return;
+      }
       for (const jid of [data.id, data.idAlt].map(normalizeJid)) {
         if (jid) contactJids.add(jid);
       }
@@ -121,21 +137,38 @@ export function useChatPresence(instanceName?: string, token?: string, _integrat
       }
     };
 
+    let disposed = false;
+    let subscribing = false;
     const subscribe = () => {
-      api.post(`/chat/subscribePresence/${instanceName}`, { number: normalizedRemoteJid }, requestConfig)
-        .catch((error) => console.error("Failed to subscribe to typing presence:", error));
+      if (subscribing || disposed) return;
+      subscribing = true;
+      api.post(`/chat/subscribePresence/${instanceName}`, { number: normalizedRemoteJid }, { ...requestConfig, timeout: 10000 })
+        .then(({ data }) => {
+          if (disposed || !Array.isArray(data?.jids)) return;
+          for (const jid of data.jids) {
+            const normalized = normalizeJid(jid);
+            if (normalized) contactJids.add(normalized);
+          }
+        })
+        .catch((error) => console.error("Failed to subscribe to typing presence:", error))
+        .finally(() => { subscribing = false; });
     };
 
+    socket.on("manager.presence.update", handlePresence);
     socket.on("presence.update", handlePresence);
     socket.on("PRESENCE_UPDATE", handlePresence);
+    socket.on("manager.message.received", handleIncomingMessage);
     socket.on("messages.upsert", handleIncomingMessage);
-    socket.on("disconnect", clearIncoming);
+    socket.on("disconnect", () => { lastSequence = 0; clearIncoming(); });
     socket.on("connect", subscribe);
-    if (socket._socket?.connected) subscribe();
+    subscribe();
     socket.connect();
     const refresh = setInterval(() => { if (socket._socket?.connected) subscribe(); }, 60_000);
     return () => {
+      disposed = true;
       clearInterval(refresh);
+      socket.off("manager.presence.update");
+      socket.off("manager.message.received");
       socket.off("presence.update");
       socket.off("PRESENCE_UPDATE");
       socket.off("messages.upsert");
@@ -148,3 +181,4 @@ export function useChatPresence(instanceName?: string, token?: string, _integrat
 
   return { contactTyping, updateTyping, stopTyping };
 }
+

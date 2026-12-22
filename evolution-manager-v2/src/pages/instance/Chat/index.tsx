@@ -26,6 +26,7 @@ import { connectSocket, disconnectSocket } from "@/services/websocket/socket";
 import { Chat as ChatType } from "@/types/evolution.types";
 
 import { Messages } from "./messages";
+import { realtimeItems } from "./realtime";
 import { useCloudbrCalls } from "./calls";
 import { ContactConversationMenu, ConversationMenuItem, ConversationStatusBadge, conversationStatusLabels, type ConversationStatus, type ConversationStatusRecord } from "./conversation-status";
 
@@ -166,8 +167,7 @@ function Chat() {
 
   useEffect(() => {
     if (!instance?.name) return;
-    const serverUrl = getToken(TOKEN_ID.API_URL);
-    if (!serverUrl) return;
+    const serverUrl = getToken(TOKEN_ID.API_URL) || window.location.origin;
 
     const socket = connectSocket(serverUrl, instance.token, instance.name);
 
@@ -178,13 +178,14 @@ function Chat() {
 
       const key = data.data?.key;
       const messageId = key?.id ? `${jid}:${key.id}` : "";
-      if (key?.fromMe === false && messageId && !seenMessageIdsRef.current.has(messageId)) {
+      const isNew = !messageId || !seenMessageIdsRef.current.has(messageId);
+      if (key?.fromMe === false && messageId && isNew) {
         seenMessageIdsRef.current.add(messageId);
         if (seenMessageIdsRef.current.size > 5000) seenMessageIdsRef.current.delete(seenMessageIdsRef.current.values().next().value!);
       }
 
       // The list badge counts only messages still awaiting a read receipt.
-      if (key?.fromMe === false && key.id && data.data?.status === "DELIVERY_ACK" && activeChatRef.current !== jid) {
+      if (isNew && key?.fromMe === false && key.id && data.data?.status === "DELIVERY_ACK" && activeChatRef.current !== jid) {
         const unreadIds = realtimeUnreadIdsRef.current.get(jid) || new Set<string>();
         unreadIds.add(key.id);
         realtimeUnreadIdsRef.current.set(jid, unreadIds);
@@ -217,11 +218,29 @@ function Chat() {
       });
     };
 
-    socket.on("messages.upsert", handle);
-    socket.on("send.message", handle);
+    const handleBatch = (event: any) => {
+      for (const data of realtimeItems<any>(event, instance.name)) handle({ instance: instance.name, data });
+    };
+    socket.on("manager.message.received", handleBatch);
+    socket.on("messages.upsert", handleBatch);
+    socket.on("send.message", handleBatch);
+    let deskRefresh: ReturnType<typeof setTimeout> | undefined;
+    const refreshDesk = () => {
+      if (deskRefresh) clearTimeout(deskRefresh);
+      deskRefresh = setTimeout(() => void queryClient.invalidateQueries({ queryKey: ["desk", instance.id, "conversation-statuses"] }), 200);
+    };
+    socket.on("manager.message.persisted", refreshDesk);
+    socket.on("connect", () => {
+      void queryClient.invalidateQueries({ queryKey: ["chats", "findChats"] });
+      refreshDesk();
+    });
     socket.connect();
 
     return () => {
+      if (deskRefresh) clearTimeout(deskRefresh);
+      socket.off("manager.message.persisted");
+      socket.off("manager.message.received");
+      socket.off("connect");
       socket.off("messages.upsert");
       socket.off("send.message");
       disconnectSocket(socket);

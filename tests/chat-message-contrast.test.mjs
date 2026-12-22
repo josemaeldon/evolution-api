@@ -88,3 +88,45 @@ test('status mention notification has a readable card in both directions, includ
   assert.match(messages, /offset: 2, page: 1/);
   assert.match(messages, /getStatusMention\(quoted\)/);
 });
+
+test('real-time events are scoped and accept batched messages, aliases and device JIDs', async () => {
+  const { realtimeItems, matchesRealtimeChat } = await import('data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes(read('pages/instance/Chat/realtime.ts'))).toString('base64'));
+  const msg = { key: { id: 'm1', remoteJid: '123456789@lid', remoteJidAlt: '5591999999999@s.whatsapp.net' } };
+  assert.deepEqual(realtimeItems({ instance: 'alpha', data: [msg, msg] }, 'alpha'), [msg, msg]);
+  assert.deepEqual(realtimeItems({ instance: 'alpha', data: msg }, 'alpha'), [msg]);
+  assert.deepEqual(realtimeItems({ instance: 'other', data: msg }, 'alpha'), []);
+  assert.deepEqual(realtimeItems(undefined, 'alpha'), []);
+  assert.equal(matchesRealtimeChat(msg.key, '5591999999999:2@s.whatsapp.net'), true);
+  assert.equal(matchesRealtimeChat(msg.key, '123456789@lid'), true);
+  assert.equal(matchesRealtimeChat(msg.key, '123456789@g.us'), false);
+  assert.equal(matchesRealtimeChat(undefined, undefined), false);
+});
+
+test('manager previews bypass the serialized history queue without duplicating public sends', () => {
+  const provider = readFileSync(new URL('../src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts', import.meta.url), 'utf8');
+  const ws = readFileSync(new URL('../src/api/integrations/event/websocket/websocket.controller.ts', import.meta.url), 'utf8');
+  const preview = provider.indexOf("'manager.message.received'");
+  assert.ok(preview > 0 && preview < provider.indexOf('this.eventProcessingQueue = this.eventProcessingQueue.then'));
+  assert.match(provider, /incoming\?\.type === 'notify' && !incoming.requestId/);
+  assert.match(provider, /await \(async \(\) => \{\s+if \(isVideo/);
+  assert.match(ws, /this\.socket\.to\(`manager:\$\{instanceName\}`\)\.emit\(event, \{ instance: instanceName, data \}\)/);
+  assert.match(messages, /managerPending: message\.managerPending && !stored/);
+  assert.match(messages, /!\(message as RealtimeMessage\)\.managerPending/);
+  assert.match(messages, /socket\.on\("manager\.message\.persisted"/);
+});
+
+test('typing sends immediately to valid chat JIDs and restores subscriptions after reconnect', () => {
+  const presence = read('pages/instance/Chat/use-chat-presence.ts');
+  const socket = read('services/websocket/socket.ts');
+  const provider = readFileSync(new URL('../src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts', import.meta.url), 'utf8');
+  assert.match(socket, /transports: \["polling", "websocket"\]/);
+  assert.match(socket, /reconnectionAttempts: Infinity/);
+  assert.doesNotMatch(socket, /unavailableSockets/);
+  assert.match(presence, /socket\.on\("connect", subscribe\)/);
+  assert.match(presence, /socket\.on\("manager\.presence\.update"/);
+  assert.match(presence, /presence, delay: 0/);
+  assert.match(presence, /setTimeout\(stopTyping, 3000\)/);
+  const send = provider.slice(provider.indexOf('public async sendPresence(data:'), provider.indexOf('public async setPresence(data:'));
+  assert.ok(send.indexOf('await this.client.sendPresenceUpdate(data.presence, sender)') < send.indexOf('this.whatsappNumber'));
+  assert.match(messages, /className="chat-typing-bubble/);
+});

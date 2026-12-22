@@ -189,6 +189,12 @@ export class WebsocketController extends EventController implements EventControl
     return this.io;
   }
 
+  // Low-latency preview/status events are scoped to authenticated manager rooms.
+  public emitManager(instanceName: string, event: string, data: object): void {
+    if (!this.status || !this.socket) return;
+    this.socket.to(`manager:${instanceName}`).emit(event, { instance: instanceName, data });
+  }
+
   public async emit({
     instanceName,
     origin,
@@ -254,3 +260,4 @@ export class WebsocketController extends EventController implements EventControl
     }
   }
 }
+

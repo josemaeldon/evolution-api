@@ -42,10 +42,13 @@ import { connectSocket, disconnectSocket } from "@/services/websocket/socket";
 import { MediaOptions, validateChatAttachment } from "../EmbedChatMessage/InputMessage/media-options";
 import { SelectedMedia } from "../EmbedChatMessage/InputMessage/selected-media";
 import { useChatPresence } from "./use-chat-presence";
+import { matchesRealtimeChat, realtimeItems } from "./realtime";
 import { type ConversationEntry, PrivateNoteComposer, TimelineEntry, useConversationTimeline } from "./conversation-timeline";
 import { WhatsAppFormattedText } from "./whatsapp-formatted-text";
 import { formatTextSelection } from "./whatsapp-formatting";
 import { findMentionedStatus, getStatusMention, statusMentionLabel } from "./status-mention";
+
+type RealtimeMessage = Message & { managerPending?: boolean };
 
 type MessagesProps = {
   onBack?: () => void;
@@ -661,6 +664,7 @@ const DeferredMessageContent = ({ message, instanceName, token }: { message: Mes
     return () => observer.disconnect();
   }, [isMedia, visible]);
 
+  if (isMedia && (message as RealtimeMessage).managerPending) return <span className="text-sm chat-bubble-secondary">{messagePreview(message)} · Recebendo mídia…</span>;
   if (!isMedia) return <MessageContent message={message} instanceName={instanceName} token={token} />;
   return (
     <div ref={containerRef} className={visible ? undefined : "min-h-20 min-w-32"}>
@@ -775,7 +779,8 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
     focusedRequestRef.current = focusRequest;
     textareaRef.current.focus();
   }, [focusRequest, isSending, recordingActive, textareaRef]);
-  const [realtimeMessages, setRealtimeMessages] = useState<Message[]>([]);
+  const [realtimeMessages, setRealtimeMessages] = useState<RealtimeMessage[]>([]);
+  const [socketConnected, setSocketConnected] = useState(false);
   const [deliveryStatuses, setDeliveryStatuses] = useState<Record<string, string>>({});
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [forwardSource, setForwardSource] = useState<Message | null>(null);
@@ -1061,7 +1066,9 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
     queryFn: () => fetchMessagesPage({ instanceName: instance!.name, remoteJid: remoteJid!, offset: PAGE_SIZE, page: 1 }),
     enabled: !!instance?.name && !!remoteJid,
     // Keep incoming messages responsive when Socket.IO is unavailable behind a proxy.
-    refetchInterval: 1500,
+    refetchInterval: socketConnected ? 15_000 : 1500,
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
   });
   const messages = messagePage?.records;
   const hasOlder = (messagePage?.pages || 0) > olderPages.length + 1;
@@ -1108,6 +1115,9 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
       messageMap.set(message.key.id, {
         ...stored,
         ...message,
+        ...(stored && message.managerPending ? stored : {}),
+        message: { ...(stored ? messageContent(stored) : {}), ...messageContent(message), ...(stored && message.managerPending ? messageContent(stored) : {}) },
+        managerPending: message.managerPending && !stored,
         status: mergeDeliveryStatus(stored?.status, message.status) || message.status || stored?.status,
         pushName: usefulSenderName(message.pushName) || usefulSenderName(stored?.pushName) || message.pushName || stored?.pushName,
         managerSenderId: message.managerSenderId ?? stored?.managerSenderId,
@@ -1165,7 +1175,7 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
   useEffect(() => {
     if (!instance?.name || !instance.token || !remoteJid || !allMessages.length) return;
     const unreadMessages = allMessages.filter(
-      (message) => !message.key.fromMe && message.key.remoteJid === remoteJid && message.status === "DELIVERY_ACK" && !readReceiptIdsRef.current.has(message.key.id),
+      (message) => !message.key.fromMe && !(message as RealtimeMessage).managerPending && matchesRealtimeChat(message.key, remoteJid) && message.status === "DELIVERY_ACK" && !readReceiptIdsRef.current.has(message.key.id),
     );
     if (!unreadMessages.length) return;
     unreadMessages.forEach((message) => readReceiptIdsRef.current.add(message.key.id));
@@ -1189,47 +1199,33 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
   useEffect(() => {
     if (!instance?.name || !remoteJid) return;
 
-    const serverUrl = getToken(TOKEN_ID.API_URL);
-    if (!serverUrl) {
-      console.error("API URL not found in localStorage");
-      return;
-    }
+    const serverUrl = getToken(TOKEN_ID.API_URL) || window.location.origin;
 
     const socket = connectSocket(serverUrl, instance.token, instance.name);
 
     // Function to update messages from websocket events
-    const updateMessagesFromWebsocket = (_eventType: string, data: any) => {
-      if (!instance) return;
-
-      if (data.instance !== instance.name) {
-        return;
-      }
-
-      if (data?.data?.key?.remoteJid !== remoteJid) {
-        return;
-      }
-
-      const message = data.data;
-
-      setRealtimeMessages((prevMessages) => {
-        // Check if message already exists
-        const existingIndex = prevMessages.findIndex((msg) => msg.key.id === message.key.id);
-
-        if (existingIndex !== -1) {
-          // Update existing message
-          const updatedMessages = [...prevMessages];
-          updatedMessages[existingIndex] = {
-            ...updatedMessages[existingIndex],
+    const updateMessagesFromWebsocket = (data: any, pending = false) => {
+      const incoming = realtimeItems<RealtimeMessage>(data, instance.name).filter(
+        message => !!message?.key?.id && matchesRealtimeChat(message.key, remoteJid),
+      );
+      if (!incoming.length) return;
+      setRealtimeMessages(previous => {
+        const byId = new Map(previous.map(message => [message.key.id, message]));
+        for (const message of incoming) {
+          const existing = byId.get(message.key.id);
+          if (pending && existing) continue;
+          byId.set(message.key.id, {
+            ...existing,
             ...message,
-            managerSenderId: message.managerSenderId ?? updatedMessages[existingIndex].managerSenderId,
-            managerSenderName: message.managerSenderName ?? updatedMessages[existingIndex].managerSenderName,
-            managerSigned: message.managerSigned ?? updatedMessages[existingIndex].managerSigned,
-          };
-          return updatedMessages;
-        } else {
-          // Add new message
-          return [...prevMessages, message];
+            managerPending: pending,
+            key: { ...existing?.key, ...message.key },
+            message: { ...(existing ? messageContent(existing) : {}), ...messageContent(message) },
+            managerSenderId: message.managerSenderId ?? existing?.managerSenderId,
+            managerSenderName: message.managerSenderName ?? existing?.managerSenderName,
+            managerSigned: message.managerSigned ?? existing?.managerSigned,
+          });
         }
+        return Array.from(byId.values());
       });
     };
 
@@ -1239,7 +1235,7 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
       setDeliveryStatuses(previous => {
         const next = { ...previous };
         for (const update of updates) {
-          if (!update || (update.remoteJid || update.key?.remoteJid) !== remoteJid) continue;
+          if (!update || !matchesRealtimeChat(update.key || update, remoteJid)) continue;
           const id = update.keyId || update.key?.id;
           const status = mergeDeliveryStatus(next[id], update.status);
           if (id && status) next[id] = status;
@@ -1250,13 +1246,25 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
 
     // Set up event listeners
     socket.on("messages.upsert", (data: any) => {
-      updateMessagesFromWebsocket("messages.upsert", data);
+      updateMessagesFromWebsocket(data);
     });
 
     socket.on("send.message", (data: any) => {
-      updateMessagesFromWebsocket("send.message", data);
+      updateMessagesFromWebsocket(data);
     });
 
+    socket.on("manager.message.received", data => updateMessagesFromWebsocket(data, true));
+    socket.on("manager.message.persisted", data => updateMessagesFromWebsocket(data));
+    const onConnect = () => {
+      setSocketConnected(true);
+      void queryClient.invalidateQueries({ queryKey: ["chats", "findMessages", instance.name, remoteJid, PAGE_SIZE] });
+    };
+    const onDisconnect = () => setSocketConnected(false);
+    socket.on("connect", onConnect);
+    socket.on("disconnect", onDisconnect);
+    socket.on("connect_error", onDisconnect);
+    if (socket._socket?.connected) onConnect();
+    else onDisconnect();
     socket.on("messages.update", (data: any) => {
       updateMessageStatus(data);
     });
@@ -1265,12 +1273,17 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
 
     // Cleanup function
     return () => {
+      socket.off("manager.message.received");
+      socket.off("manager.message.persisted");
+      socket.off("connect");
+      socket.off("disconnect");
+      socket.off("connect_error");
       socket.off("messages.upsert");
       socket.off("send.message");
       socket.off("messages.update");
       disconnectSocket(socket);
     };
-  }, [instance?.name, remoteJid]);
+  }, [instance?.name, instance?.token, remoteJid, queryClient]);
 
   const { visibleMessages, reactionsByTarget } = useMemo(() => {
     const reactions = new Map<string, Map<string, MessageReaction>>();

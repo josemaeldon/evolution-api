@@ -64,7 +64,7 @@ import { chatwootImport } from '@api/integrations/chatbot/chatwoot/utils/chatwoo
 import * as s3Service from '@api/integrations/storage/s3/libs/minio.server';
 import { ProviderFiles } from '@api/provider/sessions';
 import { PrismaRepository, Query } from '@api/repository/repository.service';
-import { chatbotController, waMonitor } from '@api/server.module';
+import { chatbotController, eventManager, waMonitor } from '@api/server.module';
 import { handleAutomationInbound } from '@api/services/automation.service';
 import { reopenDeskOnInbound } from '@api/services/desk.service';
 import { baileysAutomationReply } from '@api/services/automation-reply';
@@ -1463,6 +1463,7 @@ export class BaileysStartupService extends ChannelStartupService {
             messageRaw.pushName = await this.resolveGroupMessageSenderName(received, messageRaw.pushName);
           }
 
+          const originalRemoteJid = messageRaw.key.remoteJid;
           if (messageRaw.key.remoteJid?.includes('@lid') && messageRaw.key.remoteJidAlt) {
             messageRaw.key.remoteJid = messageRaw.key.remoteJidAlt;
           }
@@ -1659,6 +1660,9 @@ export class BaileysStartupService extends ChannelStartupService {
             // eslint-disable-next-line @typescript-eslint/no-unused-vars
             const { pollUpdates, ...messageData } = messageRaw;
             const msg = await this.prismaRepository.message.create({ data: messageData });
+            if (!isStatusBroadcast) {
+              eventManager.websocket.emitManager(this.instance.name, 'manager.message.persisted', { ...msg, key: { ...messageRaw.key, remoteJidAlt: originalRemoteJid !== messageRaw.key.remoteJid ? originalRemoteJid : messageRaw.key.remoteJidAlt } });
+            }
 
             const { remoteJid } = received.key;
             const timestamp = msg.messageTimestamp;
@@ -1689,71 +1693,73 @@ export class BaileysStartupService extends ChannelStartupService {
 
             if (isMedia && this.shouldSaveMedia(messageRaw.key.remoteJid)) {
               try {
-                if (isVideo && !this.configService.get<S3>('S3').SAVE_VIDEO) {
-                  this.logger.warn('Video upload is disabled. Skipping video upload.');
-                  // Skip video upload by returning early from this block
-                  return;
-                }
-
-                const message: any = { ...received, message: normalizedReceivedContent };
-
-                // Verificação adicional para garantir que há conteúdo de mídia real
-                const hasRealMedia = this.hasValidMediaContent(message);
-
-                if (!hasRealMedia) {
-                  this.logger.warn('Message detected as media but contains no valid media content');
-                } else {
-                  const media = await this.getBase64FromMediaMessage({ message }, true);
-
-                  if (!media) {
-                    this.logger.verbose('No valid media to upload (messageContextInfo only), skipping MinIO');
+                await (async () => {
+                  if (isVideo && !this.configService.get<S3>('S3').SAVE_VIDEO) {
+                    this.logger.warn('Video upload is disabled. Skipping video upload.');
+                    // Skip only this upload, not subsequent messages.
                     return;
                   }
 
-                  const { buffer, mediaType, fileName } = media;
-                  const sizeBytes = Buffer.byteLength(buffer);
-                  if (!(await hasCompanyStorageCapacity(this.prismaRepository, this.instanceId, sizeBytes))) {
-                    this.logger.warn(`Company storage quota reached; skipping media ${msg.id}`);
+                  const message: any = { ...received, message: normalizedReceivedContent };
+
+                  // Verificação adicional para garantir que há conteúdo de mídia real
+                  const hasRealMedia = this.hasValidMediaContent(message);
+
+                  if (!hasRealMedia) {
+                    this.logger.warn('Message detected as media but contains no valid media content');
                   } else {
-                    const mimetype = mimeTypes.lookup(fileName).toString();
-                    const storageTarget = await getCompanyStorageTarget(this.prismaRepository, this.instanceId);
-                    const fullName = join(
-                      `${this.instance.id}`,
-                      received.key.remoteJid,
-                      mediaType,
-                      `${Date.now()}_${fileName}`,
-                    );
-                    const uploadResult = await s3Service.uploadFile(
-                      fullName,
-                      buffer,
-                      sizeBytes,
-                      {
-                        'Content-Type': mimetype,
-                      },
-                      storageTarget,
-                    );
-                    if (uploadResult instanceof Error) throw uploadResult;
+                    const media = await this.getBase64FromMediaMessage({ message }, true);
 
-                    await this.prismaRepository.media.create({
-                      data: {
-                        messageId: msg.id,
-                        instanceId: this.instanceId,
-                        type: mediaType,
-                        fileName: fullName,
-                        mimetype,
+                    if (!media) {
+                      this.logger.verbose('No valid media to upload (messageContextInfo only), skipping MinIO');
+                      return;
+                    }
+
+                    const { buffer, mediaType, fileName } = media;
+                    const sizeBytes = Buffer.byteLength(buffer);
+                    if (!(await hasCompanyStorageCapacity(this.prismaRepository, this.instanceId, sizeBytes))) {
+                      this.logger.warn(`Company storage quota reached; skipping media ${msg.id}`);
+                    } else {
+                      const mimetype = mimeTypes.lookup(fileName).toString();
+                      const storageTarget = await getCompanyStorageTarget(this.prismaRepository, this.instanceId);
+                      const fullName = join(
+                        `${this.instance.id}`,
+                        received.key.remoteJid,
+                        mediaType,
+                        `${Date.now()}_${fileName}`,
+                      );
+                      const uploadResult = await s3Service.uploadFile(
+                        fullName,
+                        buffer,
                         sizeBytes,
-                        storageBackend: storageTarget.backend,
-                        storageBucket: storageTarget.bucket,
-                      },
-                    });
+                        {
+                          'Content-Type': mimetype,
+                        },
+                        storageTarget,
+                      );
+                      if (uploadResult instanceof Error) throw uploadResult;
 
-                    const mediaUrl = await s3Service.getObjectUrl(fullName, undefined, storageTarget);
+                      await this.prismaRepository.media.create({
+                        data: {
+                          messageId: msg.id,
+                          instanceId: this.instanceId,
+                          type: mediaType,
+                          fileName: fullName,
+                          mimetype,
+                          sizeBytes,
+                          storageBackend: storageTarget.backend,
+                          storageBucket: storageTarget.bucket,
+                        },
+                      });
 
-                    messageRaw.message.mediaUrl = mediaUrl;
+                      const mediaUrl = await s3Service.getObjectUrl(fullName, undefined, storageTarget);
 
-                    await this.prismaRepository.message.update({ where: { id: msg.id }, data: messageRaw });
+                      messageRaw.message.mediaUrl = mediaUrl;
+
+                      await this.prismaRepository.message.update({ where: { id: msg.id }, data: messageRaw });
+                    }
                   }
-                }
+                })();
               } catch (error) {
                 this.logger.error(['Error on upload file to minio', error?.message, error?.stack]);
               }
@@ -2291,7 +2297,17 @@ export class BaileysStartupService extends ChannelStartupService {
     // Presence is transient: do not wait for history sync or message persistence.
     const client = this.client;
     let presenceQueue = Promise.resolve();
+    const latestPresence = new Map<string, number>();
+    let presenceSequence = 0;
     client.ev.on('presence.update', (payload) => {
+      const sequence = presenceSequence = Math.max(Date.now() * 1000, presenceSequence + 1);
+      latestPresence.set(payload.id, sequence);
+      const oldest = latestPresence.keys().next().value;
+      if (latestPresence.size > 2000 && oldest) latestPresence.delete(oldest);
+      if (!this.endSession && this.client === client &&
+          !(this.localSettings.groupsIgnore && payload.id.includes('@g.us'))) {
+        eventManager.websocket.emitManager(this.instance.name, 'manager.presence.update', { ...payload, sequence });
+      }
       presenceQueue = presenceQueue
         .then(async () => {
           if (
@@ -2313,6 +2329,9 @@ export class BaileysStartupService extends ChannelStartupService {
             }
           }
           if (this.endSession || this.client !== client) return;
+          if (idAlt && latestPresence.get(payload.id) === sequence) {
+            eventManager.websocket.emitManager(this.instance.name, 'manager.presence.update', { ...payload, idAlt, sequence });
+          }
           void this.sendDataWebhook(Events.PRESENCE_UPDATE, { ...payload, idAlt }).catch((error) =>
             this.logger.error(error),
           );
@@ -2321,6 +2340,32 @@ export class BaileysStartupService extends ChannelStartupService {
     });
 
     this.client.ev.process(async (events) => {
+      const incoming = events['messages.upsert'];
+      if (!this.endSession && this.client === client && incoming?.type === 'notify' && !incoming.requestId) {
+        for (const received of incoming.messages) {
+          try {
+            const key = received.key;
+            const content = received.message;
+            if (!key?.id || !key.remoteJid || !content || key.fromMe !== false ||
+                key.remoteJid.endsWith('@broadcast') || key.remoteJid.endsWith('@newsletter') ||
+                (this.localSettings.groupsIgnore && isJidGroup(key.remoteJid)) ||
+                received.messageStubParameters?.length || content.protocolMessage ||
+                content.editedMessage || content.secretEncryptedMessage || content.pollUpdateMessage ||
+                content.conversation === 'requestPlaceholder' || content.conversation === 'onDemandHistSync' ||
+                content.extendedTextMessage?.text === 'requestPlaceholder' ||
+                content.extendedTextMessage?.text === 'onDemandHistSync') continue;
+            const preview = this.prepareMessage({ ...received, key: { ...key } });
+            if (preview.key.remoteJid.includes('@lid') && preview.key.remoteJidAlt) {
+              const original = preview.key.remoteJid;
+              preview.key.remoteJid = preview.key.remoteJidAlt;
+              preview.key.remoteJidAlt = original;
+            }
+            eventManager.websocket.emitManager(this.instance.name, 'manager.message.received', preview);
+          } catch (error) {
+            this.logger.warn(`Manager message preview failed: ${String(error)}`);
+          }
+        }
+      }
       this.eventProcessingQueue = this.eventProcessingQueue.then(async () => {
         try {
           if (!this.endSession) {
@@ -3121,6 +3166,7 @@ export class BaileysStartupService extends ChannelStartupService {
   public async subscribePresence({ number }: SubscribePresenceDto) {
     try {
       const client = this.client;
+      const directSubscription = Promise.allSettled([client.presenceSubscribe(number)]);
       const jids = new Set([number]);
       try {
         const alt = isLidUser(number)
@@ -3132,12 +3178,12 @@ export class BaileysStartupService extends ChannelStartupService {
       } catch (error) {
         this.logger.error(error);
       }
-      const subscriptions = await Promise.allSettled([...jids].map((jid) => client.presenceSubscribe(jid)));
+      const subscriptions = [...await directSubscription, ...await Promise.allSettled([...jids].filter(jid => jid !== number).map(jid => client.presenceSubscribe(jid)))];
       if (subscriptions.every((result) => result.status === 'rejected')) {
         const failure = subscriptions[0];
         if (failure.status === 'rejected') throw failure.reason;
       }
-      return { subscribed: true };
+      return { subscribed: true, jids: [...jids] };
     } catch (error) {
       this.logger.error(error);
       throw new BadRequestException(error.toString());
@@ -3147,6 +3193,23 @@ export class BaileysStartupService extends ChannelStartupService {
   public async sendPresence(data: SendPresenceDto) {
     try {
       const { number } = data;
+
+      // Interactive typing already has a chat JID. Avoid onWhatsApp/group metadata
+      // lookups for every keystroke; do not change delayed API send semantics.
+      if (data.delay === 0 && /^(?:\d+)(?::\d+)?@(?:s\.whatsapp\.net|lid)$/.test(number) &&
+          (data.presence === 'composing' || data.presence === 'paused' || data.presence === 'recording')) {
+        let sender = number.replace(/:\d+(?=@)/, '');
+        if (isPnUser(sender)) {
+          try {
+            const lid = await this.client.signalRepository.lidMapping.getLIDForPN(sender);
+            if (lid && isLidUser(lid)) sender = lid;
+          } catch (error) {
+            this.logger.verbose(`Typing LID lookup unavailable: ${String(error)}`);
+          }
+        }
+        await this.client.sendPresenceUpdate(data.presence, sender);
+        return { presence: data.presence };
+      }
 
       const isWA = (await this.whatsappNumber({ numbers: [number] }))?.shift();
 
