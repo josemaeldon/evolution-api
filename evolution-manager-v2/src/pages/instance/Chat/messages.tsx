@@ -1,7 +1,7 @@
 import { ProfileAvatarImage } from "@/components/profile-avatar-image";
 import "./style.css";
 import { deliveryLabel, mergeDeliveryStatus } from "./message-status";
-import { ArrowLeft, Bold, Braces, Code2, Copy, Forward, Italic, List, ListOrdered, MoreHorizontal, Quote, Reply, Send, Strikethrough, Trash2, Upload, User, X } from "lucide-react";
+import { ArrowLeft, Bold, Braces, CircleDot, Code2, Copy, Forward, Italic, List, ListOrdered, MoreHorizontal, Quote, Reply, Send, Strikethrough, Trash2, Upload, User, X } from "lucide-react";
 import { ReactNode, RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams } from "react-router-dom";
@@ -45,6 +45,7 @@ import { useChatPresence } from "./use-chat-presence";
 import { type ConversationEntry, PrivateNoteComposer, TimelineEntry, useConversationTimeline } from "./conversation-timeline";
 import { WhatsAppFormattedText } from "./whatsapp-formatted-text";
 import { formatTextSelection } from "./whatsapp-formatting";
+import { findMentionedStatus, getStatusMention, statusMentionLabel } from "./status-mention";
 
 type MessagesProps = {
   onBack?: () => void;
@@ -330,7 +331,7 @@ const normalizeMessageForDisplay = (message: Message): Message => {
       ...(message.message?.mediaUrl && { mediaUrl: message.message.mediaUrl }),
       ...(message.message?.base64 && { base64: message.message.base64 }),
     },
-    messageType: contentType || message.messageType,
+    messageType: getStatusMention(content, message.messageType) ? "statusMentionMessage" : contentType || message.messageType,
   };
 };
 
@@ -359,7 +360,7 @@ const copyableMessageText = (message: Message): string => {
 };
 
 const messagePreview = (message: Message): string =>
-  copyableMessageText(message) ||
+  (getStatusMention(message.message, message.messageType) ? "Menção em status" : copyableMessageText(message)) ||
   {
     imageMessage: "Imagem",
     videoMessage: "Vídeo",
@@ -404,6 +405,7 @@ const quotedContentPreview = (message: Message): string | null => {
     content.extendedTextMessage || content.imageMessage || content.videoMessage || content.audioMessage || content.documentMessage || content.documentWithCaptionMessage?.message?.documentMessage;
   const quoted = message.contextInfo?.quotedMessage || content.contextInfo?.quotedMessage || body?.contextInfo?.quotedMessage;
   if (!quoted) return null;
+  if (getStatusMention(quoted)) return "Menção em status";
   const text =
     quoted.conversation || quoted.extendedTextMessage?.text || quoted.imageMessage?.caption || quoted.videoMessage?.caption || quoted.documentMessage?.caption || quoted.documentMessage?.fileName;
   return text || (quoted.imageMessage ? "Imagem" : quoted.videoMessage ? "Vídeo" : quoted.audioMessage ? "Áudio" : quoted.documentMessage ? "Documento" : "Mensagem");
@@ -421,6 +423,66 @@ const QuotedContent = ({ message, onJump }: { message: Message; onJump: (message
   ) : (
     <div className="mb-2 max-w-full overflow-hidden chat-bubble-quote rounded border-l-2 px-2 py-1 text-xs">{content}</div>
   );
+};
+
+// The outer chat key determines direction; the protocol key points at a different message.
+const StatusMentionContent = ({ message, instanceName, token }: { message: Message; instanceName?: string; token?: string }) => {
+  const mention = getStatusMention(message.message, message.messageType);
+  const reference = mention?.reference;
+  const [view, setView] = useState(false);
+  const { data: account } = useManagerAccount();
+  const scope = localStorage.getItem("managerSaas") === "company"
+    ? (account?.id ? `${account.companyId}|${account.id}` : "")
+    : (getToken(TOKEN_ID.TOKEN) ? `global|${getToken(TOKEN_ID.API_URL)}` : "");
+  const statusQuery = useQuery({
+    queryKey: ["chat", "mentioned-status", scope, instanceName, message.key.id, reference?.id, reference?.fromMe, reference?.participant],
+    enabled: view && !!scope && !!instanceName && !!token && !!reference,
+    queryFn: async ({ signal }) => {
+      // The contact status list excludes our own posts. Query just the referenced
+      // broadcast message, including own statuses, and never fetch expired media.
+      const now = Date.now();
+      const { data } = await api.post<{ messages?: { records?: Message[] } }>(
+        `/chat/findMessages/${encodeURIComponent(instanceName!)}`,
+        { where: { key: { id: reference!.id, remoteJid: "status@broadcast", fromMe: reference!.fromMe },
+          messageTimestamp: { gte: new Date(now - 86400000).toISOString(), lte: new Date(now).toISOString() } },
+          offset: 2, page: 1 },
+        { headers: { apikey: token }, signal },
+      );
+      return findMentionedStatus(data?.messages?.records || [], reference!, now) || null;
+    },
+    retry: false, staleTime: 0, gcTime: 0,
+  });
+  const original = statusQuery.data ? normalizeMessageForDisplay(statusQuery.data) : null;
+  const media = original?.messageType;
+  const caption = original ? [original.message.conversation, original.message.text, original.message.extendedTextMessage?.text,
+    original.message.imageMessage?.caption, original.message.videoMessage?.caption].find(value => typeof value === "string" && value.trim()) || "" : "";
+  const supported = !!original && (["imageMessage", "videoMessage", "audioMessage"].includes(media || "") || !!caption);
+
+  return <div className="chat-bubble-card max-w-xs space-y-2 rounded-lg border p-3">
+    <div className="flex items-center gap-2 font-semibold">
+      <CircleDot className="h-5 w-5 shrink-0" aria-hidden="true" />
+      <span>Menção em status</span>
+    </div>
+    <p className="text-sm">{statusMentionLabel(message.key.fromMe)}</p>
+    {!reference && <p className="text-xs chat-bubble-secondary">O status original não foi incluído nesta mensagem.</p>}
+    {!!reference && !!scope && !!instanceName && !!token &&
+      <button type="button" className="chat-bubble-action w-full rounded-md border px-2 text-sm font-medium" aria-expanded={view}
+        onClick={() => { if (view) setView(false); else { setView(true); if (statusQuery.isError) void statusQuery.refetch(); } }}>
+        {view ? "Ocultar status original" : "Ver status original"}
+      </button>}
+    {view && <div className="space-y-2" aria-live="polite">
+      {statusQuery.isFetching ? <p className="text-xs chat-bubble-secondary">Consultando status original…</p> :
+        statusQuery.isError ? <div className="space-y-2"><p className="text-xs chat-bubble-secondary">Não foi possível consultar o status.</p>
+          <button type="button" className="chat-bubble-action w-full rounded-md border px-2 text-sm" onClick={() => void statusQuery.refetch()}>Tentar novamente</button></div> :
+        !supported ? <p className="text-xs chat-bubble-secondary">Status original indisponível. Ele pode ter expirado ou não ter sido sincronizado.</p> :
+        <>
+          {media === "imageMessage" && <ChatMessageImage message={original!} instanceName={instanceName} token={token} className="max-h-64 max-w-full rounded-lg object-contain" />}
+          {media === "videoMessage" && <ChatVideoMessage message={original!} instanceName={instanceName} token={token} />}
+          {media === "audioMessage" && <ChatAudioMessage message={original!} instanceName={instanceName} token={token} />}
+          {caption && <WhatsAppFormattedText text={caption} className="text-sm" />}
+        </>}
+    </div>}
+  </div>;
 };
 
 // Component to render different message types based on messageType
@@ -539,6 +601,9 @@ const MessageContent = ({ message, instanceName, token }: { message: Message; in
 
     case "reactionMessage":
       return <span>{message.message?.reactionMessage?.text ? `Reagiu com ${message.message.reactionMessage.text}` : "Reação removida"}</span>;
+
+    case "statusMentionMessage":
+      return <StatusMentionContent key={message.key.id} message={message} instanceName={instanceName} token={token} />;
 
     case "protocolMessage":
       return <span>Atualização da mensagem</span>;

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
 
 const read = (path) => readFileSync(new URL('../evolution-manager-v2/src/' + path, import.meta.url), 'utf8');
@@ -47,4 +48,43 @@ test('message bubbles use paired colors and interactive controls do not fade tex
   assert.match(interactive, /<div className="chat-bubble-action /);
   assert.match(interactive, /chat-bubble-card/);
   assert.doesNotMatch(interactive, /opacity-\d+|hover:bg-muted/);
+});
+
+test('status mention notification has a readable card in both directions, including wrapped history', async () => {
+  const { getStatusMention, statusMentionLabel, findMentionedStatus } = await import('data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes(read('pages/instance/Chat/status-mention.ts'))).toString('base64'));
+  // Original WhatsApp shape with synthetic identifiers; context metadata is not rendered.
+  const payload = {
+    messageContextInfo: { messageSecret: 'not-user-content' },
+    statusMentionMessage: { message: { protocolMessage: {
+      key: { id: 'example-status-id', fromMe: true, remoteJid: 'status@broadcast', participant: 'status_me' }, type: 25,
+    } } },
+  };
+  const reference = { id: 'example-status-id', fromMe: true, participant: 'status_me' };
+  assert.deepEqual(getStatusMention(payload), { reference });
+  assert.deepEqual(getStatusMention(JSON.stringify(payload)), { reference });
+  assert.deepEqual(getStatusMention({ ephemeralMessage: { message: payload } }), { reference });
+  assert.deepEqual(getStatusMention({ statusMentionMessage: {} }), { reference: null });
+  assert.deepEqual(getStatusMention({}, 'statusMentionMessage'), { reference: null });
+  assert.equal(getStatusMention({ protocolMessage: payload.statusMentionMessage.message.protocolMessage }), null);
+  assert.equal(getStatusMention({ conversation: 'Olá' }), null);
+  assert.equal(statusMentionLabel(true), 'Você mencionou este contato em um status.');
+  assert.equal(statusMentionLabel(false), 'Você foi mencionado em um status.');
+  const now = Date.parse('2026-12-21T20:00:00Z');
+  const status = { key: { ...reference, remoteJid: 'status@broadcast', participant: '5591999999999@s.whatsapp.net' },
+    messageTimestamp: now / 1000 - 60, message: { imageMessage: {} } };
+  const other = { ...status, key: { ...status.key, id: 'wrong-id' } };
+  const incoming = { ...status, key: { ...status.key, fromMe: false } };
+  const expired = { ...status, messageTimestamp: now / 1000 - 86400 };
+  assert.equal(findMentionedStatus([other, incoming, expired, status], reference, now), status);
+  assert.equal(findMentionedStatus([expired, other, incoming], reference, now), undefined);
+  assert.equal(findMentionedStatus([status, status], reference, now), undefined);
+  assert.equal(findMentionedStatus([status], { ...reference, participant: 'another@s.whatsapp.net' }, now), undefined);
+  assert.equal(findMentionedStatus([status], { ...reference, participant: '5591999999999:1@s.whatsapp.net' }, now), status);
+  assert.equal(findMentionedStatus([{ ...status, key: { ...status.key, remoteJid: 'another@s.whatsapp.net' } }], reference, now), undefined);
+  assert.match(messages, /case "statusMentionMessage":\s+return <StatusMentionContent/);
+  assert.match(messages, /enabled: view &&/);
+  assert.match(messages, /Ver status original/);
+  assert.match(messages, /remoteJid: "status@broadcast", fromMe: reference!/);
+  assert.match(messages, /offset: 2, page: 1/);
+  assert.match(messages, /getStatusMention\(quoted\)/);
 });
