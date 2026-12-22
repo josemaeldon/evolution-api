@@ -130,3 +130,50 @@ test('typing sends immediately to valid chat JIDs and restores subscriptions aft
   assert.ok(send.indexOf('await this.client.sendPresenceUpdate(data.presence, sender)') < send.indexOf('this.whatsappNumber'));
   assert.match(messages, /className="chat-typing-bubble/);
 });
+
+test('hydrated template messages preserve visible text, formatting and paragraph breaks without metadata', async () => {
+  const { getTemplateMessage, templateMessageText } = await import('data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes(read('pages/instance/Chat/template-message.ts'))).toString('base64'));
+  const body = 'Como você recebeu sua compra, encerramos a conversa com o motorista.\n\nMuito obrigado.';
+  const payload = {
+    templateMessage: {
+      templateId: 'synthetic-id',
+      contextInfo: { dataSharingContext: { parameters: [{ stringData: 'not-user-content' }] } },
+      hydratedTemplate: { hydratedTitleText: '', hydratedContentText: body, hydratedButtons: [] },
+    },
+    messageContextInfo: { deviceListMetadata: { recipientKeyHash: 'synthetic-key' } },
+  };
+  const expected = { title: '', body, footer: '', buttons: [] };
+  assert.deepEqual(getTemplateMessage(payload), expected);
+  assert.deepEqual(getTemplateMessage(JSON.stringify(payload)), expected);
+  assert.deepEqual(getTemplateMessage({ ephemeralMessage: { message: { viewOnceMessageV2: { message: payload } } } }), expected);
+  assert.deepEqual(getTemplateMessage(payload.templateMessage, 'templateMessage'), expected);
+  assert.equal(templateMessageText(payload), body);
+  assert.deepEqual(getTemplateMessage({ templateMessage: null }), { title: '', body: '', footer: '', buttons: [] });
+  assert.equal(getTemplateMessage({ conversation: 'normal' }), null);
+  assert.equal(getTemplateMessage({ interactiveMessage: { body: { text: 'Pix' } } }), null);
+  assert.equal(templateMessageText({ templateMessage: { hydratedTemplate: { hydratedContentText: {} } } }), '');
+
+  const structured = { templateMessage: { hydratedFourRowTemplate: {
+    hydratedTitleText: '*Entrega*', hydratedContentText: body, hydratedFooterText: 'Equipe',
+    hydratedButtons: [
+      { urlButton: { displayText: 'Acompanhar', url: 'https://example.com/tracking' } },
+      { quickReplyButton: { displayText: 'Confirmar', id: 'private-action-id' } },
+      { callButton: { displayText: 'Ligar', phoneNumber: '000000' } },
+      { urlButton: { displayText: 'Inválido', url: 'javascript:alert(1)' } },
+      { urlButton: { displayText: '', url: 'https://example.com' } },
+    ],
+  } } };
+  assert.deepEqual(getTemplateMessage(structured), {
+    title: '*Entrega*', body, footer: 'Equipe',
+    buttons: [
+      { label: 'Acompanhar', url: 'https://example.com/tracking' },
+      { label: 'Confirmar' }, { label: 'Ligar' }, { label: 'Inválido' },
+    ],
+  });
+  assert.equal(templateMessageText(structured), '*Entrega*\n\n' + body + '\n\nEquipe');
+  assert.match(messages, /const template = getTemplateMessage\(message\.message, messageType\);/);
+  assert.match(messages, /<WhatsAppFormattedText text=\{template\.body\}/);
+  assert.match(messages, /templateMessageText\(content, message\.messageType\)/);
+  assert.match(messages, /templateMessageText\(quoted\)/);
+  assert.match(messages, /Mensagem de modelo — conteúdo indisponível/);
+});

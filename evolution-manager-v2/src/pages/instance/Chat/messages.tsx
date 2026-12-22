@@ -47,6 +47,7 @@ import { type ConversationEntry, PrivateNoteComposer, TimelineEntry, useConversa
 import { WhatsAppFormattedText } from "./whatsapp-formatted-text";
 import { formatTextSelection } from "./whatsapp-formatting";
 import { findMentionedStatus, getStatusMention, statusMentionLabel } from "./status-mention";
+import { getTemplateMessage, templateMessageText } from "./template-message";
 
 type RealtimeMessage = Message & { managerPending?: boolean };
 
@@ -342,6 +343,7 @@ const copyableMessageText = (message: Message): string => {
   const content = messageContent(message);
   const nested = content.viewOnceMessage?.message || content.viewOnceMessageV2?.message || content.ephemeralMessage?.message || content;
   const candidates = [
+    templateMessageText(content, message.messageType),
     getMessageText(nested),
     getMetaAiRichContent(nested.richResponseMessage).text,
     nested.extendedTextMessage?.text,
@@ -365,6 +367,7 @@ const copyableMessageText = (message: Message): string => {
 const messagePreview = (message: Message): string =>
   (getStatusMention(message.message, message.messageType) ? "Menção em status" : copyableMessageText(message)) ||
   {
+    templateMessage: "Mensagem de modelo",
     imageMessage: "Imagem",
     videoMessage: "Vídeo",
     audioMessage: "Áudio",
@@ -397,7 +400,7 @@ const PAGE_SIZE = 30;
 
 const quotedMessageId = (message: Message): string | null => {
   const content = messageContent(message) as any;
-  const body = content.extendedTextMessage || content.imageMessage || content.videoMessage || content.audioMessage || content.documentMessage;
+  const body = content.extendedTextMessage || content.imageMessage || content.videoMessage || content.audioMessage || content.documentMessage || content.templateMessage;
   const context = message.contextInfo || content.contextInfo || body?.contextInfo;
   return context?.stanzaId || context?.quotedMessage?.key?.id || context?.quotedMessage?.id || null;
 };
@@ -405,13 +408,13 @@ const quotedMessageId = (message: Message): string | null => {
 const quotedContentPreview = (message: Message): string | null => {
   const content = messageContent(message);
   const body =
-    content.extendedTextMessage || content.imageMessage || content.videoMessage || content.audioMessage || content.documentMessage || content.documentWithCaptionMessage?.message?.documentMessage;
+    content.extendedTextMessage || content.imageMessage || content.videoMessage || content.audioMessage || content.documentMessage || content.documentWithCaptionMessage?.message?.documentMessage || content.templateMessage;
   const quoted = message.contextInfo?.quotedMessage || content.contextInfo?.quotedMessage || body?.contextInfo?.quotedMessage;
   if (!quoted) return null;
   if (getStatusMention(quoted)) return "Menção em status";
   const text =
-    quoted.conversation || quoted.extendedTextMessage?.text || quoted.imageMessage?.caption || quoted.videoMessage?.caption || quoted.documentMessage?.caption || quoted.documentMessage?.fileName;
-  return text || (quoted.imageMessage ? "Imagem" : quoted.videoMessage ? "Vídeo" : quoted.audioMessage ? "Áudio" : quoted.documentMessage ? "Documento" : "Mensagem");
+    templateMessageText(quoted) || quoted.conversation || quoted.extendedTextMessage?.text || quoted.imageMessage?.caption || quoted.videoMessage?.caption || quoted.documentMessage?.caption || quoted.documentMessage?.fileName;
+  return text || (getTemplateMessage(quoted) ? "Mensagem de modelo" : quoted.imageMessage ? "Imagem" : quoted.videoMessage ? "Vídeo" : quoted.audioMessage ? "Áudio" : quoted.documentMessage ? "Documento" : "Mensagem");
 };
 
 const QuotedContent = ({ message, onJump }: { message: Message; onJump: (messageId: string) => void }) => {
@@ -492,6 +495,23 @@ const StatusMentionContent = ({ message, instanceName, token }: { message: Messa
 const MessageContent = ({ message, instanceName, token }: { message: Message; instanceName?: string; token?: string }) => {
   message = normalizeMessageForDisplay(message);
   const messageType = message.messageType as string;
+
+  const template = getTemplateMessage(message.message, messageType);
+  if (template) {
+    return (
+      <div className="space-y-2">
+        {template.title && <WhatsAppFormattedText text={template.title} className="font-semibold" />}
+        {template.body && <WhatsAppFormattedText text={template.body} />}
+        {template.footer && <WhatsAppFormattedText text={template.footer} className="text-xs chat-bubble-secondary" />}
+        {template.buttons.map((button, index) => button.url
+          ? <a key={index} className="chat-bubble-action block w-full rounded-md border px-3 py-2 text-center text-sm" href={button.url} target="_blank" rel="noopener noreferrer">{button.label}</a>
+          : <div key={index} className="chat-bubble-card rounded-md border px-3 py-2 text-center text-sm">{button.label}</div>
+        )}
+        {!template.title && !template.body && !template.footer && !template.buttons.length &&
+          <span className="text-sm chat-bubble-secondary">Mensagem de modelo — conteúdo indisponível</span>}
+      </div>
+    );
+  }
 
   switch (messageType) {
     case "conversation":
