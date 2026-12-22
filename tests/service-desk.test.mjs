@@ -186,7 +186,7 @@ test('conversation status routes are tenant scoped, versioned and batched, with 
   const submenu = read('evolution-manager-v2/src/pages/instance/Chat/conversation-status.tsx');
   assert.match(submenu,/Status da Conversa/);
   assert.match(submenu,/Menu.SubContent/);
-  for (const label of ['Livre','Em atendimento','Encerrada']) assert.ok(submenu.includes(label));
+  for (const label of ['Disponível','Em atendimento','Encerrada']) assert.ok(submenu.includes(label));
 });
 
 test('explicit opening is required even for assigned agents and administrators', async () => {
@@ -236,4 +236,25 @@ test('attendance gate is enforced for human sends, reactions, form invites and b
   const a = read('prisma/postgresql-migrations/20261221050000_chat_open_gate/migration.sql');
   assert.equal(a,read('prisma/psql_bouncer-migrations/20261221050000_chat_open_gate/migration.sql'));
   for (const provider of ['postgresql','psql_bouncer']) assert.match(read('prisma/'+provider+'-schema.prisma'),/chatOpenedBy String\?[^\n]*\n  chatOpenedAt DateTime\?/);
+});
+
+test('reopening label survives release and transfer without unlocking unconfirmed attendance', async () => {
+  const { hasConversationOpenedBefore, hasOpenedChat } = await loadTs('src/api/services/desk.logic.ts');
+  const fresh = { status: 'waiting', assigneeId: null, chatOpenedAt: null, firstResponseAt: null, events: [] };
+  assert.equal(hasConversationOpenedBefore(null), false);
+  assert.equal(hasConversationOpenedBefore(fresh), false);
+  assert.equal(hasConversationOpenedBefore({ ...fresh, status: 'active', assigneeId: 'a' }), false);
+  assert.equal(hasConversationOpenedBefore({ ...fresh, status: 'active', chatOpenedAt: new Date() }), true);
+  const released = { ...fresh, events: [{ id: 'past-opening' }] };
+  assert.equal(hasConversationOpenedBefore(released), true);
+  assert.equal(hasOpenedChat({ role: 'user', userId: 'a' }, released), false);
+  assert.equal(hasConversationOpenedBefore({ ...fresh, firstResponseAt: new Date() }), true);
+  assert.equal(hasConversationOpenedBefore({ ...fresh, status: 'closed' }), true);
+  const router = read('src/api/routes/desk.router.ts');
+  assert.match(router,/events: \{ where: \{ kind: 'chat_opened' \}, take: 1, select: \{ id: true \} \}/);
+  assert.match(router,/hasOpenedBefore: hasConversationOpenedBefore/);
+  assert.match(router,/records.map\(r => \(\{ \.\.\.conversationStatusView\(r\)/);
+  const ui = read('evolution-manager-v2/src/pages/instance/Chat/index.tsx');
+  assert.match(ui,/isReopening \? "Reabrir conversa" : "Abrir conversa"/);
+  assert.match(ui,/ownedByAnother \? isAdministrator \? "Assumir conversa"/);
 });

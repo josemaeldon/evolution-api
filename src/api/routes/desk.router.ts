@@ -1,7 +1,7 @@
 import { prismaRepository } from '@api/server.module';
 import { getManagerPrincipal } from '@api/services/manager-saas.service';
 import { assignWaitingDeskTicket } from '@api/services/desk.service';
-import { canClaimTicket, canManageTicket, deskAvailability, deskMetrics, deskStages, normalizeDeskJid, validDeskDate, canSetConversationStatus, isConversationStatus, planConversationStatus, canOpenChat, hasOpenedChat, chatActorId } from '@api/services/desk.logic';
+import { canClaimTicket, canManageTicket, deskAvailability, deskMetrics, deskStages, normalizeDeskJid, validDeskDate, canSetConversationStatus, isConversationStatus, planConversationStatus, canOpenChat, hasOpenedChat, chatActorId, hasConversationOpenedBefore } from '@api/services/desk.logic';
 import { Prisma } from '@prisma/client';
 import { Request, Response, Router } from 'express';
 
@@ -52,7 +52,19 @@ deskRouter.get('/preferences', async (req, res) => {
 });
 
 // One compact read per batch of visible contact conversations, not one request per row.
-const conversationStatusSelect = { remoteJid: true, status: true, version: true, assigneeId: true, chatOpenedBy: true, chatOpenedAt: true } as const;
+const conversationStatusSelect = {
+  remoteJid: true, status: true, version: true, assigneeId: true, chatOpenedBy: true, chatOpenedAt: true,
+  firstResponseAt: true, events: { where: { kind: 'chat_opened' }, take: 1, select: { id: true } },
+} as const;
+type ConversationStatusSelection = Prisma.DeskTicketGetPayload<{ select: typeof conversationStatusSelect }>;
+function conversationStatusView(record: ConversationStatusSelection) {
+  const { events, firstResponseAt, ...status } = record;
+  return { ...status, hasOpenedBefore: hasConversationOpenedBefore({ ...status, events, firstResponseAt }) };
+}
+async function readConversationStatus(id: string) {
+  const record = await prismaRepository.deskTicket.findUnique({ where: { id }, select: conversationStatusSelect });
+  return record ? conversationStatusView(record) : null;
+}
 deskRouter.post('/conversation-statuses', async (req, res) => {
   const s = await scope(req, res); if (!s) return;
   const raw = req.body?.remoteJids;
@@ -68,7 +80,7 @@ deskRouter.post('/conversation-statuses', async (req, res) => {
     where: { companyId: s.instance.companyId, id: { in: ids } }, select: { id: true, name: true },
   }) : [];
   const names = new Map(users.map(u => [u.id, u.name]));
-  return res.json(records.map(r => ({ ...r, assigneeName: r.assigneeId ? names.get(r.assigneeId) || 'Usuário removido' : r.chatOpenedBy === 'global' ? 'Superadministrador' : null })));
+  return res.json(records.map(r => ({ ...conversationStatusView(r), assigneeName: r.assigneeId ? names.get(r.assigneeId) || 'Usuário removido' : r.chatOpenedBy === 'global' ? 'Superadministrador' : null })));
 });
 
 deskRouter.patch('/conversation-status/:jid', async (req, res) => {
@@ -95,7 +107,7 @@ deskRouter.patch('/conversation-status/:jid', async (req, res) => {
   }
   const now = new Date();
   if (ticket?.status === status && !(status === 'active' && !ticket.assigneeId && actorId)) {
-    return res.json(await prismaRepository.deskTicket.findUnique({ where: { id: ticket.id }, select: conversationStatusSelect }));
+    return res.json(await readConversationStatus(ticket.id));
   }
   const change = { ...planConversationStatus(ticket, status, actorId, now), chatOpenedBy: null, chatOpenedAt: null };
   const detail = { from: ticket?.status || null, to: status, previousAssigneeId: ticket?.assigneeId || null };
@@ -106,7 +118,7 @@ deskRouter.patch('/conversation-status/:jid', async (req, res) => {
           events: { create: { kind: 'conversation_status', actorId, detail } } },
         select: conversationStatusSelect,
       });
-      return res.json(created);
+      return res.json(conversationStatusView(created));
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002')
         return fail(res, 409, 'Conversa atualizada por outro usuário. Atualize e tente novamente.');
@@ -123,7 +135,7 @@ deskRouter.patch('/conversation-status/:jid', async (req, res) => {
     return true;
   });
   if (!changed) return fail(res, 409, 'Conversa atualizada por outro usuário');
-  return res.json(await prismaRepository.deskTicket.findUnique({ where: { id: ticket.id }, select: conversationStatusSelect }));
+  return res.json(await readConversationStatus(ticket.id));
 });
 
 // Claim and explicitly open the conversation in one versioned transaction.
@@ -152,7 +164,7 @@ deskRouter.post('/conversation-open/:jid', async (req, res) => {
     if (department && !department.members.includes(actorId)) return fail(res, 403, 'Atendente não pertence ao departamento');
   }
   if (!assigning && ticket && hasOpenedChat(s.actor, ticket))
-    return res.json(await prismaRepository.deskTicket.findUnique({ where: { id: ticket.id }, select: conversationStatusSelect }));
+    return res.json(await readConversationStatus(ticket.id));
   const now = new Date();
   const change = { ...planConversationStatus(ticket, 'active', actorId, now),
     assigneeId: assigning ? targetId : actorId || null, assignedAt: now, chatOpenedBy: assigning ? null : chatActorId(s.actor), chatOpenedAt: assigning ? null : now };
@@ -160,10 +172,11 @@ deskRouter.post('/conversation-open/:jid', async (req, res) => {
   const kind = assigning ? 'transfer' : 'chat_opened';
   if (!ticket) {
     try {
-      return res.json(await prismaRepository.deskTicket.create({
+      const created = await prismaRepository.deskTicket.create({
         data: { instanceId: s.instance.id, remoteJid: jid, ...change,
           events: { create: { kind, actorId, detail } } }, select: conversationStatusSelect,
-      }));
+      });
+      return res.json(conversationStatusView(created));
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002')
         return fail(res, 409, 'Conversa aberta por outro usuário. Atualize e tente novamente.');
@@ -180,7 +193,7 @@ deskRouter.post('/conversation-open/:jid', async (req, res) => {
     return true;
   });
   if (!changed) return fail(res, 409, 'Conversa aberta por outro usuário. Atualize e tente novamente.');
-  return res.json(await prismaRepository.deskTicket.findUnique({ where: { id: ticket.id }, select: conversationStatusSelect }));
+  return res.json(await readConversationStatus(ticket.id));
 });
 
 deskRouter.get('/conversation-agents', async (req, res) => {

@@ -468,6 +468,7 @@ function Chat() {
   const selectedStatus = remoteJid ? statusFor(remoteJid, allChats.find(c => c.remoteJid === remoteJid)?.finalizedAt) : undefined;
   const directAttendance = Boolean(remoteJid && /^\d{5,20}@(s\.whatsapp\.net|lid)$/.test(remoteJid));
   const currentTicket = remoteJid ? statusByJid.get(remoteJid) : undefined;
+  const isReopening = Boolean(currentTicket?.hasOpenedBefore || currentTicket?.chatOpenedAt || selectedStatus === "closed");
   const isAdministrator = managerAccount?.role === "admin" || managerAccount?.role === "superadmin";
   const ownedByAnother = Boolean(currentTicket?.status === "active" &&
     ((currentTicket.assigneeId && currentTicket.assigneeId !== accountScope) ||
@@ -493,7 +494,7 @@ function Chat() {
         queryClient.setQueryData<ConversationStatusRecord[]>(statusKey, previous => [
           ...(previous || []).filter(item => item.remoteJid !== jid), { ...data, assigneeName: managerAccount?.name },
         ]);
-        toast.success("Conversa aberta para atendimento");
+        toast.success(isReopening ? "Conversa reaberta para atendimento" : "Conversa aberta para atendimento");
       } else {
         const endpoint = `/saas/instance/${id}/desk/transfer-requests/${encodeURIComponent(jid)}`;
         await saasApi.post(mode === "decision" ? `${endpoint}/${requestId}` : endpoint, mode === "decision" ? { decision } : {});
@@ -702,10 +703,10 @@ function Chat() {
               headerStatus={/^\d{5,20}@(s\.whatsapp\.net|lid)$/.test(remoteJid) ? <ConversationStatusBadge status={selectedStatus} /> : undefined}
               attendanceReady={attendanceReady}
               attendancePrompt={!attendanceReady ? <div className="flex flex-wrap items-center justify-between gap-3 p-3" role="status">
-                <p className="min-w-0 flex-1 text-sm text-muted-foreground">{ownedByAnother ? `Atendimento de ${currentTicket?.assigneeName || "outro atendente"}.` : "Abra a conversa para iniciar o atendimento."}</p>
+                <p className="min-w-0 flex-1 text-sm text-muted-foreground">{ownedByAnother ? `Atendimento de ${currentTicket?.assigneeName || "outro atendente"}.` : isReopening ? "Reabra a conversa para retomar o atendimento." : "Abra a conversa para iniciar o atendimento."}</p>
                 <Button type="button" disabled={!statusQuery.data || statusBusy || (ownedByAnother && !isAdministrator && (!!pendingRequest || !currentTicket?.chatOpenedAt))}
                   onClick={() => void attendanceAction(ownedByAnother && !isAdministrator ? "request" : "open")}>
-                  {ownedByAnother ? isAdministrator ? "Assumir conversa" : pendingRequest ? "Aguardando autorização" : "Pedir permissão para assumir" : "Abrir conversa"}
+                  {ownedByAnother ? isAdministrator ? "Assumir conversa" : pendingRequest ? "Aguardando autorização" : "Pedir permissão para assumir" : isReopening ? "Reabrir conversa" : "Abrir conversa"}
                 </Button>
               </div> : undefined}
               transferNotes={transferRequests.data?.slice().reverse().map(request => <div key={request.id} className="my-2 rounded-lg border border-amber-500 bg-amber-50 p-3 text-sm text-amber-950 dark:bg-amber-950 dark:text-amber-100">

@@ -69,3 +69,11 @@ export function hasOpenedChat(actor: DeskActor, ticket: ChatAttendance | null): 
   return Boolean(id && ticket?.status === 'active' && ticket.chatOpenedAt &&
     ticket.chatOpenedBy === id && (ticket.assigneeId || null) === (actor.userId || null));
 }
+
+// Historical opening survives a transfer, queue reset or closing the current cycle.
+// Closed tickets and legacy tickets with a recorded response also count as prior attendance.
+export function hasConversationOpenedBefore(ticket: {
+  status: string; chatOpenedAt?: Date | null; firstResponseAt?: Date | null; events?: unknown[];
+} | null): boolean {
+  return Boolean(ticket && (ticket.status === 'closed' || ticket.chatOpenedAt || ticket.firstResponseAt || ticket.events?.length));
+}
