@@ -145,3 +145,56 @@ test('private note formatting shares the chat formatter and supports all textual
   assert.match(read('evolution-manager-v2/src/pages/instance/Chat/messages.tsx'), /from "\.\/whatsapp-formatting"/);
   assert.doesNotMatch(ui,/useSendMessage|useSendMedia|sendPresence/);
 });
+
+test('numbered lists continue and a second Enter on an empty item returns to normal text', async () => {
+  const { formatTextSelection, continueTextList } = await import(moduleUrl(read('evolution-manager-v2/src/pages/instance/Chat/whatsapp-formatting.ts')));
+  const start = formatTextSelection('', 0, 0, 'numbered');
+  assert.deepEqual(start, { next: '1. ', selectionStart: 3, selectionEnd: 3 });
+  const first = '1. Primeiro item';
+  const second = continueTextList(first, first.length, first.length);
+  assert.deepEqual(second, { next: first + '\n2. ', selectionStart: first.length + 4, selectionEnd: first.length + 4 });
+  const text = second.next + 'Segundo item';
+  const third = continueTextList(text, text.length, text.length);
+  assert.equal(third.next, text + '\n3. ');
+  const exit = continueTextList(third.next, third.selectionStart, third.selectionEnd);
+  assert.deepEqual(exit, { next: text + '\n', selectionStart: text.length + 1, selectionEnd: text.length + 1 });
+  const prose = exit.next + 'Texto normal';
+  assert.equal(continueTextList(prose, prose.length, prose.length), null);
+  const empty = continueTextList('1. ', 3, 3);
+  assert.deepEqual(empty, { next: '', selectionStart: 0, selectionEnd: 0 });
+});
+
+test('list continuation preserves indentation, bullet markers and sequential items, with mobile fallback', async () => {
+  const { continueTextList, continueListAfterLineBreak } = await import(moduleUrl(read('evolution-manager-v2/src/pages/instance/Chat/whatsapp-formatting.ts')));
+  const examples = [
+    ['9. Nove', '9. Nove\n10. '],
+    ['  19) Dezenove', '  19) Dezenove\n  20) '],
+    ['- Texto', '- Texto\n- '],
+    ['* Texto', '* Texto\n* '],
+  ];
+  for (const [before, after] of examples) {
+    assert.equal(continueTextList(before, before.length, before.length).next, after);
+    assert.equal(continueListAfterLineBreak(before + '\n', before.length + 1).next, after);
+  }
+  assert.equal(continueListAfterLineBreak('1. Texto\n2. \n', 13).next, '1. Texto\n');
+  const inside = '1. a\n2. b\n3. c\nTexto\n8. outro';
+  assert.equal(continueTextList(inside, 4, 4).next, '1. a\n2. \n3. b\n4. c\nTexto\n8. outro');
+  assert.equal(continueTextList('1. texto', 1, 1), null);
+  assert.equal(continueTextList('data 1. texto', 13, 13), null);
+  assert.equal(continueListAfterLineBreak('Texto\n', 6), null);
+});
+
+test('formatted text editors opt into the shared list behavior, without sending on list Enter', () => {
+  const root = 'evolution-manager-v2/src/';
+  const textarea = read(root + 'components/ui/textarea.tsx');
+  assert.match(textarea, /continueTextList\(textarea.value, textarea.selectionStart, textarea.selectionEnd\)/);
+  assert.match(textarea, /event.preventDefault\(\);[\s\S]*?applyListEdit\(textarea, edit\);[\s\S]*?return;[\s\S]*?onKeyDown\?\.\(event\)/);
+  assert.match(textarea, /native.inputType === "insertLineBreak"/);
+  assert.match(textarea, /edit.next.length <= textarea.maxLength/);
+  for (const file of ['pages/instance/Chat/messages.tsx', 'pages/instance/Chat/conversation-timeline.tsx',
+    'components/chat-quick-messages.tsx', 'pages/instance/EmbedChatMessage/InputMessage/index.tsx',
+    'pages/instance/BulkMessaging/index.tsx', 'pages/instance/Automation/index.tsx',
+    'pages/instance/OfficeHours/index.tsx', 'pages/instance/Desk/index.tsx', 'pages/instance/Portal/index.tsx']) {
+    assert.match(read(root + file), /onListEdit=/, file);
+  }
+});

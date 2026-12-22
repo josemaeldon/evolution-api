@@ -150,8 +150,7 @@ const InputMessage = ({ chat }: InputMessageProps) => {
     if (timerRef.current) clearInterval(timerRef.current);
   }, []);
 
-  const handleTextareaChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    setMessage(e.target.value);
+  const resizeTextarea = () => {
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto";
       const scrollHeight = textareaRef.current.scrollHeight;
@@ -160,6 +159,17 @@ const InputMessage = ({ chat }: InputMessageProps) => {
       textareaRef.current.style.height = `${Math.min(scrollHeight, maxHeight)}px`;
     }
   };
+
+  const handleTextareaChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    setMessage(e.target.value);
+    resizeTextarea();
+  };
+
+  const handleListEdit = (next: string) => {
+    setMessage(next);
+    requestAnimationFrame(resizeTextarea);
+  };
+
 
   const handleEmojiClick = (emoji: string) => {
     setMessage((prevMessage) => prevMessage + emoji);
@@ -444,8 +454,9 @@ const InputMessage = ({ chat }: InputMessageProps) => {
           ref={textareaRef}
           value={message}
           onChange={handleTextareaChange}
+          onListEdit={handleListEdit}
           onKeyDown={(e) => {
-            if (!e.shiftKey && e.key === "Enter" && !isSendingMessage) {
+            if (!e.shiftKey && e.key === "Enter" && !isSendingMessage && !e.nativeEvent.isComposing && e.keyCode !== 229) {
               e.preventDefault();
               sendMessage();
             }
@@ -486,3 +497,4 @@ const InputMessage = ({ chat }: InputMessageProps) => {
 };
 
 export { InputMessage };
+

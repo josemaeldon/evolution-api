@@ -11,8 +11,9 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 
+import { formatTextSelection, type TextFormat as Format } from "@/pages/instance/Chat/whatsapp-formatting";
+
 type QuickMessage = { id: string; title: string; text: string };
-type Format = "bold" | "italic" | "strike" | "monospace" | "quote" | "bullet" | "numbered";
 
 const formats: { name: string; format: Format; icon: typeof Bold }[] = [
   { name: "Negrito", format: "bold", icon: Bold },
@@ -57,28 +58,9 @@ export function ChatQuickMessages({ instanceName, currentText, onSelect, disable
   const applyFormat = (format: Format) => {
     const editor = editorRef.current;
     if (!editor) return;
-    const start = editor.selectionStart;
-    const end = editor.selectionEnd;
-    const selected = body.slice(start, end);
-    const wrappers = { bold: "*", italic: "_", strike: "~", monospace: "```" } as const;
-    let replacement: string;
-    let selectionStart: number;
-    let selectionEnd: number;
-    if (format in wrappers) {
-      const marker = wrappers[format as keyof typeof wrappers];
-      replacement = `${marker}${selected}${marker}`;
-      selectionStart = start + marker.length;
-      selectionEnd = selectionStart + selected.length;
-      setBody(`${body.slice(0, start)}${replacement}${body.slice(end)}`);
-    } else {
-      const lineStart = body.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
-      const lineEnd = end > start ? end : body.indexOf("\n", start) < 0 ? body.length : body.indexOf("\n", start);
-      const lines = body.slice(lineStart, lineEnd).split("\n");
-      replacement = lines.map((line, index) => `${format === "numbered" ? `${index + 1}. ` : format === "quote" ? "> " : "- "}${line}`).join("\n");
-      selectionStart = lineStart + (format === "numbered" ? 3 : 2);
-      selectionEnd = lineEnd > lineStart ? lineStart + replacement.length : selectionStart;
-      setBody(`${body.slice(0, lineStart)}${replacement}${body.slice(lineEnd)}`);
-    }
+    const { next, selectionStart, selectionEnd } = formatTextSelection(body, editor.selectionStart, editor.selectionEnd, format);
+    if (next.length > 10000) return;
+    setBody(next);
     requestAnimationFrame(() => {
       editor.focus();
       editor.setSelectionRange(selectionStart, selectionEnd);
@@ -140,7 +122,7 @@ export function ChatQuickMessages({ instanceName, currentText, onSelect, disable
                   <Button key={format} type="button" size="icon" variant="ghost" className="h-8 w-8" aria-label={name} title={name} onMouseDown={(event) => event.preventDefault()} onClick={() => applyFormat(format)}><Icon className="h-4 w-4" /></Button>
                 ))}
               </div>
-              <Textarea ref={editorRef} aria-label="Texto da mensagem rápida" placeholder="Escreva a mensagem; variáveis como {{nome}} também funcionam" rows={7} maxLength={10000} value={body} onChange={(event) => setBody(event.target.value)} />
+              <Textarea ref={editorRef} aria-label="Texto da mensagem rápida" placeholder="Escreva a mensagem; variáveis como {{nome}} também funcionam" rows={7} maxLength={10000} value={body} onListEdit={setBody} onChange={(event) => setBody(event.target.value)} />
               <div className="flex justify-end gap-2">
                 <Button type="button" variant="outline" disabled={busy} onClick={() => { setEditorOpen(false); setEditing(null); setTitle(""); setBody(""); }}>Cancelar</Button>
                 <Button type="button" disabled={busy || !title.trim() || !body.trim()} onClick={save}>Salvar</Button>
@@ -174,3 +156,4 @@ export function ChatQuickMessages({ instanceName, currentText, onSelect, disable
     </>
   );
 }
+

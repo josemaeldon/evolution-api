@@ -964,34 +964,18 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
     }
   };
 
-  // Continue a list item on Enter; send messages outside lists.
+  // List Enter is intercepted by the shared Textarea; ordinary Enter sends.
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      const textarea = e.currentTarget;
-      const { selectionStart, selectionEnd, value } = textarea;
-      const lineStart = value.lastIndexOf("\n", selectionStart - 1) + 1;
-      const line = value.slice(lineStart, selectionStart);
-      const listMatch = line.match(/^([ \t]*)([-*]|\d+[.)])[ \t]+/);
-
-      if (listMatch) {
-        e.preventDefault();
-        const [, indentation, marker] = listMatch;
-        const nextMarker = /^\d/.test(marker) ? `${Number(marker.slice(0, -1)) + 1}${marker.slice(-1)}` : marker;
-        const insertion = `\n${indentation}${nextMarker} `;
-        const next = `${value.slice(0, selectionStart)}${insertion}${value.slice(selectionEnd)}`;
-        const nextCursor = selectionStart + insertion.length;
-        setMessageText(next);
-        updateTyping(next);
-        requestAnimationFrame(() => {
-          textarea.setSelectionRange(nextCursor, nextCursor);
-          handleTextareaChange();
-        });
-        return;
-      }
-
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
       e.preventDefault();
       sendMessage();
     }
+  };
+
+  const handleListEdit = (next: string) => {
+    setMessageText(next);
+    updateTyping(next);
+    requestAnimationFrame(handleTextareaChange);
   };
 
   // Handle input change
@@ -1899,6 +1883,7 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
                   ref={textareaRef}
                   value={messageText}
                   onChange={handleInputChange}
+                  onListEdit={handleListEdit}
                   onBlur={stopTyping}
                   onKeyDown={handleKeyDown}
                   disabled={isSending}

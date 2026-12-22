@@ -274,7 +274,7 @@ export default function BulkMessaging() {
           <label htmlFor="bulkMessage" className="mb-1 block text-sm font-medium">
             Mensagem
           </label>
-          <Textarea ref={messageRef} id="bulkMessage" rows={5} maxLength={4000} value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Escreva a mensagem da campanha" />
+          <Textarea ref={messageRef} id="bulkMessage" rows={5} maxLength={4000} value={message} onListEdit={setMessage} onChange={(event) => setMessage(event.target.value)} placeholder="Escreva a mensagem da campanha" />
           <input
             ref={imageInputRef}
             type="file"
@@ -410,3 +410,4 @@ export default function BulkMessaging() {
     </section>
   );
 }
+

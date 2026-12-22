@@ -427,7 +427,7 @@ export function Automation() {
           {!selectedNode ? <p className="text-sm text-muted-foreground">Selecione uma etapa no construtor.</p> : <>
             <div className="rounded-lg bg-muted/40 p-2 text-xs">{kindLabels[selectedNode.kind]}</div>
             <label className="block text-xs font-medium">Título <Input className="mt-1" maxLength={60} value={selectedNode.title} onChange={(event) => changeNode(selectedNode.id, (node) => ({ ...node, title: event.target.value }))} /></label>
-            {["buttons","text","message","input"].includes(selectedNode.kind)&&<label className="block text-xs font-medium">Texto enviado <Textarea className="mt-1 min-h-28" maxLength={selectedNode.kind === "buttons" ? Math.max(1, 1022 - selectedNode.title.length) : 4096} value={selectedNode.body} onChange={(event) => changeNode(selectedNode.id, (node) => ({ ...node, body: event.target.value }))} /><span className="text-muted-foreground">Use variáveis como {"{{resposta}}"}</span></label>}
+            {["buttons","text","message","input"].includes(selectedNode.kind)&&<label className="block text-xs font-medium">Texto enviado <Textarea className="mt-1 min-h-28" maxLength={selectedNode.kind === "buttons" ? Math.max(1, 1022 - selectedNode.title.length) : 4096} value={selectedNode.body} onListEdit={body => changeNode(selectedNode.id, n => ({ ...n, body }))} onChange={(event) => changeNode(selectedNode.id, (node) => ({ ...node, body: event.target.value }))} /><span className="text-muted-foreground">Use variáveis como {"{{resposta}}"}</span></label>}
             {["input","condition","set"].includes(selectedNode.kind)&&<label className="block text-xs font-medium">Nome da variável<Input value={selectedNode.variable||""} maxLength={40} onChange={e=>changeNode(selectedNode.id,n=>({...n,variable:e.target.value}))}/></label>}
             {selectedNode.kind==="condition"&&<label className="block text-xs font-medium">Operador<select className="h-9 w-full rounded border bg-background" value={selectedNode.operator} onChange={e=>changeNode(selectedNode.id,n=>({...n,operator:e.target.value as AutomationNode["operator"]}))}><option value="equals">Igual a</option><option value="contains">Contém</option><option value="exists">Preenchida</option></select></label>}
             {["set","condition"].includes(selectedNode.kind)&&selectedNode.operator!=="exists"&&<label className="block text-xs font-medium">Valor<Input value={selectedNode.value||""} onChange={e=>changeNode(selectedNode.id,n=>({...n,value:e.target.value}))}/></label>}
@@ -443,3 +443,4 @@ export function Automation() {
     </div>
   );
 }
+

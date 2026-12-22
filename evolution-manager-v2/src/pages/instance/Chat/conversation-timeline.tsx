@@ -88,7 +88,7 @@ function NoteEditor({ body, setBody, disabled }: { body: string; setBody: (value
       <ChatEmojiPicker label="Inserir emoji na anotação" onSelect={emoji} disabled={disabled} />
     </div>
     <Textarea ref={input} aria-label="Texto da anotação" placeholder="Escreva sua anotação..." rows={5}
-      value={body} maxLength={10000} disabled={disabled} onChange={event => setBody(event.target.value)} />
+      value={body} maxLength={10000} disabled={disabled} onListEdit={setBody} onChange={event => setBody(event.target.value)} />
     {body.trim() && <div className="max-h-40 overflow-y-auto rounded-md border border-amber-400 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100">
       <p className="mb-2 text-xs font-semibold">Prévia</p>
       <WhatsAppFormattedText text={body} className="[overflow-wrap:anywhere]" />

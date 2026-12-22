@@ -268,6 +268,7 @@ export function ChatInteractiveComposer({ instanceName, token, integration, remo
               placeholder={kind === "sicoob" ? "Descrição da cobrança (opcional)" : "Texto da mensagem"}
               maxLength={kind === "sicoob" ? 140 : 1024}
               value={body}
+              onListEdit={kind === "sicoob" ? undefined : setBody}
               onChange={(event) => setBody(event.target.value)}
             />
           )}
@@ -327,3 +328,4 @@ export function ChatInteractiveComposer({ instanceName, token, integration, remo
     </Dialog>
   );
 }
+

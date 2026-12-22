@@ -6,6 +6,7 @@ import { toast } from "react-toastify";
 
 import { Button } from "@evoapi/design-system/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { useInstance } from "@/contexts/InstanceContext";
 import { api } from "@/lib/queries/api";
 
@@ -163,7 +164,7 @@ export function OfficeHours() {
           ) : (
             <div className="space-y-2">
               <label htmlFor="office-message" className="block text-sm font-medium">Mensagem automática</label>
-              <textarea id="office-message" className="w-full min-h-32 rounded-md border bg-background p-3 text-sm" maxLength={4000} value={config.message} onChange={(event) => setConfig({ ...config, message: event.target.value })} placeholder="Escreva a mensagem automática" />
+              <Textarea id="office-message" className="w-full min-h-32 rounded-md border bg-background p-3 text-sm" maxLength={4000} value={config.message} onListEdit={message => setConfig(current => ({ ...current, message }))} onChange={(event) => setConfig({ ...config, message: event.target.value })} placeholder="Escreva a mensagem automática" />
             </div>
           )}
         </div>
@@ -172,3 +173,4 @@ export function OfficeHours() {
     </div>
   );
 }
+

@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@evoapi/design-system/button";
+import { Textarea } from "@/components/ui/textarea";
 import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
@@ -134,12 +135,12 @@ export function DeskPage() {
               {ticket.status!=="closed"&&<div className="flex gap-2"><select className={field} value={target} onChange={e=>setTarget(e.target.value)}><option value="">Transferir para…</option>{agents.map(a=><option key={a.id} value={a.id}>{a.name} · {label(a.deskAgent?.availability||"away")}</option>)}</select><Button disabled={busy||!target} onClick={()=>change("transfer",{assigneeId:target})}>Transferir</Button></div>}
               <label className="block text-sm">Etapa do funil<select disabled={busy} className={field} value={ticket.stage} onChange={e=>change("stage",{stage:e.target.value})}>{Object.entries(stageLabels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
               {ticket.status==="closed"&&<label className="block text-sm">Avaliação informada pelo cliente<select className={field} disabled={busy} value={ticket.satisfaction||""} onChange={e=>change("rating",{rating:Number(e.target.value)})}><option value="" disabled>Não registrada</option>{[1,2,3,4,5].map(n=><option key={n}>{n}</option>)}</select></label>}
-              <h3 className="font-medium text-sm">Nota interna</h3><textarea className={field} value={note} onChange={e=>setNote(e.target.value)} placeholder="Visível apenas para a equipe" maxLength={4000}/><Button disabled={busy||!note.trim()} onClick={()=>change("note",{note}).then(()=>setNote(""))}>Salvar nota</Button>
+              <h3 className="font-medium text-sm">Nota interna</h3><Textarea className={field} value={note} onListEdit={setNote} onChange={e=>setNote(e.target.value)} placeholder="Visível apenas para a equipe" maxLength={4000}/><Button disabled={busy||!note.trim()} onClick={()=>change("note",{note}).then(()=>setNote(""))}>Salvar nota</Button>
               <h3 className="font-medium text-sm">Campos do relacionamento</h3>{Object.entries(ticket.customFields||{}).map(([k,v])=><p key={k} className="text-sm break-words"><strong>{k}:</strong> {v}</p>)}
               <div className="flex flex-wrap gap-2"><input className={field} placeholder="Nome do campo" value={customKey} onChange={e=>setCustomKey(e.target.value)}/><input className={field} placeholder="Valor" value={customValue} onChange={e=>setCustomValue(e.target.value)}/><Button disabled={busy||!customKey.trim()} onClick={()=>change("fields",{fields:{...ticket.customFields,[customKey.trim()]:customValue}})}>Salvar campo</Button></div>
               <h3 className="font-medium text-sm">Agendar mensagem ou lembrete</h3>
               <select className={field} value={taskKind} onChange={e=>setTaskKind(e.target.value)}><option value="reminder">Lembrete interno</option><option value="message">Mensagem por WhatsApp</option></select>
-              <textarea className={field} placeholder="Conteúdo" value={taskBody} onChange={e=>setTaskBody(e.target.value)}/><input aria-label="Data e hora" type="datetime-local" className={field} value={due} onChange={e=>setDue(e.target.value)}/>
+              <Textarea className={field} placeholder="Conteúdo" value={taskBody} onListEdit={setTaskBody} onChange={e=>setTaskBody(e.target.value)}/><input aria-label="Data e hora" type="datetime-local" className={field} value={due} onChange={e=>setDue(e.target.value)}/>
               <Button disabled={busy||!taskBody.trim()||!due} onClick={()=>run(()=>saasApi.post(base+"/tasks",{remoteJid:jid,body:taskBody,dueAt:new Date(due).toISOString(),kind:taskKind}))}>Agendar</Button>
             </>}
             <h3 className="font-medium">Histórico de atendimento</h3>
@@ -159,3 +160,4 @@ export function DeskPage() {
     </section>}
   </main>;
 }
+
