@@ -52,9 +52,10 @@ deskRouter.get('/preferences', async (req, res) => {
 });
 
 // One compact read per batch of visible contact conversations, not one request per row.
+const openingEventKinds = ['chat_opened', 'incoming_reopened'];
 const conversationStatusSelect = {
   remoteJid: true, status: true, version: true, assigneeId: true, chatOpenedBy: true, chatOpenedAt: true,
-  firstResponseAt: true, events: { where: { kind: 'chat_opened' }, take: 1, select: { id: true } },
+  firstResponseAt: true, events: { where: { kind: { in: openingEventKinds } }, take: 1, select: { id: true } },
 } as const;
 type ConversationStatusSelection = Prisma.DeskTicketGetPayload<{ select: typeof conversationStatusSelect }>;
 function conversationStatusView(record: ConversationStatusSelection) {
@@ -109,7 +110,7 @@ deskRouter.patch('/conversation-status/:jid', async (req, res) => {
   if (ticket?.status === status && !(status === 'active' && !ticket.assigneeId && actorId)) {
     return res.json(await readConversationStatus(ticket.id));
   }
-  const change = { ...planConversationStatus(ticket, status, actorId, now), chatOpenedBy: null, chatOpenedAt: null };
+  const change = { ...planConversationStatus(ticket, status, actorId, now), chatOpenedBy: null, chatOpenedAt: null, awaitingReopen: false };
   const detail = { from: ticket?.status || null, to: status, previousAssigneeId: ticket?.assigneeId || null };
   if (!ticket) {
     try {
@@ -167,7 +168,7 @@ deskRouter.post('/conversation-open/:jid', async (req, res) => {
     return res.json(await readConversationStatus(ticket.id));
   const now = new Date();
   const change = { ...planConversationStatus(ticket, 'active', actorId, now),
-    assigneeId: assigning ? targetId : actorId || null, assignedAt: now, chatOpenedBy: assigning ? null : chatActorId(s.actor), chatOpenedAt: assigning ? null : now };
+    assigneeId: assigning ? targetId : actorId || null, assignedAt: now, awaitingReopen: false, chatOpenedBy: assigning ? null : chatActorId(s.actor), chatOpenedAt: assigning ? null : now };
   const detail = { previousStatus: ticket?.status || null, previousAssigneeId: ticket?.assigneeId || null, to: assigning ? targetId : actorId || null };
   const kind = assigning ? 'transfer' : 'chat_opened';
   if (!ticket) {
@@ -272,7 +273,7 @@ deskRouter.post('/transfer-requests/:jid/:requestId', async (req, res) => {
   }
   const changed = await prismaRepository.$transaction(async tx => {
     const result = await tx.deskTicket.updateMany({ where: { id: ticket.id, version: ticket.version }, data: {
-      version: { increment: 1 }, ...(decision === 'accepted' ? { assigneeId: detail.requesterId, assignedAt: new Date(), chatOpenedBy: null, chatOpenedAt: null } : {}),
+      version: { increment: 1 }, ...(decision === 'accepted' ? { assigneeId: detail.requesterId, assignedAt: new Date(), chatOpenedBy: null, chatOpenedAt: null, awaitingReopen: false } : {}),
     } });
     if (!result.count) return false;
     await tx.deskEvent.update({ where: { id: event.id }, data: { detail: { ...detail, status: decision } } });
@@ -368,7 +369,7 @@ deskRouter.post('/ticket/:jid', async (req, res) => {
         const department = await prismaRepository.deskDepartment.findFirst({ where: { id: ticket.departmentId, instanceId: s.instance.id } });
         if (department && !department.members.includes(user.id)) return fail(res, 403, 'Atendente não pertence ao departamento. Transfira para a fila do setor primeiro.');
       }
-      change = { assigneeId: user.id, status: 'active', assignedAt: now, chatOpenedBy: null, chatOpenedAt: null };
+      change = { assigneeId: user.id, status: 'active', assignedAt: now, chatOpenedBy: null, chatOpenedAt: null, awaitingReopen: false };
       detail = { from: ticket.assigneeId, to: user.id };
       break;
     }
@@ -376,14 +377,14 @@ deskRouter.post('/ticket/:jid', async (req, res) => {
       if (body.departmentId && typeof body.departmentId !== 'string') return fail(res, 400, 'Departamento inválido');
       const dept = body.departmentId ? await prismaRepository.deskDepartment.findFirst({ where: { id: body.departmentId, instanceId: s.instance.id } }) : null;
       if (body.departmentId && !dept) return fail(res, 400, 'Departamento inválido');
-      change = { departmentId: dept?.id || null, assigneeId: null, status: 'waiting', assignedAt: null, closedAt: null, chatOpenedBy: null, chatOpenedAt: null };
+      change = { departmentId: dept?.id || null, assigneeId: null, status: 'waiting', assignedAt: null, closedAt: null, chatOpenedBy: null, chatOpenedAt: null, awaitingReopen: false };
       if (ticket.status === 'closed') Object.assign(change, { openedAt: now, firstResponseAt: null, satisfaction: null });
       detail = { from: ticket.assigneeId, departmentId: dept?.id || null };
       break;
     }
     case 'close':
       if (ticket.status === 'closed') return fail(res, 409, 'Atendimento já encerrado');
-      change = { status: 'closed', closedAt: now, chatOpenedBy: null, chatOpenedAt: null }; break;
+      change = { status: 'closed', closedAt: now, chatOpenedBy: null, chatOpenedAt: null, awaitingReopen: false }; break;
     case 'note': {
       const note = text(body.note, 4000); if (!note) return fail(res, 400, 'Nota inválida');
       detail = { note }; break;

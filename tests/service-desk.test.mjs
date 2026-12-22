@@ -251,10 +251,48 @@ test('reopening label survives release and transfer without unlocking unconfirme
   assert.equal(hasConversationOpenedBefore({ ...fresh, firstResponseAt: new Date() }), true);
   assert.equal(hasConversationOpenedBefore({ ...fresh, status: 'closed' }), true);
   const router = read('src/api/routes/desk.router.ts');
-  assert.match(router,/events: \{ where: \{ kind: 'chat_opened' \}, take: 1, select: \{ id: true \} \}/);
+  assert.match(router,/openingEventKinds = \['chat_opened', 'incoming_reopened'\]/);
+  assert.match(router,/kind: \{ in: openingEventKinds \} \}, take: 1/);
   assert.match(router,/hasOpenedBefore: hasConversationOpenedBefore/);
   assert.match(router,/records.map\(r => \(\{ \.\.\.conversationStatusView\(r\)/);
   const ui = read('evolution-manager-v2/src/pages/instance/Chat/index.tsx');
   assert.match(ui,/isReopening \? "Reabrir conversa" : "Abrir conversa"/);
   assert.match(ui,/ownedByAnother \? isAdministrator \? "Assumir conversa"/);
+});
+
+test('only direct incoming content can release a closed conversation, with provider timestamp safeguards', async () => {
+  const { inboundDeskTarget } = await loadTs('src/api/services/desk.logic.ts');
+  const now = Date.parse('2026-12-21T22:00:00.123Z');
+  const input = { remoteJid:'5591999999999@s.whatsapp.net', remoteJidAlt:'123456789@lid', fromMe:false,
+    id:'example-message', messageType:'conversation', timestamp:Math.floor(now / 1000) };
+  const target = inboundDeskTarget(input, now);
+  assert.deepEqual(target.jids, [input.remoteJid, input.remoteJidAlt]);
+  assert.equal(target.closedBefore.getTime(), now);
+  assert.equal(inboundDeskTarget({ ...input, timestamp:Math.floor(now / 1000) - 10 }, now).closedBefore.getTime(), Math.floor(now / 1000) * 1000 - 9001);
+  for (const patch of [{fromMe:true},{fromMe:undefined},{remoteJid:'status@broadcast'},{remoteJid:'123@g.us'},
+    {messageType:'reactionMessage'},{messageType:'protocolMessage'},{messageType:'system'},{id:''},{timestamp:undefined},{timestamp:now+300000}])
+    assert.equal(inboundDeskTarget({...input,...patch}, now), null);
+  assert.ok(inboundDeskTarget({...input,messageType:'statusMentionMessage'},now));
+  assert.ok(inboundDeskTarget({...input,messageType:'audioMessage'},now));
+});
+test('incoming reopening is atomic, preserves the department and waits for explicit attendance instead of automatic assignment', () => {
+  const service = read('src/api/services/desk.service.ts');
+  assert.match(service,/status: 'closed', closedAt: \{ lte: target.closedBefore \}/);
+  assert.match(service,/status: 'waiting', stage: 'new', awaitingReopen: true, assigneeId: null/);
+  assert.match(service,/chatOpenedBy: null, chatOpenedAt: null, firstResponseAt: null, closedAt: null/);
+  assert.match(service,/version: ticket.version, status: 'closed'/);
+  assert.match(service,/kind: 'incoming_reopened'/);
+  assert.match(service,/if \(alreadyStored\) return/);
+  assert.match(service,/if \(seen\) return/);
+  assert.match(service,/ticket.awaitingReopen/);
+  assert.match(service,/departmentId: department.id, awaitingReopen: false/);
+  const router = read('src/api/routes/desk.router.ts');
+  assert.match(router,/assigning \? targetId : actorId \|\| null, assignedAt: now, awaitingReopen: false/);
+  for (const path of ['whatsapp/whatsapp.baileys.service.ts','meta/whatsapp.business.service.ts','evolution/evolution.channel.service.ts']) {
+    assert.match(read('src/api/integrations/channel/'+path),/await reopenDeskOnInbound\(this.instanceId/);
+  }
+  assert.match(read('src/api/routes/cloudbr-call.router.ts'),/awaitingReopen: false/);
+  const sql = read('prisma/postgresql-migrations/20261221060000_inbound_conversation_reopen/migration.sql');
+  assert.equal(sql,read('prisma/psql_bouncer-migrations/20261221060000_inbound_conversation_reopen/migration.sql'));
+  for (const provider of ['postgresql','psql_bouncer']) assert.match(read('prisma/'+provider+'-schema.prisma'),/awaitingReopen Boolean @default\(false\)/);
 });

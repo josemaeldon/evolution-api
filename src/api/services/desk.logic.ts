@@ -77,3 +77,23 @@ export function hasConversationOpenedBefore(ticket: {
 } | null): boolean {
   return Boolean(ticket && (ticket.status === 'closed' || ticket.chatOpenedAt || ticket.firstResponseAt || ticket.events?.length));
 }
+
+// Incoming chat content reopens only a closed attendance, never a delivery update,
+// history item sent before closure, group event, or a message from the operator.
+export function inboundDeskTarget(input: {
+  remoteJid: unknown; remoteJidAlt?: unknown; fromMe: unknown; id: unknown; messageType: unknown; timestamp: unknown;
+}, now = Date.now()) {
+  if (input.fromMe !== false || typeof input.id !== 'string' || !input.id.trim() || input.id.length > 256 ||
+      typeof input.messageType !== 'string' || ['protocolMessage', 'reactionMessage', 'reaction', 'system',
+        'secretEncryptedMessage', 'messageContextInfo', 'unknown'].includes(input.messageType)) return null;
+  const jid = normalizeDeskJid(input.remoteJid);
+  if (!jid) return null;
+  const seconds = Number(input.timestamp);
+  if (!Number.isFinite(seconds) || seconds <= 0) return null;
+  const millis = seconds >= 1e12 ? seconds : seconds * 1000;
+  if (millis > now + 120000) return null;
+  const alt = normalizeDeskJid(input.remoteJidAlt);
+  return { jids: [...new Set([jid, ...(alt ? [alt] : [])])], messageId: input.id,
+    // Provider timestamps may have only second precision; include the same second.
+    closedBefore: new Date(Math.min(now, Math.floor(millis / 1000) * 1000 + 999)) };
+}

@@ -1,3 +1,4 @@
+import { reopenDeskOnInbound } from '@api/services/desk.service';
 import { InstanceDto } from '@api/dto/instance.dto';
 import {
   MediaMessage,
@@ -149,6 +150,13 @@ export class EvolutionStartupService extends ChannelStartupService {
           source: 'unknown',
           instanceId: this.instanceId,
         };
+
+        try {
+          await reopenDeskOnInbound(this.instanceId, { remoteJid: key.remoteJid, fromMe: key.fromMe,
+            id: key.id, messageType: messageRaw.messageType, timestamp: received.messageTimestamp ?? messageRaw.messageTimestamp });
+        } catch (error) {
+          this.logger.error(`Desk inbound reopening failed: ${String(error)}`);
+        }
 
         const isAudio = received?.message?.audioMessage;
 

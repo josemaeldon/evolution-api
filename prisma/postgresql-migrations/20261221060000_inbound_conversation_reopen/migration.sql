@@ -1,0 +1,1 @@
+ALTER TABLE "DeskTicket" ADD COLUMN "awaitingReopen" BOOLEAN NOT NULL DEFAULT false;

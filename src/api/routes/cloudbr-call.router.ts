@@ -36,7 +36,7 @@ async function access(req: Request, jids: string[], instanceName: string, allowW
     const targets = tickets.length ? tickets : [null];
     for (const ticket of targets) {
       if (ticket && hasOpenedChat(principal, ticket)) continue;
-      const data = { status: 'active', assigneeId: operatorId || null, assignedAt: now, chatOpenedBy: owner, chatOpenedAt: now,
+      const data = { status: 'active', assigneeId: operatorId || null, assignedAt: now, awaitingReopen: false, chatOpenedBy: owner, chatOpenedAt: now,
         ...(ticket?.status === 'closed' ? { openedAt: now, firstResponseAt: null, closedAt: null, satisfaction: null, stage: 'new' } : {}) };
       if (!ticket) {
         await tx.deskTicket.create({ data: { instanceId: instance.id, remoteJid: jids[0], ...data,

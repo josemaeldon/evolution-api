@@ -2,11 +2,11 @@ import { prismaRepository, sendMessageController } from '@api/server.module';
 import { getManagerPrincipal, globalManagerKey } from '@api/services/manager-saas.service';
 import { RequestHandler } from 'express';
 
-import { chooseDeskAgent, normalizeDeskJid, hasOpenedChat } from './desk.logic';
+import { chooseDeskAgent, normalizeDeskJid, hasOpenedChat, inboundDeskTarget } from './desk.logic';
 
 export async function assignWaitingDeskTicket(ticketId: string) {
   const ticket = await prismaRepository.deskTicket.findUnique({ where: { id: ticketId }, include: { instance: true } });
-  if (!ticket || ticket.status !== 'waiting' || ticket.assigneeId || !ticket.departmentId || !ticket.instance.companyId) return false;
+  if (!ticket || ticket.status !== 'waiting' || ticket.awaitingReopen || ticket.assigneeId || !ticket.departmentId || !ticket.instance.companyId) return false;
   const dept = await prismaRepository.deskDepartment.findFirst({ where: { id: ticket.departmentId, instanceId: ticket.instanceId, autoAssign: true } });
   if (!dept || !dept.members.length) return false;
   const users = await prismaRepository.managerUser.findMany({
@@ -21,7 +21,7 @@ export async function assignWaitingDeskTicket(ticketId: string) {
   if (!selected) return false;
   return prismaRepository.$transaction(async tx => {
     const result = await tx.deskTicket.updateMany({
-      where: { id: ticket.id, version: ticket.version, status: 'waiting', assigneeId: null },
+      where: { id: ticket.id, version: ticket.version, status: 'waiting', assigneeId: null, awaitingReopen: false },
       data: { assigneeId: selected, assignedAt: new Date(), status: 'active', chatOpenedBy: null, chatOpenedAt: null, version: { increment: 1 } },
     });
     if (!result.count) return false;
@@ -68,7 +68,7 @@ async function processDeskQueueOnce() {
   });
   for (const department of departments) {
     const waiting = await prismaRepository.deskTicket.findMany({
-      where: { instanceId: department.instanceId, status: 'waiting', departmentId: department.id },
+      where: { instanceId: department.instanceId, status: 'waiting', departmentId: department.id, awaitingReopen: false },
       orderBy: { openedAt: 'asc' }, take: 10, select: { id: true },
     });
     for (const item of waiting) {
@@ -123,7 +123,7 @@ export async function handoffDeskTicket(instanceId: string, jid: string, departm
     if (ticket.status === 'closed') {
       const reopened = await tx.deskTicket.updateMany({
         where: { id: ticket.id, version: ticket.version, status: 'closed' },
-        data: { status: 'waiting', stage: 'new', departmentId: departmentId || null, assigneeId: null,
+        data: { status: 'waiting', stage: 'new', awaitingReopen: false, departmentId: departmentId || null, assigneeId: null,
           assignedAt: null, firstResponseAt: null, closedAt: null, chatOpenedBy: null, chatOpenedAt: null, satisfaction: null, archived: false,
           openedAt: new Date(), version: { increment: 1 } },
       });
@@ -138,4 +138,43 @@ export async function handoffDeskTicket(instanceId: string, jid: string, departm
     return ticket.id;
   });
   await assignWaitingDeskTicket(ticketId);
+}
+
+// Release closed conversations on genuine incoming messages without assigning them.
+// Department membership, pinned/muted settings and previous audit events remain intact.
+export async function reopenDeskOnInbound(instanceId: string, input: Parameters<typeof inboundDeskTarget>[0]) {
+  const now = new Date();
+  const target = inboundDeskTarget(input, now.getTime());
+  if (!target) return;
+  const tickets = await prismaRepository.deskTicket.findMany({
+    where: { instanceId, remoteJid: { in: target.jids }, status: 'closed', closedAt: { lte: target.closedBefore } },
+    select: { id: true, version: true, remoteJid: true, closedAt: true, assigneeId: true, firstResponseAt: true, openedAt: true, satisfaction: true },
+  });
+  if (!tickets.length) return;
+  // Providers may redeliver existing messages; do not reopen a second attendance.
+  const alreadyStored = await prismaRepository.message.findFirst({
+    where: { instanceId, AND: [{ key: { path: ['id'], equals: target.messageId } },
+      { OR: target.jids.flatMap(jid => [{ key: { path: ['remoteJid'], equals: jid } }, { key: { path: ['remoteJidAlt'], equals: jid } }]) }] },
+    select: { id: true },
+  });
+  if (alreadyStored) return;
+  for (const ticket of tickets) {
+    await prismaRepository.$transaction(async tx => {
+      const seen = await tx.deskEvent.findFirst({ where: { ticketId: ticket.id, kind: 'incoming_reopened',
+        detail: { path: ['messageId'], equals: target.messageId } }, select: { id: true } });
+      if (seen) return;
+      const changed = await tx.deskTicket.updateMany({
+        where: { id: ticket.id, instanceId, version: ticket.version, status: 'closed', closedAt: { lte: target.closedBefore } },
+        data: { status: 'waiting', stage: 'new', awaitingReopen: true, assigneeId: null, assignedAt: null,
+          chatOpenedBy: null, chatOpenedAt: null, firstResponseAt: null, closedAt: null, satisfaction: null,
+          archived: false, openedAt: now, version: { increment: 1 } },
+      });
+      if (!changed.count) return;
+      await tx.deskEvent.create({ data: { ticketId: ticket.id, kind: 'incoming_reopened', detail: {
+        messageId: target.messageId, previousAssigneeId: ticket.assigneeId, previousOpenedAt: ticket.openedAt.toISOString(),
+        previousClosedAt: ticket.closedAt?.toISOString() || null, previousFirstResponseAt: ticket.firstResponseAt?.toISOString() || null,
+        previousSatisfaction: ticket.satisfaction,
+      } } });
+    });
+  }
 }

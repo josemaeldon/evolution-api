@@ -1,3 +1,4 @@
+import { reopenDeskOnInbound } from '@api/services/desk.service';
 import { NumberBusiness } from '@api/dto/chat.dto';
 import {
   ContactMessage,
@@ -420,6 +421,13 @@ export class BusinessStartupService extends ChannelStartupService {
           remoteJid: this.phoneNumber,
           fromMe: message.from === received.metadata.phone_number_id,
         };
+
+        try {
+          await reopenDeskOnInbound(this.instanceId, { remoteJid: key.remoteJid, fromMe: key.fromMe,
+            id: key.id, messageType: message.type, timestamp: message.timestamp });
+        } catch (error) {
+          this.logger.error(`Desk inbound reopening failed: ${String(error)}`);
+        }
 
         if (message.type === 'sticker') {
           this.logger.log('Procesando mensaje de tipo sticker');

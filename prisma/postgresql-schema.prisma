@@ -1155,6 +1155,7 @@ model DeskTicket {
   assignedAt DateTime?
   chatOpenedBy String? @db.VarChar(100)
   chatOpenedAt DateTime?
+  awaitingReopen Boolean @default(false)
   firstResponseAt DateTime?
   closedAt DateTime?
   pinned Boolean @default(false)

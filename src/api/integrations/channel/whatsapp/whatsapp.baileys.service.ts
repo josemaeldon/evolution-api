@@ -66,6 +66,7 @@ import { ProviderFiles } from '@api/provider/sessions';
 import { PrismaRepository, Query } from '@api/repository/repository.service';
 import { chatbotController, waMonitor } from '@api/server.module';
 import { handleAutomationInbound } from '@api/services/automation.service';
+import { reopenDeskOnInbound } from '@api/services/desk.service';
 import { baileysAutomationReply } from '@api/services/automation-reply';
 import { CacheService } from '@api/services/cache.service';
 import { ChannelStartupService } from '@api/services/channel.service';
@@ -1487,6 +1488,20 @@ export class BaileysStartupService extends ChannelStartupService {
               select: { id: true },
             });
             if (alreadyStored) continue;
+          }
+
+          // New incoming content may release a closed desk ticket even when media saving is disabled.
+          // Historical sync has a separate handler; append is allowed only if sent after closure.
+          if (!received.key.fromMe && received.key.id) {
+            const incomingContent = normalizeMessageContent(received.message);
+            const incomingType = getContentType(incomingContent) || messageRaw.messageType;
+            try {
+              await reopenDeskOnInbound(this.instanceId, { remoteJid: messageRaw.key.remoteJid,
+                remoteJidAlt: messageRaw.key.remoteJidAlt, fromMe: received.key.fromMe,
+                id: received.key.id, messageType: incomingType, timestamp: messageRaw.messageTimestamp });
+            } catch (error) {
+              this.logger.error(`Desk inbound reopening failed: ${String(error)}`);
+            }
           }
 
           if (messageRaw.messageType === 'pollUpdateMessage') {
