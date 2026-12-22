@@ -48,6 +48,7 @@ import { WhatsAppFormattedText } from "./whatsapp-formatted-text";
 import { formatTextSelection } from "./whatsapp-formatting";
 import { findMentionedStatus, getStatusMention, statusMentionLabel } from "./status-mention";
 import { getTemplateMessage, templateMessageText } from "./template-message";
+import { TemplateMessageContent } from "./template-message-content";
 
 type RealtimeMessage = Message & { managerPending?: boolean };
 
@@ -497,21 +498,7 @@ const MessageContent = ({ message, instanceName, token }: { message: Message; in
   const messageType = message.messageType as string;
 
   const template = getTemplateMessage(message.message, messageType);
-  if (template) {
-    return (
-      <div className="space-y-2">
-        {template.title && <WhatsAppFormattedText text={template.title} className="font-semibold" />}
-        {template.body && <WhatsAppFormattedText text={template.body} />}
-        {template.footer && <WhatsAppFormattedText text={template.footer} className="text-xs chat-bubble-secondary" />}
-        {template.buttons.map((button, index) => button.url
-          ? <a key={index} className="chat-bubble-action block w-full rounded-md border px-3 py-2 text-center text-sm" href={button.url} target="_blank" rel="noopener noreferrer">{button.label}</a>
-          : <div key={index} className="chat-bubble-card rounded-md border px-3 py-2 text-center text-sm">{button.label}</div>
-        )}
-        {!template.title && !template.body && !template.footer && !template.buttons.length &&
-          <span className="text-sm chat-bubble-secondary">Mensagem de modelo — conteúdo indisponível</span>}
-      </div>
-    );
-  }
+  if (template) return <TemplateMessageContent template={template} />;
 
   switch (messageType) {
     case "conversation":
@@ -645,15 +632,8 @@ const MessageContent = ({ message, instanceName, token }: { message: Message; in
     }
 
     default:
-      // Fallback for unknown message types
-      return (
-        <div className="chat-bubble-card text-xs border p-2 rounded max-w-xs">
-          <details>
-            <summary>Unknown message type: {messageType}</summary>
-            <pre className="mt-2 whitespace-pre-wrap break-all text-xs">{JSON.stringify(message.message, null, 2)}</pre>
-          </details>
-        </div>
-      );
+      // The provider payload can contain private metadata; do not display raw JSON.
+      return <span className="text-sm chat-bubble-secondary">Formato de mensagem não suportado</span>;
   }
 };
 

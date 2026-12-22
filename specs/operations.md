@@ -26,6 +26,7 @@ node --test tests/service-desk.test.mjs tests/chat-message-contrast.test.mjs \
 
 - Por padrão, preparar um único commit coerente na `main` quando o mantenedor solicitar publicação. Validar diff, HEAD/parent, árvore e arquivos; jamais force-push ou descartar alterações alheias. Se HEAD avançar, rebase/merge seguro e reteste.
 - Preservar testes e histórico. O CI publica imagem base por SHA, depois imagem completa VoIP após smoke tests. `latest` só deve mudar após etapa completa bem-sucedida.
+- O HTML do Manager não deve ser armazenado em cache; seu bundle principal tem o hash no próprio nome de arquivo (não apenas na query), evitando reaproveitamento de JavaScript por proxies que ignoram query strings. Se a UI parecer antiga, verificar a tag imutável, o digest das réplicas e o HTML/script servido; não inferir deploy a partir do CI.
 - Confirmar SHA final no branch e workflow de push desse SHA, não de um anterior. Verificar separadamente testes locais, CI, publicação de imagem e implantação. A publicação Git não comprova Docker ou produção.
 
 ## OPS-04 — Portainer / Swarm

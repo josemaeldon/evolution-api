@@ -209,6 +209,9 @@ router.get('/assets/*', (req, res) => {
   }
 
   if (fs.existsSync(resolvedPath)) {
+    if (path.basename(resolvedPath) === 'index-local-assets.js') {
+      res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+    }
     res.set('Content-Type', mimeTypes.lookup(resolvedPath) || 'text/css');
     res.send(fs.readFileSync(resolvedPath));
   } else {
@@ -233,6 +236,7 @@ router
   .get('/', async (req, res) => {
     const managerIndex = path.join(process.cwd(), 'manager', 'dist', 'index.html');
     if (!serverConfig.DISABLE_MANAGER && fs.existsSync(managerIndex)) {
+      res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
       return res.sendFile(managerIndex);
     }
     return res.status(HttpStatus.OK).json(await apiStatus(req));

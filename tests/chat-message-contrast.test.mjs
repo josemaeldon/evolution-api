@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
 
@@ -172,8 +175,54 @@ test('hydrated template messages preserve visible text, formatting and paragraph
   });
   assert.equal(templateMessageText(structured), '*Entrega*\n\n' + body + '\n\nEquipe');
   assert.match(messages, /const template = getTemplateMessage\(message\.message, messageType\);/);
-  assert.match(messages, /<WhatsAppFormattedText text=\{template\.body\}/);
+  const renderer = read('pages/instance/Chat/template-message-content.tsx');
+  const embed = read('pages/instance/EmbedChatMessage/Messages/message-renderer.tsx');
+  const embedQuote = read('pages/instance/EmbedChatMessage/Messages/quoted-message.tsx');
+  assert.match(messages, /if \(template\) return <TemplateMessageContent template=\{template\}/);
+  assert.match(embed, /const template = getTemplateMessage\(message\.message, message\.messageType\);/);
+  assert.match(embed, /if \(template\) return <TemplateMessageContent template=\{template\}/);
+  assert.match(renderer, /<WhatsAppFormattedText text=\{template\.body\}/);
+  assert.match(embedQuote, /templateMessageText\(quotedMessage\.message, quotedMessage\.messageType\)/);
+  assert.doesNotMatch(messages, /Unknown message type:|JSON\.stringify\(message\.message, null, 2\)/);
+  assert.doesNotMatch(embed, /JSON\.stringify\(message\.message\)/);
   assert.match(messages, /templateMessageText\(content, message\.messageType\)/);
   assert.match(messages, /templateMessageText\(quoted\)/);
-  assert.match(messages, /Mensagem de modelo — conteúdo indisponível/);
+  assert.match(renderer, /Mensagem de modelo — conteúdo indisponível/);
+});
+
+
+test('Manager releases use distinct script paths and index pages disable stale caching', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'cloudbr-assets-'));
+  const script = readFileSync(new URL('../manager/localize-assets.mjs', import.meta.url), 'utf8');
+  try {
+    const path = join(tmp, 'localize-assets.mjs');
+    const build = join(tmp, 'dist');
+    const assets = join(build, 'assets');
+    mkdirSync(assets, { recursive: true });
+    writeFileSync(path, script);
+    function release(source) {
+      writeFileSync(join(build, 'index.html'), '<script type="module" src="/assets/index-vitehash.js"></script>');
+      writeFileSync(join(assets, 'index-vitehash.js'), source);
+      writeFileSync(join(assets, 'chunk.js'), 'import "./index-vitehash.js";');
+      execFileSync(process.execPath, [path]);
+      const index = readFileSync(join(build, 'index.html'), 'utf8');
+      const name = index.match(/index-local-assets-[a-f0-9]{12}\.js/)?.[0];
+      assert.ok(name);
+      assert.ok(readdirSync(assets).includes(name));
+      assert.equal(readFileSync(join(assets, name), 'utf8'), source);
+      assert.match(readFileSync(join(assets, 'chunk.js'), 'utf8'), new RegExp(name.replace('.', '\\.')));
+      // Re-running localization does not delete the already localized bundle.
+      execFileSync(process.execPath, [path]);
+      assert.equal(readFileSync(join(assets, name), 'utf8'), source);
+      return name;
+    }
+    assert.notEqual(release('export const oldVersion = 1;'), release('export const newVersion = 2;'));
+    const views = readFileSync(new URL('../src/api/routes/view.router.ts', import.meta.url), 'utf8');
+    const router = readFileSync(new URL('../src/api/routes/index.router.ts', import.meta.url), 'utf8');
+    assert.match(views, /setHeaders:[\s\S]+filePath === indexPath[\s\S]+no-cache, no-store, must-revalidate/);
+    assert.match(views, /no-cache, no-store, must-revalidate'\);\s+res\.sendFile\(indexPath\)/);
+    assert.match(router, /no-cache, no-store, must-revalidate'\);\s+return res\.sendFile\(managerIndex\)/);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });

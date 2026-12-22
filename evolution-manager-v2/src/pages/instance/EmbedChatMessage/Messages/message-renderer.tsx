@@ -4,6 +4,8 @@ import { ChatDocumentMessage } from "@/components/chat-document-message";
 import { ChatVideoMessage } from "@/components/chat-video-message";
 
 import { Message } from "@/types/evolution.types";
+import { getTemplateMessage } from "../../Chat/template-message";
+import { TemplateMessageContent } from "../../Chat/template-message-content";
 
 import { ContactMessage } from "./contact-message";
 import { ConversationMessage } from "./conversation-message";
@@ -18,6 +20,9 @@ interface MessageRendererProps {
 }
 
 export function MessageRenderer({ message, fromMe, instanceName, token }: MessageRendererProps) {
+  const template = getTemplateMessage(message.message, message.messageType);
+  if (template) return <TemplateMessageContent template={template} />;
+
   switch (message.messageType as string) {
     case "conversation": {
       if (message.message.contactMessage) {
@@ -84,6 +89,6 @@ export function MessageRenderer({ message, fromMe, instanceName, token }: Messag
       return <LocationMessage locationMessage={message.message.locationMessage} fromMe={fromMe} />;
 
     default:
-      return <>{JSON.stringify(message.message)}</>;
+      return <span className="text-sm">Formato de mensagem não suportado</span>;
   }
 }

@@ -5,6 +5,7 @@ import { useEmbedColors } from "@/contexts/EmbedColorsContext";
 import { ChatMessageImage } from "@/components/chat-image-lightbox";
 
 import { Chat, Message } from "@/types/evolution.types";
+import { getTemplateMessage, templateMessageText } from "../../Chat/template-message";
 
 // Removed contact-colors import - using simple color logic
 
@@ -102,6 +103,9 @@ const QuotedMessage = ({ message, quotedMessage, chat, onQuoteClick }: { message
   const mediaUrl = quotedMessage.message?.mediaUrl;
 
   const renderQuotedMessage = () => {
+    if (getTemplateMessage(quotedMessage.message, quotedMessage.messageType)) {
+      return <QuotedTextMessage conversation={templateMessageText(quotedMessage.message, quotedMessage.messageType) || "Mensagem de modelo"} />;
+    }
     if (quotedMessage.messageType === "imageMessage" && quotedMessage.message.imageMessage) {
       return <QuotedImageMessage message={quotedMessage} />;
     } else if (quotedMessage.messageType === "videoMessage" && quotedMessage.message.videoMessage) {
@@ -146,8 +150,8 @@ const QuotedMessage = ({ message, quotedMessage, chat, onQuoteClick }: { message
       return <QuotedContactMessage contactMessage={quotedMessage.message.contactMessage} />;
     } else if (quotedMessage.messageType === "locationMessage" && quotedMessage.message.locationMessage) {
       return <QuoteLocationMessage locationMessage={quotedMessage.message.locationMessage} />;
-    } else if ((quotedMessage.messageType === "conversation" && quotedMessage.message.conversation) || quotedMessage.message.viewOnceMessage.message.interactiveMessage.body.text) {
-      return <QuotedTextMessage conversation={quotedMessage.message.conversation || quotedMessage.message.viewOnceMessage.message.interactiveMessage.body.text} />;
+    } else if ((quotedMessage.messageType === "conversation" && quotedMessage.message.conversation) || quotedMessage.message?.viewOnceMessage?.message?.interactiveMessage?.body?.text) {
+      return <QuotedTextMessage conversation={quotedMessage.message.conversation || quotedMessage.message?.viewOnceMessage?.message?.interactiveMessage?.body?.text} />;
     }
   };
 
