@@ -1,0 +1,42 @@
+# Inventário de funcionalidades e dívida técnica
+
+Snapshot inicial baseado no HEAD `1f2915d0c40e9ce9a22affc6100caba939868027` e nos guias/testes do projeto. Não é auditoria completa do runtime. A cada mudança atualizar linhas impactadas com evidência de código/teste e data; não usar apenas esta lista para decidir que algo já funciona.
+
+**I** = há implementação/documentação no repositório; não prova produção. **P** = parcial, restrita ou com lacunas conhecidas. **N** = não há implementação completa demonstrada neste inventário; investigar código antes de começar. **V** = validação real, em ambiente/versão e cenário registrados (sem dados pessoais). V é independente de I/P/N.
+
+| Área | Estado inicial | Observação / contrato |
+| --- | --- | --- |
+| Multiempresa, admin/usuários, escopo de sessão/instância | I | ARCH-02 |
+| Departamentos/setores, fila, atribuição, transferência, distribuição, disponibilidade do agente | I | DESK-01–04; distribuição opt-in, reabertura explícita |
+| Prevenção de atendimento simultâneo, abertura e pedido de transferência | I | DESK-02; validar concorrência, não afirmar lock distribuído universal |
+| Status Disponível/Em atendimento/Encerrada, reabertura por mensagem | I | DESK-01–03 |
+| Notas privadas editáveis/excluíveis por autor/admin, formatação e histórico de ligações | I | DESK-05–06, CHAT-04 |
+| Histórico de atendimento, indicadores por departamento/agente, primeira resposta/resolução | P | Eventos e relatórios atuais com janela/amostra/ciclos limitados |
+| Avaliação de satisfação | P | Registro manual; pesquisa automática pendente |
+| ACK/envio/entrega/leitura/falha e tempo real/presença | I | CHAT-01–02; medir e verificar cliente real |
+| Pesquisa de mensagens, pin, favoritos, arquivo, silêncio, exportação | P | Metadados/limites atuais; silenciamento de notificações completo não demonstrado |
+| Agendamento único, tarefas/lembretes, cancelamento e revisão de envio incerto | I | DESK-07 |
+| Transcrição e tradução | P/N | Há código de integração OpenAI/transcrição em canal; validar cobertura, UI e tradução antes de anunciar |
+| Editor de textos e continuidade de lista | I | CHAT-04 |
+| Mensagens rápidas, formulários e portal | I | Guias existentes; validar rotas e limites atuais |
+| Fluxos: condições, captura, variáveis, handoff, simulação, execução e revisões | I | AUTO-01–02; histórico limitado; não confundir com agendamento |
+| Fluxos: mídia automática, API/webhook integrado, execução por data/hora | N | Definir contratos de efeitos/segurança/retry antes de implementar |
+| Expediente, feriados, férias, exceções | I | AUTO-03 |
+| Agendamento de campanha e reprocessamento controlado | I | AUTO-04 |
+| Recorrência, aniversário, segmentação avançada, consentimento auditável, relatórios por entrega/leitura | N/P | Opt-out/consentimento e rastreio atuais precisam de auditoria; evitar disparo indevido |
+| Kanban, campos personalizados no ticket, tarefas e histórico | P | Não equivale a CRM completo por contato |
+| Campos personalizados no contato, CSV/Excel, identificação e unificação de duplicados | N | AUTO-05; importação/dedup com dry-run e histórico |
+| Assistente integrado, resumo, classificação, base de conhecimento por empresa, etiquetas, roteamento inteligente | N/P | Integrações IA existentes não comprovam recursos nativos no chat; isolamento e revisão humana |
+| Auditoria administrativa global, permissões personalizadas, 2FA, monitoramento completo | N/P | Existem guardas, eventos e auditoria setorial; lacunas de granularidade e abrangência |
+| Botões e Pix Sicoob/Stripe/Mercado Pago | I | PAY-01–03; confirmar Android/iOS/Web antes de alterar protocolo |
+| VoIP voz/vídeo, painel global, ativação por empresa | I | CALL-01–03; processo local, piloto real obrigatório |
+| Avatares e rate limit de grupos | I | CHAT-05 |
+
+## Próximas etapas recomendadas (não autorização de implementação automática)
+
+1. Estabilização: E2E multiempresa/concorrência; teste de migração ambos providers; latência/reconexão; presença e chamadas em dispositivos reais; regressões Pix.
+2. Segurança/observabilidade: auditoria, autorização granular, 2FA com recuperação, diagnósticos estruturados.
+3. Operação: recorrência/consentimento, relatórios completos, exportação/importação e dedup.
+4. Fluxos e IA: mídia, integrações externas com allowlist e limites, dependências temporais e base de conhecimento isolada.
+
+Registrar resultados reais em guia do domínio ou nota de mudança (SHA, versão, cenário, esperado/observado, estado, data); nenhuma célula é selo de homologação.

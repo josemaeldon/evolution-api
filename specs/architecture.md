@@ -1,0 +1,37 @@
+# ARCH — arquitetura, segurança e dados
+
+## ARCH-01 — separação de responsabilidades
+
+- API Node.js/TypeScript, Express, Prisma/PostgreSQL; frontend React/TypeScript/Vite/TanStack Query em `evolution-manager-v2/`.
+- Rotas e DTOs em `src/api/routes/`, `src/api/dto/`, schemas de validação em `src/validate/`. Controllers delegam regras para services e integrações; repositório Prisma encapsula acesso aos dados.
+- Canais: `src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts`, Meta Business e Evolution. Não aplicar comportamento específico de Baileys a um canal sem suporte. Eventos externos em `src/api/integrations/event/`; eventos internos do Manager não substituem webhooks públicos.
+- Não editar `dist/` nem artefatos compilados como fonte. Manter dependências e patches existentes salvo mudança justificada e validada.
+
+## ARCH-02 — isolamento multiempresa
+
+O superadministrador administra empresas e instâncias; admin de empresa opera sua empresa; usuário de chat atua nas instâncias autorizadas. Ver [manager-saas](../docs/manager-saas.md).
+
+- Toda consulta/mutação deve validar escopo no servidor; não confiar em ID de empresa, papel, autor, JID ou token enviado pelo frontend.
+- Escopar queries por instanceId, e por companyId/owner quando necessário. Em transferências de instância, dados privados de empresa anterior não podem ser expostos.
+- API key global preserva integração administrativa; sessão de empresa usa cookie HttpOnly e escopo verificado. Nunca expor chave global ou chave de instância ao usuário SaaS. Manter guardas de autenticação, origem e sessão em `src/api/guards/auth.guard.ts` e `src/api/services/manager-saas.service.ts`.
+- Tickets Socket.IO assinados e salas autenticadas por instância; não emitir dados de empresa a sala global indevidamente. Validar leitura, escrita, exportação e subscriptions em dois tenants com usuários de perfis distintos.
+
+## ARCH-03 — banco e concorrência
+
+- Providers oficiais: `postgresql` e `psql_bouncer`. Toda alteração estrutural deve atualizar os dois schemas e criar migrações equivalentes nos respectivos diretórios `prisma/*-migrations/`.
+- Migrações aditivas por padrão; preservação da informação histórica; não reescrever migrações publicadas. Backfill explícito, compatibilidade com registros legados e plano de rollback (imagem anterior pode não suportar schema novo).
+- Reservas, transferências e jobs usam transação, versão/condição atômica e idempotência. Processos concorrentes não devem duplicar cobranças ou mensagens. Resultado de envio incerto deve ir para revisão, não retry cego.
+- Diferenciar evento recebido, processamento, persistência e entrega ao destinatário. Normalizar aliases PN/LID apenas quando verificados no contexto da instância; não unir contatos por coincidência de números.
+
+## ARCH-04 — privacidade, integrações e credenciais
+
+- Segredos em configuração/armazenamento criptografado; nunca em logs, specs, commits ou parâmetros de URL não previstos. Logs de diagnóstico sem payload sensível de mensagem, chave de pagamento, cookie, certificado ou token de mídia.
+- Validar URLs externas (SSRF, redirects, limites de bytes e duração), uploads, tipos de arquivo e tamanho. Usar timeouts, retries limitados, cache e limites de concorrência.
+- Preservar contrato HTTP/webhook existente. Novos endpoints devem documentar autenticação, autorização, request/response, erros, efeitos colaterais, idempotência, rate limit e migração.
+
+## ARCH-05 — critérios transversais
+
+- Testar acesso cruzado entre duas empresas e dois operadores; não só ocultar controles.
+- Testar operação simultânea, replay, timeout, reconexão, cancelamento e dados legados quando aplicável.
+- Preservar UI responsiva, PT-BR, acessibilidade, foco, teclado, legibilidade em temas claro/escuro e navegação existente.
+- Não alegar garantia de entrega externa com base em retorno de API, log local ou build.

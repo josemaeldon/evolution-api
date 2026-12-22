@@ -1,0 +1,4 @@
+interface:
+  display_name: "Manutenção do CloudBR Chat"
+  short_description: "Evolução segura da Evolution API e CloudBR Chat"
+  default_prompt: "Use $cloudbr-maintenance para analisar e implementar uma melhoria no CloudBR Chat, respeitando as especificações e testes."

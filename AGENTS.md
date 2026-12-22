@@ -246,9 +246,9 @@ const result = await this.prismaRepository.instance.findUnique({
 ## Testing Guidelines
 
 ### Current State
-- **No formal test suite** currently implemented
-- **Manual testing** is the primary approach
-- **Integration testing** in development environment
+- Node 24 contract and regression tests live in `tests/*.test.mjs`; use the exact command in `.github/workflows/publish_ghcr_image.yml`.
+- Run the API and Manager builds in a complete dependency environment.
+- Source-contract tests are not a substitute for integration, concurrency, or receiving-device validation. See [specs/operations.md](specs/operations.md).
 
 ### Testing Strategy
 ```typescript
@@ -356,3 +356,12 @@ export DATABASE_PROVIDER=postgresql  # or psql_bouncer
 ## CloudBR Chat: validated Pix and native WhatsApp buttons
 
 Before changing Pix charges, interactive buttons, Baileys relay metadata, the chat composer or payment message rendering, read [the validated implementation and regression checklist](docs/cloudbr-pix-whatsapp.md). Production bank charges use exactly one native URL button (Abrir e Pagar); do not restore a WhatsApp copy button unless explicitly requested. Preserve the exact provider Pix payload in the payment page, one-message behavior, user-defined title and BRL cents mask. Do not treat a local chat entry or a successful relay call as proof of recipient delivery. Do not reintroduce unconditional plain-text fallback. Validate on a real receiving WhatsApp client after any protocol change; report separately what was committed, built, tested and deployed.
+
+
+## CloudBR maintenance workflow (spec-driven)
+
+For every CloudBR Chat / Evolution API task, start with [specs/README.md](specs/README.md) and load the relevant domain spec. Use the repository skill [cloudbr-maintenance](.agents/skills/cloudbr-maintenance/SKILL.md) for the maintenance workflow. Existing docs retain detailed and historical context; the living specs link to them and label known superseded behavior. Verify current HEAD and source before changing them.
+
+- Maintain contract IDs, acceptance scenarios, tests and [feature status](specs/roadmap.md) together with source changes. Use [the change template](specs/change-template.md) for new or changed contracts that affect protocols, security, schema or concurrency.
+- Protect multi-tenant authorization, explicit attendance, private notes, delivery idempotency, native WhatsApp buttons and the URL-only Pix contract. Never infer production behavior from a source-only test.
+- Default to one coherent commit on main only when publication is authorized. Check for concurrent changes, do not force-push, verify the resulting SHA and distinguish source tests, full build, image publication and deployment.
