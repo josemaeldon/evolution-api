@@ -34,4 +34,11 @@ O superadministrador administra empresas e instâncias; admin de empresa opera s
 - Testar acesso cruzado entre duas empresas e dois operadores; não só ocultar controles.
 - Testar operação simultânea, replay, timeout, reconexão, cancelamento e dados legados quando aplicável.
 - Preservar UI responsiva, PT-BR, acessibilidade, foco, teclado, legibilidade em temas claro/escuro e navegação existente.
+
+## ARCH-06 — formulários compartilhados e avisos privados
+
+- Formulários são propriedade da instância da empresa e ficam disponíveis aos usuários autorizados dessa empresa que acessam a instância. O modelo é reutilizável: cada envio ao contato cria um convite novo, respondível uma vez; respostas ficam associadas ao convite e ao mesmo formulário.
+- Convites criados por sessão do Manager registram o usuário autenticado como remetente. A conclusão gera aviso privado apenas para esse usuário, sem expor respostas no aviso. Contas usando API key sem sessão não recebem aviso de usuário.
+- A consulta de avisos deve validar empresa e instância no servidor, limitar resultados e evitar repetição no cliente. O botão abre o formulário e as respostas no Manager.
+- Testar usuários diferentes da mesma empresa, isolamento entre empresas, convite legado sem remetente, nova reutilização do modelo e tentativa repetida de responder um mesmo convite.
 - Não alegar garantia de entrega externa com base em retorno de API, log local ou build.

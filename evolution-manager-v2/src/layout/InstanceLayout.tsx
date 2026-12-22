@@ -3,6 +3,7 @@ import { useLocation, useParams } from "react-router-dom";
 
 import { Header } from "@/components/header";
 import { InstanceSidebar } from "@/components/sidebar";
+import { ChatFormNotifications } from "@/components/chat-form-notifications";
 
 import { InstanceProvider } from "@/contexts/InstanceContext";
 
@@ -18,6 +19,7 @@ function InstanceLayout({ children }: LayoutProps) {
 
   return (
     <InstanceProvider>
+      <ChatFormNotifications />
       <div className="manager-shell relative flex h-dvh min-h-0 overflow-hidden bg-background">
         <InstanceSidebar />
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">

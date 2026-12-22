@@ -173,6 +173,7 @@ model ManagerUser {
   updatedAt    DateTime       @updatedAt
   sessions     ManagerSession[]
   deskAgent DeskAgent?
+  sentChatFormInvites ChatFormInvite[]
 
   @@index([companyId])
 }
@@ -249,12 +250,15 @@ model ChatForm {
 model ChatFormInvite {
   id         String              @id @db.VarChar(32)
   formId     String
+  senderUserId String?
   remoteJid  String              @db.VarChar(255)
   createdAt  DateTime            @default(now())
   form       ChatForm            @relation(fields: [formId], references: [id], onDelete: Cascade)
+  sender     ManagerUser?        @relation(fields: [senderUserId], references: [id], onDelete: SetNull)
   submission ChatFormSubmission?
 
   @@index([formId, remoteJid])
+  @@index([senderUserId, createdAt])
 }
 
 model ChatFormSubmission {

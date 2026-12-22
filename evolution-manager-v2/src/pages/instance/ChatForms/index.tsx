@@ -1,7 +1,8 @@
 import { Button } from "@evoapi/design-system/button";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ClipboardList, Download, Pencil, Plus, Save, Trash2, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
 
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -28,8 +29,9 @@ const escapeHtml = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, (
 
 export default function ChatForms() {
   const { instance } = useInstance();
+  const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(() => searchParams.get("formId"));
   const [creating, setCreating] = useState(false);
   const [editingFormId, setEditingFormId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -46,6 +48,11 @@ export default function ChatForms() {
     enabled: !!instance?.name,
   });
   const selected = forms.find((form) => form.id === selectedId);
+
+  useEffect(() => {
+    const formId = searchParams.get("formId");
+    if (formId && forms.some((form) => form.id === formId)) setSelectedId(formId);
+  }, [forms, searchParams]);
   const { data: submissionPage, isLoading: loadingSubmissions } = useQuery<{ items: FormSubmission[]; hasMore: boolean }>({
     queryKey: ["chatFormSubmissions", instance?.name, selectedId, page],
     queryFn: async () => (await api.get(`/forms/${instance?.name}/${selectedId}/submissions`, { params: { page } })).data,
@@ -188,7 +195,7 @@ export default function ChatForms() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold">Formulários</h1>
-          <p className="mt-1 text-sm text-muted-foreground">Crie formulários e acompanhe as respostas recebidas dos contatos.</p>
+          <p className="mt-1 text-sm text-muted-foreground">Crie modelos compartilhados com sua empresa, reutilize-os em novos envios e acompanhe as respostas.</p>
         </div>
         <Button onClick={startCreate}>
           <Plus className="mr-2 h-4 w-4" /> Criar formulário
@@ -205,6 +212,7 @@ export default function ChatForms() {
               type="button"
               onClick={() => {
                 setSelectedId(form.id);
+                setSearchParams({ formId: form.id }, { replace: true });
                 setPage(0);
               }}
               className={`flex w-full items-start gap-3 rounded-xl border p-4 text-left transition-colors hover:bg-accent ${selectedId === form.id ? "border-primary bg-primary/5" : "bg-card"}`}>

@@ -1,5 +1,6 @@
 import { enforceDeskAssignment } from '@api/services/desk.service';
 import { authGuard } from '@api/guards/auth.guard';
+import { getManagerPrincipal } from '@api/services/manager-saas.service';
 import { prismaRepository } from '@api/server.module';
 import { configService } from '@config/env.config';
 import { randomBytes } from 'crypto';
@@ -140,6 +141,29 @@ export class ChatFormRouter {
         orderBy: { createdAt: 'desc' },
       });
       return res.json(forms);
+    });
+
+    // Only the operator who sent each invite can see its completion notice.
+    this.router.get('/:instanceName/notifications', authGuard.apikey, async (req, res) => {
+      const principal = getManagerPrincipal(req);
+      if (!principal?.userId) return res.json([]);
+      const instance = await prismaRepository.instance.findUnique({
+        where: { name: req.params.instanceName },
+        select: { id: true },
+      });
+      if (!instance) return res.status(404).json(error('Instância não encontrada'));
+      const invites = await prismaRepository.chatFormInvite.findMany({
+        where: { senderUserId: principal.userId, form: { instanceId: instance.id }, submission: { isNot: null } },
+        include: { form: { select: { id: true, title: true } }, submission: { select: { id: true, createdAt: true } } },
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+      });
+      return res.json(invites.map((invite) => ({
+        id: invite.submission!.id,
+        formId: invite.form.id,
+        formTitle: invite.form.title,
+        submittedAt: invite.submission!.createdAt,
+      })));
     });
 
     this.router.post('/:instanceName', authGuard.apikey, async (req, res) => {
@@ -293,7 +317,10 @@ export class ChatFormRouter {
       const url = new URL(`/manager/form/${id}`, baseUrl);
       if (url.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(url.hostname))
         return res.status(400).json(error('Configure SERVER_URL com HTTPS para enviar formulários'));
-      await prismaRepository.chatFormInvite.create({ data: { id, formId: form.id, remoteJid } });
+      const principal = getManagerPrincipal(req);
+      await prismaRepository.chatFormInvite.create({
+        data: { id, formId: form.id, remoteJid, senderUserId: principal?.userId || null },
+      });
       return res.status(201).json({ url: url.toString() });
     });
   }
