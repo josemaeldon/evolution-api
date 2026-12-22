@@ -19,6 +19,7 @@ Snapshot inicial baseado no HEAD `1f2915d0c40e9ce9a22affc6100caba939868027` e no
 | Transcrição e tradução | P/N | Há código de integração OpenAI/transcrição em canal; validar cobertura, UI e tradução antes de anunciar |
 | Mensagens de modelo hidratadas | I | CHAT-03; renderização compartilhada no chat principal e incorporado; regressão de texto, citações, botões e metadados; mídia de cabeçalho e validação visual real pendentes |
 | Formulários reutilizáveis compartilhados na empresa e avisos privados ao remetente | I | ARCH-06; modelo por instância, remetente do convite, aviso direcionado e link para respostas; precisa validar em sessão multiusuário real |
+| Histórico cronológico de pedidos privados e abertura/reabertura de atendimento | I | DESK-01/02/03/05; eventos internos combinados com mensagens; validação multiusuário/dispositivo pendente |
 | Editor de textos e continuidade de lista | I | CHAT-04 |
 | Mensagens rápidas, formulários e portal | I | Guias existentes; validar rotas e limites atuais |
 | Fluxos: condições, captura, variáveis, handoff, simulação, execução e revisões | I | AUTO-01–02; histórico limitado; não confundir com agendamento |

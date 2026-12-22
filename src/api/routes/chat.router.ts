@@ -86,18 +86,44 @@ export class ChatRouter extends RouterBroker {
         });
         res.set('Cache-Control', 'private, no-store');
         const page = records.slice(0, 100);
-        const userIds = [...new Set(page.filter(r => r.kind === 'note' && r.ownerKey?.startsWith('user:')).map(r => r.ownerKey!.slice(5)))];
+        const ticket = await prismaRepository.deskTicket.findFirst({
+          where: { instanceId: instance.id, remoteJid: jid }, select: { id: true },
+        });
+        const deskEvents = ticket ? await prismaRepository.deskEvent.findMany({
+          where: { ticketId: ticket.id, kind: { in: ['chat_opened', 'incoming_reopened', 'transfer_decision'] } },
+          orderBy: { createdAt: 'desc' }, take: 100,
+          select: { id: true, kind: true, actorId: true, detail: true, createdAt: true },
+        }) : [];
+        const visibleDeskEvents = deskEvents.flatMap(event => {
+          const detail = event.detail && typeof event.detail === 'object' ? event.detail as Record<string, unknown> : {};
+          if (event.kind === 'transfer_decision' && !access.canManageAll &&
+            access.actor !== `user:${String(detail.requesterId || '')}` && access.actor !== `user:${String(detail.ownerId || '')}`) return [];
+          const body = event.kind === 'incoming_reopened'
+            ? 'Conversa reaberta após uma nova mensagem do contato.'
+            : event.kind === 'transfer_decision'
+              ? `Solicitação para assumir a conversa ${detail.decision === 'accepted' ? 'aceita' : 'recusada'}.`
+              : detail.previousStatus === 'closed' ? 'Conversa reaberta para atendimento.' : 'Conversa aberta para atendimento.';
+          return [{
+            id: `desk-${event.id}`, kind: 'attendance', body, direction: null, video: null, callStatus: null,
+            acceptedAt: null, activeAt: null, endedAt: null, createdAt: event.createdAt, noteEditedAt: null,
+            ownerKey: event.actorId ? `user:${event.actorId}` : null,
+          }];
+        });
+        const userIds = [...new Set([...page, ...visibleDeskEvents].filter(r => (r.kind === 'note' || r.kind === 'attendance') && r.ownerKey?.startsWith('user:')).map(r => r.ownerKey!.slice(5)))];
         const authors = userIds.length ? await prismaRepository.managerUser.findMany({
           where: { id: { in: userIds }, ...(access.companyId ? { companyId: access.companyId } : {}) }, select: { id: true, name: true },
         }) : [];
         const authorNames = new Map(authors.map(u => [u.id, u.name]));
-        return res.json({ records: page.map(({ ownerKey, ...record }) => ({
+        const serialize = ({ ownerKey, ...record }: typeof page[number] | typeof visibleDeskEvents[number]) => ({
           ...record,
-          ...(record.kind === 'note' ? {
+          ...(['note', 'attendance'].includes(record.kind) ? {
             isOwn: ownerKey === access.actor,
-            authorName: ownerKey?.startsWith('user:') ? authorNames.get(ownerKey.slice(5)) || 'Usuário removido' : 'Superadministrador',
+            authorName: ownerKey?.startsWith('user:') ? authorNames.get(ownerKey.slice(5)) || 'Usuário removido' :
+              record.kind === 'attendance' ? 'Sistema' : 'Superadministrador',
           } : {}),
-        })), nextCursor: records.length > 100 ? records[99].id : null });
+        });
+        const merged = [...page, ...visibleDeskEvents].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+        return res.json({ records: merged.map(serialize), nextCursor: records.length > 100 ? records[99].id : null });
       })
       .post(this.routerPath('conversationNote'), authGuard.apikey, async (req, res) => {
         const access = authenticatedNoteAccess(req);

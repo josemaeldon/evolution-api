@@ -226,6 +226,17 @@ test('transfer requests use private records and atomic version checks; administr
   assert.match(ui,/transferRequests.data/);
   assert.match(read('evolution-manager-v2/src/pages/instance/Chat/messages.tsx'),/!attendanceReady \? attendancePrompt/);
 });
+test('private transfer requests and open/reopen activity follow the conversation timeline', () => {
+  const chat = read('src/api/routes/chat.router.ts');
+  const messages = read('evolution-manager-v2/src/pages/instance/Chat/messages.tsx');
+  const timeline = read('evolution-manager-v2/src/pages/instance/Chat/conversation-timeline.tsx');
+  assert.match(chat, /kind: \{ in: \['chat_opened', 'incoming_reopened', 'transfer_decision'\] \}/);
+  assert.match(chat, /access\.actor !== `user:\$\{String\(detail\.requesterId/);
+  assert.match(chat, /Conversa reaberta após uma nova mensagem do contato/);
+  assert.match(messages, /for \(const note of transferNotes \|\| \[\]\) items\.push/);
+  assert.match(messages, /item\.transferNote \?/);
+  assert.match(timeline, /entry\.kind === "attendance"/);
+});
 test('attendance gate is enforced for human sends, reactions, form invites and bank charges; both providers migrate', () => {
   const worker = read('src/api/services/desk.service.ts');
   assert.match(worker,/hasOpenedChat\(principal, ticket\)/);

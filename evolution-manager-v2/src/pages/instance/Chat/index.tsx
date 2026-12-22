@@ -728,12 +728,12 @@ function Chat() {
                   {ownedByAnother ? isAdministrator ? "Assumir conversa" : pendingRequest ? "Aguardando autorização" : "Pedir permissão para assumir" : isReopening ? "Reabrir conversa" : "Abrir conversa"}
                 </Button>
               </div> : undefined}
-              transferNotes={transferRequests.data?.slice().reverse().map(request => <div key={request.id} className="my-2 rounded-lg border border-amber-500 bg-amber-50 p-3 text-sm text-amber-950 dark:bg-amber-950 dark:text-amber-100">
+              transferNotes={transferRequests.data?.map(request => ({ id: request.id, createdAt: request.createdAt, content: <>
                 <p className="font-semibold">Anotação privada · Solicitação de atendimento</p>
                 <p className="mt-1">{request.requesterName} solicitou assumir a conversa de {request.ownerName}.</p>
                 <p className="mt-1 text-xs">{({pending:"Aguardando resposta", accepted:"Aceita", declined:"Recusada", expired:"Expirada"} as Record<string,string>)[request.status]} · {new Date(request.createdAt).toLocaleString("pt-BR")}</p>
                 {request.canDecide && <div className="mt-2 flex gap-2"><Button size="sm" disabled={statusBusy} onClick={() => void attendanceAction("decision", request.id, "accepted")}>Aceitar</Button><Button size="sm" variant="outline" disabled={statusBusy} onClick={() => void attendanceAction("decision", request.id, "declined")}>Recusar</Button></div>}
-              </div>)}
+              </> }))}
               headerActions={<>
                 {attendanceReady && calling.controls}
                 {remoteJid.endsWith("@g.us") ? (

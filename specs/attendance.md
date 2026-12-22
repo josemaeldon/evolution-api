@@ -30,6 +30,8 @@ Departamentos, membros, status disponível/ocupado/ausente, fila e autoatribuiç
 
 `ManagerConversationEntry` é fonte de notas privadas e chamadas, não `Message`. Autor deriva da identidade autenticada. Usuário vê/edita/exclui próprias notas; admin de empresa pode gerenciar notas de sua empresa; superadmin global pode gerenciar todas. Guardar companyId de origem para não vazar após transferência de instância. Instância-only API key não acessa. Notas não seguem WhatsApp, webhooks, exportações ou automação; edição mantém autor/timestamp de criação e registra noteEditedAt. Formatação CHAT-04 também em edição. Histórico legado sem empresa identificável permanece restrito ao superadmin.
 
+Pedidos privados de transferência e eventos de abertura/reabertura entram na linha do tempo da conversa ordenados com mensagens, chamadas e notas. Pedidos continuam visíveis apenas ao solicitante, responsável e admins autorizados; registros de abertura e reabertura ficam internos à empresa. Ao abrir ou reabrir explicitamente, registrar o usuário e o tipo de ação; reabertura automática por nova mensagem do contato também aparece como evento do sistema. Esses eventos são imutáveis e não são enviados ao WhatsApp.
+
 ## DESK-06 — histórico de chamadas
 
 Registrar um item persistente por chamada (direção, áudio/vídeo, estado, timestamps e duração quando conectada); atualizar pelo call ID sem duplicar. Distinguir recusada, perdida, não atendida e erro quando o provedor informa. Não armazenar mídia. Não representar como conectada sem estado de provedor. Anotação e chamada são tipos distintos; edição/exclusão de nota não modifica chamada.

@@ -13,7 +13,7 @@ import { formatTextSelection, type TextFormat } from "./whatsapp-formatting";
 
 export type ConversationEntry = {
   id: string;
-  kind: "call" | "note";
+  kind: "call" | "note" | "attendance";
   body: string | null;
   direction: "incoming" | "outgoing" | null;
   video: boolean | null;
@@ -161,6 +161,15 @@ function PrivateNoteEntry({ entry, locale, scope, instance, jid }: NoteTarget & 
 export function TimelineEntry({ entry, locale, scope, instance, jid }: NoteTarget & { entry: ConversationEntry; locale: string }) {
   const time = (value: string) => new Date(value).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
   if (entry.kind === "note") return <PrivateNoteEntry entry={entry} locale={locale} scope={scope} instance={instance} jid={jid} />;
+  if (entry.kind === "attendance") return <div className="mb-3 flex justify-center">
+    <div className="flex max-w-[95%] items-start gap-2 rounded-lg border border-amber-400 bg-amber-50 px-3 py-2 text-sm text-amber-950 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100">
+      <Lock className="mt-0.5 h-4 w-4 shrink-0" />
+      <div className="min-w-0">
+        <p className="font-medium">{entry.body}</p>
+        <p className="text-xs opacity-75">Anotação privada · {entry.authorName || "Sistema"} · {time(entry.createdAt)}</p>
+      </div>
+    </div>
+  </div>;
   const Icon = entry.video ? Video : entry.direction === "incoming" ? PhoneIncoming : PhoneOutgoing;
   const seconds = entry.activeAt && entry.endedAt ? Math.max(0, Math.floor((Date.parse(entry.endedAt) - Date.parse(entry.activeAt)) / 1000)) : null;
   return <div className="mb-3 flex justify-center">
