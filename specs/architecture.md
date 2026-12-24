@@ -47,5 +47,6 @@ O superadministrador administra empresas e instâncias; admin de empresa opera s
 
 - `/` apresenta a landing page pública do CloudBR Chat, com recursos já existentes e contato comercial `admin@cloudbr.app`. A prévia de conversas é ilustrativa, sem dados reais nem chamadas à API.
 - `/manager/` continua sendo a entrada autenticada para as instâncias; `/manager/login` preserva os modos de acesso existentes. Após login, redirecionar para `/manager/`, sem retornar à landing page.
+- O logout explícito encerra a sessão e leva à landing page `/`. Em `/manager/login`, os modos Empresa e Superadministrador mostram "Voltar para Página Inicial" logo abaixo do botão principal de acesso, com destaque discreto e navegação para `/`.
 - A landing page deve funcionar sem sessão, ser responsiva e oferecer navegação por teclado, âncoras para conteúdo e acesso direto ao login. O contato para aquisição abre um e-mail ao endereço comercial, sem sugerir cadastro automático.
-- Aceitação: abrir `/` sem autenticação, navegar pelas seções, acessar login, autenticar e chegar ao painel; em tela estreita, não cortar conteúdo nem criar rolagem horizontal.
+- Aceitação: abrir `/` sem autenticação, navegar pelas seções, acessar login, voltar a `/` em ambos os modos, autenticar e chegar ao painel, fazer logout e voltar a `/`; em tela estreita, não cortar conteúdo nem criar rolagem horizontal.

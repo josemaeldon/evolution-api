@@ -3,11 +3,11 @@ import { Alert, AlertDescription, AlertTitle } from "@evoapi/design-system/alert
 import { Button } from "@evoapi/design-system/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@evoapi/design-system/label";
-import { AlertCircle, Loader2 } from "lucide-react";
+import { AlertCircle, ArrowLeft, Loader2 } from "lucide-react";
 import { useState } from "react";
 import { SubmitHandler, useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { z } from "zod";
 
 import { Form, FormSelect } from "@/components/ui/form";
@@ -240,6 +240,13 @@ function Login() {
               </Button>
             </form>
           </Form>}
+          <Link
+            to="/"
+            className="mt-4 flex w-full items-center justify-center gap-2 rounded-md border border-primary/25 bg-primary/10 px-4 py-2.5 text-sm font-semibold text-primary transition-colors hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            Voltar para Página Inicial
+          </Link>
         </div>
 
         <div className="text-center text-xs text-muted-foreground">

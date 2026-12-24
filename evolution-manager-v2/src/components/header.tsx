@@ -45,8 +45,7 @@ function Header({ instanceId }: { instanceId?: string }) {
       }
     }
     logout();
-    navigate("/manager/login", { replace: true });
-    window.location.reload();
+    window.location.replace("/");
   };
 
   const { data: instance } = useFetchInstance({ instanceId });
