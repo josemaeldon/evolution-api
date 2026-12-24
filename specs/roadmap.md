@@ -34,6 +34,7 @@ Snapshot inicial baseado no HEAD `1f2915d0c40e9ce9a22affc6100caba939868027` e no
 | Botões e Pix Sicoob/Stripe/Mercado Pago | I | PAY-01–03; confirmar Android/iOS/Web antes de alterar protocolo |
 | VoIP voz/vídeo, painel global, ativação por empresa | I | CALL-01–03; processo local, piloto real obrigatório |
 | Avatares e rate limit de grupos | I | CHAT-05 |
+| Landing page pública do Manager | I | ARCH-07; implementada no frontend, com prévia ilustrativa e contato comercial; build e inspeção local desktop/mobile em 2026-12-24; implantação não verificada |
 
 ## Próximas etapas recomendadas (não autorização de implementação automática)
 

@@ -12,7 +12,7 @@ Repositório canônico: `josemaeldon/evolution-api`, branch `main`. Baseline de 
 
 | Domínio | Contratos | Especificação |
 | --- | --- | --- |
-| Arquitetura, isolamento, permissões, dados, segurança | ARCH-01–05 | [architecture.md](architecture.md) |
+| Arquitetura, isolamento, permissões, dados, segurança e entrada pública | ARCH-01–07 | [architecture.md](architecture.md) |
 | Chat, tempo real, presença, mensagens, formatação, mídia | CHAT-01–07 | [chat.md](chat.md) |
 | Atendimento, filas, notas, transferências, histórico | DESK-01–07 | [attendance.md](attendance.md) |
 | Automação, campanhas, contatos, expediente | AUTO-01–05 | [automation.md](automation.md) |

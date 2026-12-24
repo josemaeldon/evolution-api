@@ -23,7 +23,7 @@ const PublicRoute = ({ children }: PublicRouteProps) => {
   if (companyMode && isPending) return <div className="p-6">Verificando sessão...</div>;
 
   if (authenticated) {
-    return <Navigate to="/" />;
+    return <Navigate to="/manager/" />;
   }
 
   return children;

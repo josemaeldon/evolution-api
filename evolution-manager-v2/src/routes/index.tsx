@@ -31,6 +31,7 @@ import { Webhook } from "@/pages/instance/Webhook";
 import { Websocket } from "@/pages/instance/Websocket";
 import LicenseCallback from "@/pages/Login/LicenseCallback";
 import Login from "@/pages/Login";
+import Landing from "@/pages/Landing";
 import PaymentPix from "@/pages/PaymentPix";
 import Companies from "@/pages/Companies";
 import Documentation from "@/pages/Documentation";
@@ -47,6 +48,10 @@ import Contacts from "@/pages/instance/Contacts";
 const router = createBrowserRouter([{ element: <CloudbrCallBoundary />, children: [
   {
     path: "/",
+    element: <Landing />,
+  },
+  {
+    path: "/manager",
     element: (
       <ProtectedRoute>
         <MainLayout>

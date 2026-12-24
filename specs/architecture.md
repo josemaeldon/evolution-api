@@ -42,3 +42,10 @@ O superadministrador administra empresas e instâncias; admin de empresa opera s
 - A consulta de avisos deve validar empresa e instância no servidor, limitar resultados e evitar repetição no cliente. O botão abre o formulário e as respostas no Manager.
 - Testar usuários diferentes da mesma empresa, isolamento entre empresas, convite legado sem remetente, nova reutilização do modelo e tentativa repetida de responder um mesmo convite.
 - Não alegar garantia de entrega externa com base em retorno de API, log local ou build.
+
+## ARCH-07 — entrada pública do Manager
+
+- `/` apresenta a landing page pública do CloudBR Chat, com recursos já existentes e contato comercial `admin@cloudbr.app`. A prévia de conversas é ilustrativa, sem dados reais nem chamadas à API.
+- `/manager/` continua sendo a entrada autenticada para as instâncias; `/manager/login` preserva os modos de acesso existentes. Após login, redirecionar para `/manager/`, sem retornar à landing page.
+- A landing page deve funcionar sem sessão, ser responsiva e oferecer navegação por teclado, âncoras para conteúdo e acesso direto ao login. O contato para aquisição abre um e-mail ao endereço comercial, sem sugerir cadastro automático.
+- Aceitação: abrir `/` sem autenticação, navegar pelas seções, acessar login, autenticar e chegar ao painel; em tela estreita, não cortar conteúdo nem criar rolagem horizontal.
