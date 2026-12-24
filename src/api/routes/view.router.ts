@@ -12,13 +12,15 @@ export class ViewsRouter extends RouterBroker {
     const basePath = path.join(process.cwd(), 'manager', 'dist');
     const indexPath = path.join(basePath, 'index.html');
 
-    this.router.use(express.static(basePath, {
-      setHeaders: (res, filePath) => {
-        if (filePath === indexPath || path.basename(filePath) === 'index-local-assets.js') {
-          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-        }
-      },
-    }));
+    this.router.use(
+      express.static(basePath, {
+        setHeaders: (res, filePath) => {
+          if (filePath === indexPath || path.basename(filePath) === 'index-local-assets.js') {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          }
+        },
+      }),
+    );
 
     this.router.get('*', (req, res) => {
       res.set('Cache-Control', 'no-cache, no-store, must-revalidate');

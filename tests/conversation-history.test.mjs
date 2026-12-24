@@ -33,7 +33,7 @@ test('private notes use authenticated identity and tenant, not a client-supplied
   const block = route.slice(route.indexOf(".get(this.routerPath('conversationHistory')"), route.indexOf(".get(this.routerPath('quickMessages')"));
   assert.match(block, /conversationHistory'\), authGuard.apikey/);
   assert.match(block, /conversationNote'\), authGuard.apikey/);
-  assert.match(block, /kind: 'note', ownerKey: access.actor/);
+  assert.match(block, /kind: 'note',\s*ownerKey: access.actor/);
   assert.doesNotMatch(block, /sendMessage|webhook|req\.body\?\.ownerKey/);
   assert.match(block, /private, no-store/);
 });

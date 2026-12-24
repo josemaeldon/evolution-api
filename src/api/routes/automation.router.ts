@@ -1,8 +1,8 @@
 import { authGuard } from '@api/guards/auth.guard';
 import { prismaRepository } from '@api/server.module';
 import { parseAutomationDefinition } from '@api/services/automation.definition';
-import { enforceDeskAssignment } from '@api/services/desk.service';
 import { startAutomation } from '@api/services/automation.service';
+import { enforceDeskAssignment } from '@api/services/desk.service';
 import { Prisma } from '@prisma/client';
 import { Router } from 'express';
 
@@ -92,29 +92,43 @@ export class AutomationRouter {
         select: { id: true },
       });
       if (!flow) return res.status(404).json(error('Fluxo não encontrado'));
-      return res.json(await prismaRepository.automationRevision.findMany({
-        where: { flowId: flow.id }, orderBy: { createdAt: 'desc' }, take: 30,
-      }));
+      return res.json(
+        await prismaRepository.automationRevision.findMany({
+          where: { flowId: flow.id },
+          orderBy: { createdAt: 'desc' },
+          take: 30,
+        }),
+      );
     });
 
     this.router.get('/:instanceName/departments', async (req, res) => {
       const instance = await prismaRepository.instance.findUnique({
-        where: { name: req.params.instanceName }, select: { id: true },
+        where: { name: req.params.instanceName },
+        select: { id: true },
       });
       if (!instance) return res.status(404).json(error('Instância não encontrada'));
-      return res.json(await prismaRepository.deskDepartment.findMany({
-        where: { instanceId: instance.id }, select: { id: true, name: true }, orderBy: { name: 'asc' },
-      }));
+      return res.json(
+        await prismaRepository.deskDepartment.findMany({
+          where: { instanceId: instance.id },
+          select: { id: true, name: true },
+          orderBy: { name: 'asc' },
+        }),
+      );
     });
 
     this.router.get('/:instanceName/:flowId/executions', async (req, res) => {
       const flow = await prismaRepository.automationFlow.findFirst({
-        where: { id: req.params.flowId, Instance: { name: req.params.instanceName } }, select: { id: true },
+        where: { id: req.params.flowId, Instance: { name: req.params.instanceName } },
+        select: { id: true },
       });
       if (!flow) return res.status(404).json(error('Fluxo não encontrado'));
-      return res.json(await prismaRepository.automationExecutionEvent.findMany({
-        where: { flowId: flow.id }, orderBy: { createdAt: 'desc' }, take: 200,
-      }));
+      return res.json(
+        await prismaRepository.automationExecutionEvent.findMany({
+          where: { flowId: flow.id },
+          orderBy: { createdAt: 'desc' },
+          take: 200,
+        }),
+      );
     });
 
     this.router.get('/:instanceName/:flowId/sessions', async (req, res) => {
@@ -123,10 +137,14 @@ export class AutomationRouter {
         select: { id: true, instanceId: true },
       });
       if (!flow) return res.status(404).json(error('Fluxo não encontrado'));
-      return res.json(await prismaRepository.automationSession.findMany({
-        where: { flowId: flow.id, instanceId: flow.instanceId }, orderBy: { updatedAt: 'desc' }, take: 100,
-        select: { id: true, remoteJid: true, currentNodeId: true, step: true, status: true, updatedAt: true },
-      }));
+      return res.json(
+        await prismaRepository.automationSession.findMany({
+          where: { flowId: flow.id, instanceId: flow.instanceId },
+          orderBy: { updatedAt: 'desc' },
+          take: 100,
+          select: { id: true, remoteJid: true, currentNodeId: true, step: true, status: true, updatedAt: true },
+        }),
+      );
     });
 
     this.router.post('/:instanceName', async (req, res) => {
@@ -143,7 +161,12 @@ export class AutomationRouter {
         return res.status(400).json(error('Limite de 100 fluxos por instância'));
       }
       const flow = await prismaRepository.automationFlow.create({
-        data: { instanceId: instance.id, name, definition: definition as unknown as Prisma.InputJsonValue, revisions: { create: { name, definition: definition as unknown as Prisma.InputJsonValue } } },
+        data: {
+          instanceId: instance.id,
+          name,
+          definition: definition as unknown as Prisma.InputJsonValue,
+          revisions: { create: { name, definition: definition as unknown as Prisma.InputJsonValue } },
+        },
       });
       return res.status(201).json(flow);
     });
@@ -158,8 +181,10 @@ export class AutomationRouter {
       const definition = parseAutomationDefinition(req.body?.definition);
       if (!name || name.length > 120 || !definition)
         return res.status(400).json(error('Informe um nome e conecte todos os botões do fluxo'));
-      const flow = await prismaRepository.$transaction(async tx => {
-        const previous = await tx.automationFlow.findFirst({ where: { id: req.params.flowId, instanceId: instance.id } });
+      const flow = await prismaRepository.$transaction(async (tx) => {
+        const previous = await tx.automationFlow.findFirst({
+          where: { id: req.params.flowId, instanceId: instance.id },
+        });
         if (!previous) return null;
         const changed = await tx.automationFlow.updateMany({
           where: { id: previous.id, instanceId: instance.id, updatedAt: previous.updatedAt },
@@ -167,9 +192,18 @@ export class AutomationRouter {
         });
         if (!changed.count) return null;
         if (!(await tx.automationRevision.count({ where: { flowId: previous.id } }))) {
-          await tx.automationRevision.create({ data: { flowId: previous.id, name: previous.name, definition: previous.definition as Prisma.InputJsonValue, createdAt: previous.updatedAt } });
+          await tx.automationRevision.create({
+            data: {
+              flowId: previous.id,
+              name: previous.name,
+              definition: previous.definition as Prisma.InputJsonValue,
+              createdAt: previous.updatedAt,
+            },
+          });
         }
-        await tx.automationRevision.create({ data: { flowId: previous.id, name, definition: definition as unknown as Prisma.InputJsonValue } });
+        await tx.automationRevision.create({
+          data: { flowId: previous.id, name, definition: definition as unknown as Prisma.InputJsonValue },
+        });
         return tx.automationFlow.findUnique({ where: { id: previous.id } });
       });
       if (!flow) return res.status(409).json(error('Fluxo não encontrado ou alterado simultaneamente'));

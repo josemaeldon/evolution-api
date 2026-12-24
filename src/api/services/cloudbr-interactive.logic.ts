@@ -1,11 +1,21 @@
 // Shared by the legacy and the VoIP-capable socket. Keep the validated CloudBR
 // native flow envelope and exactly one biz node on the raw relay path.
-export function nativeButtonParameters(button: { type: string; displayText?: string; id?: string; url?: string; copyCode?: string }) {
+export function nativeButtonParameters(button: {
+  type: string;
+  displayText?: string;
+  id?: string;
+  url?: string;
+  copyCode?: string;
+}) {
   switch (button.type) {
-    case 'url': return JSON.stringify({ display_text: button.displayText, url: button.url, merchant_url: button.url });
-    case 'reply': return JSON.stringify({ display_text: button.displayText, id: button.id });
-    case 'copy': return JSON.stringify({ display_text: button.displayText, copy_code: button.copyCode });
-    default: throw new Error('Unsupported native button');
+    case 'url':
+      return JSON.stringify({ display_text: button.displayText, url: button.url, merchant_url: button.url });
+    case 'reply':
+      return JSON.stringify({ display_text: button.displayText, id: button.id });
+    case 'copy':
+      return JSON.stringify({ display_text: button.displayText, copy_code: button.copyCode });
+    default:
+      throw new Error('Unsupported native button');
   }
 }
 
@@ -13,12 +23,20 @@ type RelayNode = { tag: string; attrs: Record<string, string>; content?: RelayNo
 export function nativeInteractiveRelayNodes(includeBotNode = false, flowName = 'mixed'): RelayNode[] {
   const attrs: Record<string, string> = {};
   const result: RelayNode[] = [];
-  const content: RelayNode[] = [{ tag: 'interactive', attrs: { type: 'native_flow', v: '1' },
-    content: [{ tag: 'native_flow', attrs: { v: '9', name: flowName } }] }];
+  const content: RelayNode[] = [
+    {
+      tag: 'interactive',
+      attrs: { type: 'native_flow', v: '1' },
+      content: [{ tag: 'native_flow', attrs: { v: '9', name: flowName } }],
+    },
+  ];
   if (includeBotNode) {
     result.push({ tag: 'bot', attrs: { biz_bot: '1' } });
-    Object.assign(attrs, { actual_actors: '2', host_storage: '2',
-      privacy_mode_ts: (Math.floor(Date.now() / 1000) - 77980457).toString() });
+    Object.assign(attrs, {
+      actual_actors: '2',
+      host_storage: '2',
+      privacy_mode_ts: (Math.floor(Date.now() / 1000) - 77980457).toString(),
+    });
     content.push({ tag: 'quality_control', attrs: { source_type: 'third_party' } });
   }
   result.push({ tag: 'biz', attrs, content });
@@ -43,8 +61,13 @@ export function pixPaymentAction(paymentUrl: string) {
 
 type NativeButton = { name: string; buttonParamsJson: string };
 export function nativeFlowPayload(input: {
-  title: string; description?: string; footer?: string; header?: any;
-  buttons: NativeButton[]; params: string; version?: number;
+  title: string;
+  description?: string;
+  footer?: string;
+  header?: any;
+  buttons: NativeButton[];
+  params: string;
+  version?: number;
 }) {
   return {
     interactiveMessage: {
@@ -56,7 +79,14 @@ export function nativeFlowPayload(input: {
   };
 }
 export function nativeFlowEnvelope<T extends object>(message: T, wrapped: boolean) {
-  return wrapped ? { viewOnceMessage: { message: {
-    messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 }, ...message,
-  } } } : message;
+  return wrapped
+    ? {
+        viewOnceMessage: {
+          message: {
+            messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
+            ...message,
+          },
+        },
+      }
+    : message;
 }

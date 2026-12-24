@@ -18,6 +18,7 @@ node --test tests/service-desk.test.mjs tests/chat-message-contrast.test.mjs \
 ```
 
 - O script `npm test` do root não é substituto da suíte CI. Se adicionar teste separado, incluí-lo no workflow ou em um teste já executado. Não remover/relaxar assert para mascarar falha. Testes de regex/contrato não substituem testes comportamentais.
+- Verificações de contrato que leem código-fonte devem tolerar espaços e quebras de linha do formatador, mantendo os termos, valores e a ordem semântica exigidos pelo contrato. A limpeza de lint da API em 2026-12-24 deixou `npm run lint:check` sem erros; o build da API/Manager e os 78 testes Node 24 passaram localmente. Isto não comprova entrega em dispositivo ou implantação.
 - API (ambiente completo com deps/Prisma): `npm run lint:check`, `npm run build`. Manager: `npm --prefix evolution-manager-v2 run type-check` e `npm --prefix evolution-manager-v2 run build`. Conferir scripts e lockfiles atuais. Não confundir sintaxe ou testes unitários com build completo.
 - Para banco: aplicar ambos conjuntos de migrations em cópia descartável/staging; `DATABASE_PROVIDER=postgresql` ou `psql_bouncer`, `npm run db:deploy`, `npm run db:generate`. Não executar migração destrutiva ou testes contra produção sem autorização explícita e backup.
 - Para UI: testar desktop/modal/teclado/mobile e temas claro/escuro, compatibilidade e acessibilidade. Para integração, testar com sandbox/contato dedicado e registrar evidência sem dados pessoais.

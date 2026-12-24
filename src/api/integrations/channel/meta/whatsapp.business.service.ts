@@ -1,4 +1,3 @@
-import { reopenDeskOnInbound } from '@api/services/desk.service';
 import { NumberBusiness } from '@api/dto/chat.dto';
 import {
   ContactMessage,
@@ -22,6 +21,7 @@ import { chatbotController } from '@api/server.module';
 import { handleAutomationInbound } from '@api/services/automation.service';
 import { CacheService } from '@api/services/cache.service';
 import { ChannelStartupService } from '@api/services/channel.service';
+import { reopenDeskOnInbound } from '@api/services/desk.service';
 import { getCompanyStorageTarget, hasCompanyStorageCapacity } from '@api/services/manager-storage.service';
 import { sendOutsideOfficeHours } from '@api/services/office-hours.service';
 import { Events, wa } from '@api/types/wa.types';
@@ -423,8 +423,13 @@ export class BusinessStartupService extends ChannelStartupService {
         };
 
         try {
-          await reopenDeskOnInbound(this.instanceId, { remoteJid: key.remoteJid, fromMe: key.fromMe,
-            id: key.id, messageType: message.type, timestamp: message.timestamp });
+          await reopenDeskOnInbound(this.instanceId, {
+            remoteJid: key.remoteJid,
+            fromMe: key.fromMe,
+            id: key.id,
+            messageType: message.type,
+            timestamp: message.timestamp,
+          });
         } catch (error) {
           this.logger.error(`Desk inbound reopening failed: ${String(error)}`);
         }

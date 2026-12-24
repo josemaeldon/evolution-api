@@ -1,5 +1,5 @@
-import { pixPaymentAction } from '@api/services/cloudbr-interactive.logic';
 import { prismaRepository, sendMessageController } from '@api/server.module';
+import { pixPaymentAction } from '@api/services/cloudbr-interactive.logic';
 import { ExternalPixAccount, PixPaymentLink } from '@prisma/client';
 import axios from 'axios';
 import { randomBytes } from 'crypto';
@@ -143,4 +143,3 @@ export async function reconcileExternal(payment: PixPaymentLink) {
     data: { status: 'paid', paidAt: new Date() },
   });
 }
-

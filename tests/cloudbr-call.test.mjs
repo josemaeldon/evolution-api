@@ -32,16 +32,16 @@ test('stable runtime and patched dependency stay untouched',()=>{
   const pkg=JSON.parse(read('package.json'));
   assert.equal(pkg.dependencies.baileys,'7.0.0-rc14');
   assert.match(read('Dockerfile.voip'),/baileys@7\.2\.4 baileys-voip@0\.1\.2 node-datachannel@0\.33\.7/);
-  assert.match(read('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts'),/callRuntime \? callRuntime\.baileys\.default\(socketConfig\) as WASocket : makeWASocket\(socketConfig\)/);
+  assert.match(read('src/api/integrations/channel/whatsapp/whatsapp.baileys.service.ts'),/callRuntime \? \(callRuntime\.baileys\.default\(socketConfig\) as WASocket\) : makeWASocket\(socketConfig\)/);
 });
 test('media ticket is single use and instance routes are authenticated and assignment checked',()=>{
   const srv=read('src/api/services/cloudbr-call.service.ts'), route=read('src/api/routes/cloudbr-call.router.ts');
   assert.match(srv,/randomBytes\(32\)/);
-  assert.match(srv,/c\.token=undefined; c\.socket=socket/);
+  assert.match(srv,/c\.token = undefined;\s*c\.socket = socket/);
   assert.match(srv,/maxHttpBufferSize: 400_000/);
-  assert.match(route,/cloudbrCallRouter\.use\('\/:instanceName',authGuard\.apikey\)/);
+  assert.match(route,/cloudbrCallRouter\.use\('\/:instanceName',\s*authGuard\.apikey\)/);
   assert.match(route,/ticket\.assigneeId === principal\.userId/);
-  assert.match(route,/permitted\(req,remoteJid\)/);
+  assert.match(route,/permitted\(req,\s*remoteJid\)/);
 });
 
 test('mock provider: concurrent claim is rejected and a remote end frees the instance',async()=>{
@@ -182,7 +182,7 @@ test('raw WhatsApp signal is visible immediately, reconciles with actual ringing
   assert.ok(service.cloudbrCallJids('raw-test',first.id,true).length);
   assert.equal(service.endCloudbrCall('raw-test','b',first.id),false);
   assert.equal(service.endCloudbrCall('another-instance','a',first.id),false);
-  assert.match(read('src/api/routes/cloudbr-call.router.ts'),/cloudbrCallJids\(req.params.instanceName,req.params.id,true\)/);
+  assert.match(read('src/api/routes/cloudbr-call.router.ts'),/cloudbrCallJids\(req.params.instanceName,\s*req.params.id,\s*true\)/);
   // Late replay cannot resurrect an ended call.
   sock.ws.emit('CB:call',packet);
   assert.equal(service.cloudbrCallStatus('raw-test','a').calls.length,0);

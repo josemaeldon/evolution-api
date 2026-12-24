@@ -59,9 +59,9 @@ test('both PostgreSQL providers have matching desk tables and migration', () => 
 test('assignment and send claims are atomic and uncertain sends do not requeue', () => {
   const router=read('src/api/routes/desk.router.ts');
   const worker=read('src/api/services/desk.service.ts');
-  assert.match(router,/version: ticket.version.*version: \{ increment: 1 \}/);
+  assert.match(router,/version: ticket.version[\s\S]{0,120}version: \{ increment: 1 \}/);
   assert.match(router,/tx.deskEvent.create/);
-  assert.match(worker,/id: job.id, status: 'pending'.*status: 'sending'/);
+  assert.match(worker,/id: job.id, status: 'pending'[\s\S]{0,80}status: 'sending'/);
   assert.match(worker,/status: 'review'/);
   assert.doesNotMatch(worker,/status: 'sending'.*status: 'pending'/);
 });
@@ -215,9 +215,9 @@ test('transfer requests use private records and atomic version checks; administr
   assert.match(route,/chatActorId\(s.actor\) !== detail.ownerId/);
   assert.match(route,/id !== d.ownerId && id !== d.requesterId/);
   assert.match(route,/ticket.chatOpenedAt\?\.toISOString\(\) !== detail.openedAt/);
-  assert.match(route,/decision === 'accepted' \? \{ assigneeId: detail.requesterId, assignedAt: new Date\(\), chatOpenedBy: null, chatOpenedAt: null/);
+  assert.match(route,/decision === 'accepted'\s*\?\s*\{\s*assigneeId: detail.requesterId,\s*assignedAt: new Date\(\),\s*chatOpenedBy: null,\s*chatOpenedAt: null/);
   assert.match(route,/id: targetId, companyId: s.instance.companyId, active: true/);
-  assert.match(route,/assigning && \(!isAdmin\(s.actor\)/);
+  assert.match(route,/assigning &&\s*\(!isAdmin\(s.actor\)/);
   assert.match(route,/kind: 'transfer_request'/);
   assert.match(route,/kind: 'transfer_decision'/);
   assert.match(route,/assigneeName/);
@@ -265,7 +265,7 @@ test('reopening label survives release and transfer without unlocking unconfirme
   assert.match(router,/openingEventKinds = \['chat_opened', 'incoming_reopened'\]/);
   assert.match(router,/kind: \{ in: openingEventKinds \} \}, take: 1/);
   assert.match(router,/hasOpenedBefore: hasConversationOpenedBefore/);
-  assert.match(router,/records.map\(r => \(\{ \.\.\.conversationStatusView\(r\)/);
+  assert.match(router,/records.map\(\(r\) => \(\{\s*\.\.\.conversationStatusView\(r\)/);
   const ui = read('evolution-manager-v2/src/pages/instance/Chat/index.tsx');
   assert.match(ui,/isReopening \? "Reabrir conversa" : "Abrir conversa"/);
   assert.match(ui,/ownedByAnother \? isAdministrator \? "Assumir conversa"/);
@@ -289,16 +289,16 @@ test('only direct incoming content can release a closed conversation, with provi
 test('incoming reopening is atomic, preserves the department and waits for explicit attendance instead of automatic assignment', () => {
   const service = read('src/api/services/desk.service.ts');
   assert.match(service,/status: 'closed', closedAt: \{ lte: target.closedBefore \}/);
-  assert.match(service,/status: 'waiting', stage: 'new', awaitingReopen: true, assigneeId: null/);
-  assert.match(service,/chatOpenedBy: null, chatOpenedAt: null, firstResponseAt: null, closedAt: null/);
+  assert.match(service,/status: 'waiting',\s*stage: 'new',\s*awaitingReopen: true,\s*assigneeId: null/);
+  assert.match(service,/chatOpenedBy: null,\s*chatOpenedAt: null,\s*firstResponseAt: null,\s*closedAt: null/);
   assert.match(service,/version: ticket.version, status: 'closed'/);
   assert.match(service,/kind: 'incoming_reopened'/);
   assert.match(service,/if \(alreadyStored\) return/);
   assert.match(service,/if \(seen\) return/);
   assert.match(service,/ticket.awaitingReopen/);
-  assert.match(service,/departmentId: department.id, awaitingReopen: false/);
+  assert.match(service,/departmentId: department.id,\s*awaitingReopen: false/);
   const router = read('src/api/routes/desk.router.ts');
-  assert.match(router,/assigning \? targetId : actorId \|\| null, assignedAt: now, awaitingReopen: false/);
+  assert.match(router,/assigning \? targetId : actorId \|\| null,\s*assignedAt: now,\s*awaitingReopen: false/);
   for (const path of ['whatsapp/whatsapp.baileys.service.ts','meta/whatsapp.business.service.ts','evolution/evolution.channel.service.ts']) {
     assert.match(read('src/api/integrations/channel/'+path),/await reopenDeskOnInbound\(this.instanceId/);
   }

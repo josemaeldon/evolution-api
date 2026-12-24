@@ -1,6 +1,6 @@
-import { enforceDeskAssignment } from '@api/services/desk.service';
 import type { PrismaRepository } from '@api/repository/repository.service';
 import { sendMessageController } from '@api/server.module';
+import { enforceDeskAssignment } from '@api/services/desk.service';
 import { createExternalCharge, externalProviders, testExternal } from '@api/services/external-pix.service';
 import { getManagerPrincipal } from '@api/services/manager-saas.service';
 import {

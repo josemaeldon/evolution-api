@@ -65,7 +65,9 @@ export async function recordManagerSender(
 ): Promise<SentMessage> {
   if (!sender || !response?.key?.id || !response.key.remoteJid || !response.instanceId) return response;
   try {
-    await recordDeskResponse(response.instanceId, response.key.remoteJid, sender.id).catch((error) => logger.error(`Desk metric: ${String(error)}`));
+    await recordDeskResponse(response.instanceId, response.key.remoteJid, sender.id).catch((error) =>
+      logger.error(`Desk metric: ${String(error)}`),
+    );
     const stored = await prismaRepository.message.findFirst({
       where: {
         instanceId: response.instanceId,

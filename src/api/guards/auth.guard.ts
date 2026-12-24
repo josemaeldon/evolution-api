@@ -61,7 +61,8 @@ async function apikey(req: Request, _: Response, next: NextFunction) {
         (area === 'chat' && !USER_CHAT_ACTIONS.has(action)) ||
         (area === 'group' && (action !== 'participants' || req.method !== 'GET')) ||
         (area === 'pix' && action !== 'create' && action !== 'create-sicoob') ||
-        (!canConnectInstance && !['chat', 'message', 'pix', 'forms', 'portal', 'group', 'automations', 'cloudbr-calls'].includes(area))
+        (!canConnectInstance &&
+          !['chat', 'message', 'pix', 'forms', 'portal', 'group', 'automations', 'cloudbr-calls'].includes(area))
       ) {
         throw new ForbiddenException('Acesso restrito ao chat');
       }
@@ -95,7 +96,11 @@ async function apikey(req: Request, _: Response, next: NextFunction) {
         return next();
       }
     } else {
-      if ((req.originalUrl.includes('/instance/fetchInstances') || (req.originalUrl.split('?')[0] === '/cloudbr-calls' && req.method === 'GET')) && db.SAVE_DATA.INSTANCE) {
+      if (
+        (req.originalUrl.includes('/instance/fetchInstances') ||
+          (req.originalUrl.split('?')[0] === '/cloudbr-calls' && req.method === 'GET')) &&
+        db.SAVE_DATA.INSTANCE
+      ) {
         const instanceByKey = await prismaRepository.instance.findFirst({
           where: { token: key },
         });

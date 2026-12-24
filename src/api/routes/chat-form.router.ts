@@ -1,7 +1,7 @@
-import { enforceDeskAssignment } from '@api/services/desk.service';
 import { authGuard } from '@api/guards/auth.guard';
-import { getManagerPrincipal } from '@api/services/manager-saas.service';
 import { prismaRepository } from '@api/server.module';
+import { enforceDeskAssignment } from '@api/services/desk.service';
+import { getManagerPrincipal } from '@api/services/manager-saas.service';
 import { configService } from '@config/env.config';
 import { randomBytes } from 'crypto';
 import { Router } from 'express';
@@ -158,12 +158,14 @@ export class ChatFormRouter {
         orderBy: { createdAt: 'desc' },
         take: 50,
       });
-      return res.json(invites.map((invite) => ({
-        id: invite.submission!.id,
-        formId: invite.form.id,
-        formTitle: invite.form.title,
-        submittedAt: invite.submission!.createdAt,
-      })));
+      return res.json(
+        invites.map((invite) => ({
+          id: invite.submission!.id,
+          formId: invite.form.id,
+          formTitle: invite.form.title,
+          submittedAt: invite.submission!.createdAt,
+        })),
+      );
     });
 
     this.router.post('/:instanceName', authGuard.apikey, async (req, res) => {

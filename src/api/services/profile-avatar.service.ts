@@ -22,7 +22,8 @@ export function trustedAvatarUrl(value: unknown, now = Date.now()): URL | null {
     const url = new URL(value);
     const host = url.hostname;
     if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
-    if (!['whatsapp.net', 'fbcdn.net', 'fbsbx.com'].some(domain => host === domain || host.endsWith('.' + domain))) return null;
+    if (!['whatsapp.net', 'fbcdn.net', 'fbsbx.com'].some((domain) => host === domain || host.endsWith('.' + domain)))
+      return null;
     // Meta signed CDN URLs commonly use hexadecimal epoch expiration.
     const expiration = url.searchParams.get('oe');
     if (expiration && /^[0-9a-f]{8}$/i.test(expiration) && parseInt(expiration, 16) * 1000 <= now) return null;
@@ -34,8 +35,10 @@ export function trustedAvatarUrl(value: unknown, now = Date.now()): URL | null {
 
 export function avatarContentType(bytes: Buffer): string | null {
   if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
-  if (bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'image/png';
-  if (bytes.length >= 12 && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
+  if (bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])))
+    return 'image/png';
+  if (bytes.length >= 12 && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP')
+    return 'image/webp';
   if (bytes.length >= 6 && ['GIF87a', 'GIF89a'].includes(bytes.toString('ascii', 0, 6))) return 'image/gif';
   return null;
 }
@@ -44,7 +47,11 @@ export async function downloadAvatar(value: unknown, request = fetch): Promise<P
   const url = trustedAvatarUrl(value);
   if (!url) return null;
   try {
-    const res = await request(url, { redirect: 'error', signal: AbortSignal.timeout(5000), headers: { accept: 'image/jpeg,image/png,image/webp,image/gif' } });
+    const res = await request(url, {
+      redirect: 'error',
+      signal: AbortSignal.timeout(5000),
+      headers: { accept: 'image/jpeg,image/png,image/webp,image/gif' },
+    });
     if (!res.ok || !res.body || Number(res.headers.get('content-length') || 0) > MAX_IMAGE_BYTES) {
       await res.body?.cancel().catch(() => undefined);
       return null;
@@ -57,7 +64,10 @@ export async function downloadAvatar(value: unknown, request = fetch): Promise<P
         const part = await reader.read();
         if (part.done) break;
         size += part.value.byteLength;
-        if (size > MAX_IMAGE_BYTES) { await reader.cancel(); return null; }
+        if (size > MAX_IMAGE_BYTES) {
+          await reader.cancel();
+          return null;
+        }
         chunks.push(part.value);
       }
     } finally {
@@ -80,7 +90,9 @@ export class ProfileAvatarCache {
   private bytes = 0;
   private now: () => number;
 
-  constructor(now = Date.now) { this.now = now; }
+  constructor(now = Date.now) {
+    this.now = now;
+  }
 
   async get(key: string, load: () => Promise<ProfileImage | null>): Promise<ProfileImage | null> {
     const hit = this.cache.get(key);
@@ -93,12 +105,15 @@ export class ProfileAvatarCache {
     const existing = this.pending.get(key);
     if (existing) return existing;
     if (this.pending.size >= 32) return null;
-    const task = this.run(load).then(image => {
-      this.cache.set(key, { image, expires: this.now() + (image ? POSITIVE_TTL : NEGATIVE_TTL) });
-      this.bytes += image?.body.length || 0;
-      while (this.cache.size > MAX_ENTRIES || this.bytes > MAX_CACHE_BYTES) this.remove(this.cache.keys().next().value!);
-      return image;
-    }).finally(() => this.pending.delete(key));
+    const task = this.run(load)
+      .then((image) => {
+        this.cache.set(key, { image, expires: this.now() + (image ? POSITIVE_TTL : NEGATIVE_TTL) });
+        this.bytes += image?.body.length || 0;
+        while (this.cache.size > MAX_ENTRIES || this.bytes > MAX_CACHE_BYTES)
+          this.remove(this.cache.keys().next().value!);
+        return image;
+      })
+      .finally(() => this.pending.delete(key));
     this.pending.set(key, task);
     return task;
   }
@@ -109,12 +124,16 @@ export class ProfileAvatarCache {
   }
 
   private async run(load: () => Promise<ProfileImage | null>) {
-    if (this.active >= 4) await new Promise<void>(resolve => this.waiters.push(resolve));
+    if (this.active >= 4) await new Promise<void>((resolve) => this.waiters.push(resolve));
     else this.active++;
-    try { return await load(); } catch { return null; }
-    finally {
+    try {
+      return await load();
+    } catch {
+      return null;
+    } finally {
       const next = this.waiters.shift();
-      if (next) next(); else this.active--;
+      if (next) next();
+      else this.active--;
     }
   }
 }
@@ -125,9 +144,16 @@ const refreshTails = new Map<string, Promise<void>>();
 export async function refreshAvatarUrl(instanceId: string, refresh: () => Promise<unknown>): Promise<unknown> {
   const previous = refreshTails.get(instanceId) || Promise.resolve();
   const result = previous.then(refresh);
-  const tail = result.then(() => undefined, () => undefined).then(() => new Promise<void>(resolve => setTimeout(resolve, 1000)));
+  const tail = result
+    .then(
+      () => undefined,
+      () => undefined,
+    )
+    .then(() => new Promise<void>((resolve) => setTimeout(resolve, 1000)));
   refreshTails.set(instanceId, tail);
-  void tail.then(() => { if (refreshTails.get(instanceId) === tail) refreshTails.delete(instanceId); });
+  void tail.then(() => {
+    if (refreshTails.get(instanceId) === tail) refreshTails.delete(instanceId);
+  });
   return result;
 }
 
@@ -142,7 +168,11 @@ export async function loadProfileAvatar(
   const freshUrl = await refresh();
   const fresh = await download(freshUrl);
   if (fresh && typeof freshUrl === 'string') {
-    try { await downloaded(freshUrl); } catch { /* Image delivery does not depend on persistence. */ }
+    try {
+      await downloaded(freshUrl);
+    } catch {
+      /* Image delivery does not depend on persistence. */
+    }
   }
   return fresh;
 }

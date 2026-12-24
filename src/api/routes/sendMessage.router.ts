@@ -15,8 +15,8 @@ import {
   SendTemplateDto,
   SendTextDto,
 } from '@api/dto/sendMessage.dto';
-import { enforceDeskAssignment } from '@api/services/desk.service';
 import { sendMessageController } from '@api/server.module';
+import { enforceDeskAssignment } from '@api/services/desk.service';
 import {
   managerSender,
   recordManagerRequest,
@@ -110,20 +110,26 @@ export class MessageRouter extends RouterBroker {
 
         return res.status(HttpStatus.CREATED).json(await recordManagerRequest(req, response));
       })
-      .post(this.routerPath('sendWhatsAppAudio'), ...guards, upload.single('file'), enforceDeskAssignment, async (req, res) => {
-        const response = await runIdempotentSend(req, async () => {
-          const sender = await managerSender(req);
-          const sent = await this.dataValidate<SendAudioDto>({
-            request: req,
-            schema: audioMessageSchema,
-            ClassRef: SendMediaDto,
-            execute: (instance) => sendMessageController.sendWhatsAppAudio(instance, req.body, req.file as any),
+      .post(
+        this.routerPath('sendWhatsAppAudio'),
+        ...guards,
+        upload.single('file'),
+        enforceDeskAssignment,
+        async (req, res) => {
+          const response = await runIdempotentSend(req, async () => {
+            const sender = await managerSender(req);
+            const sent = await this.dataValidate<SendAudioDto>({
+              request: req,
+              schema: audioMessageSchema,
+              ClassRef: SendMediaDto,
+              execute: (instance) => sendMessageController.sendWhatsAppAudio(instance, req.body, req.file as any),
+            });
+            return recordManagerSender(req.params.instanceName, sent, sender, false);
           });
-          return recordManagerSender(req.params.instanceName, sent, sender, false);
-        });
 
-        return res.status(HttpStatus.CREATED).json(response);
-      })
+          return res.status(HttpStatus.CREATED).json(response);
+        },
+      )
       .post(this.routerPath('sendStatus'), ...guards, upload.single('file'), async (req, res) => {
         const bodyData = req.body;
         if (typeof bodyData.allContacts === 'string') {
@@ -142,18 +148,24 @@ export class MessageRouter extends RouterBroker {
 
         return res.status(HttpStatus.CREATED).json(response);
       })
-      .post(this.routerPath('sendSticker'), ...guards, upload.single('file'), enforceDeskAssignment, async (req, res) => {
-        const bodyData = req.body;
+      .post(
+        this.routerPath('sendSticker'),
+        ...guards,
+        upload.single('file'),
+        enforceDeskAssignment,
+        async (req, res) => {
+          const bodyData = req.body;
 
-        const response = await this.dataValidate<SendStickerDto>({
-          request: req,
-          schema: stickerMessageSchema,
-          ClassRef: SendStickerDto,
-          execute: (instance) => sendMessageController.sendSticker(instance, bodyData, req.file as any),
-        });
+          const response = await this.dataValidate<SendStickerDto>({
+            request: req,
+            schema: stickerMessageSchema,
+            ClassRef: SendStickerDto,
+            execute: (instance) => sendMessageController.sendSticker(instance, bodyData, req.file as any),
+          });
 
-        return res.status(HttpStatus.CREATED).json(await recordManagerRequest(req, response));
-      })
+          return res.status(HttpStatus.CREATED).json(await recordManagerRequest(req, response));
+        },
+      )
       .post(this.routerPath('sendLocation'), ...guards, enforceDeskAssignment, async (req, res) => {
         const response = await this.dataValidate<SendLocationDto>({
           request: req,

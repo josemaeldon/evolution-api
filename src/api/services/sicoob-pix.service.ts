@@ -1,5 +1,5 @@
-import { pixPaymentAction } from '@api/services/cloudbr-interactive.logic';
 import { prismaRepository, sendMessageController } from '@api/server.module';
+import { pixPaymentAction } from '@api/services/cloudbr-interactive.logic';
 import { Logger } from '@config/logger.config';
 import { PixPaymentLink, SicoobPixConfig } from '@prisma/client';
 import axios from 'axios';
@@ -356,4 +356,3 @@ export function startSicoobReconciliation(): void {
   const timer = setInterval(poll, 30_000);
   timer.unref();
 }
-

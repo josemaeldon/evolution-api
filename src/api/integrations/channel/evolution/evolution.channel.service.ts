@@ -1,4 +1,3 @@
-import { reopenDeskOnInbound } from '@api/services/desk.service';
 import { InstanceDto } from '@api/dto/instance.dto';
 import {
   MediaMessage,
@@ -13,6 +12,7 @@ import { PrismaRepository } from '@api/repository/repository.service';
 import { chatbotController } from '@api/server.module';
 import { CacheService } from '@api/services/cache.service';
 import { ChannelStartupService } from '@api/services/channel.service';
+import { reopenDeskOnInbound } from '@api/services/desk.service';
 import { getCompanyStorageTarget, hasCompanyStorageCapacity } from '@api/services/manager-storage.service';
 import { sendOutsideOfficeHours } from '@api/services/office-hours.service';
 import { Events, wa } from '@api/types/wa.types';
@@ -152,8 +152,13 @@ export class EvolutionStartupService extends ChannelStartupService {
         };
 
         try {
-          await reopenDeskOnInbound(this.instanceId, { remoteJid: key.remoteJid, fromMe: key.fromMe,
-            id: key.id, messageType: messageRaw.messageType, timestamp: received.messageTimestamp ?? messageRaw.messageTimestamp });
+          await reopenDeskOnInbound(this.instanceId, {
+            remoteJid: key.remoteJid,
+            fromMe: key.fromMe,
+            id: key.id,
+            messageType: messageRaw.messageType,
+            timestamp: received.messageTimestamp ?? messageRaw.messageTimestamp,
+          });
         } catch (error) {
           this.logger.error(`Desk inbound reopening failed: ${String(error)}`);
         }

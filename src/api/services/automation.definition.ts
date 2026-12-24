@@ -64,9 +64,16 @@ export function parseAutomationDefinition(value: unknown): AutomationDefinition 
     if (['text', 'message', 'input'].includes(kind) && !node.body.trim()) return null;
     if (['text', 'handoff'].includes(kind) && node.buttons.length) return null;
     if (['input', 'condition', 'set'].includes(kind) && !validAutomationVariable(node.variable)) return null;
-    if (['condition', 'set'].includes(kind) && (typeof node.value !== 'string' || node.value.length > 4096)) return null;
+    if (['condition', 'set'].includes(kind) && (typeof node.value !== 'string' || node.value.length > 4096))
+      return null;
     if (kind === 'condition' && !['equals', 'contains', 'exists'].includes(String(node.operator))) return null;
-    if (kind === 'handoff' && node.departmentId !== undefined && node.departmentId !== '' && !validId(node.departmentId)) return null;
+    if (
+      kind === 'handoff' &&
+      node.departmentId !== undefined &&
+      node.departmentId !== '' &&
+      !validId(node.departmentId)
+    )
+      return null;
     const buttons: AutomationButton[] = [];
     const buttonIds = new Set<string>();
     const labels = new Set<string>();
@@ -80,8 +87,10 @@ export function parseAutomationDefinition(value: unknown): AutomationDefinition 
       labels.add(label.toLocaleLowerCase());
       buttons.push({ id: button.id as string, label });
     }
-    const expectedPorts = kind === 'condition' ? ['yes', 'no'] : ['message', 'input', 'set'].includes(kind) ? ['next'] : null;
-    if (expectedPorts && (buttons.length !== expectedPorts.length || expectedPorts.some(id => !buttonIds.has(id)))) return null;
+    const expectedPorts =
+      kind === 'condition' ? ['yes', 'no'] : ['message', 'input', 'set'].includes(kind) ? ['next'] : null;
+    if (expectedPorts && (buttons.length !== expectedPorts.length || expectedPorts.some((id) => !buttonIds.has(id))))
+      return null;
     nodeIds.add(node.id as string);
     nodes.push({
       id: node.id as string,
@@ -136,25 +145,39 @@ export function matchesAutomationKeyword(text: string | undefined, keyword: stri
 export type AutomationVariables = Record<string, string>;
 
 export function validAutomationVariable(value: unknown): value is string {
-  return typeof value === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(value)
-    && !['constructor', 'prototype'].includes(value);
+  return (
+    typeof value === 'string' &&
+    /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(value) &&
+    !['constructor', 'prototype'].includes(value)
+  );
 }
 
 export function automationVariables(value: unknown): AutomationVariables {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-  return Object.fromEntries(Object.entries(value).filter(([key, val]) =>
-    validAutomationVariable(key) && typeof val === 'string' && val.length <= 4096).slice(0, 100));
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key, val]) => validAutomationVariable(key) && typeof val === 'string' && val.length <= 4096)
+      .slice(0, 100),
+  );
 }
 
 export function renderAutomationText(text: string, variables: AutomationVariables): string {
-  return text.replace(/\{\{([A-Za-z][A-Za-z0-9_]{0,39})\}\}/g,
-    (_, key: string) => validAutomationVariable(key) && Object.prototype.hasOwnProperty.call(variables, key) ? variables[key] : '').slice(0, 4096);
+  return text
+    .replace(/\{\{([A-Za-z][A-Za-z0-9_]{0,39})\}\}/g, (_, key: string) =>
+      validAutomationVariable(key) && Object.prototype.hasOwnProperty.call(variables, key) ? variables[key] : '',
+    )
+    .slice(0, 4096);
 }
 
 export function automationDecision(node: AutomationNode, variables: AutomationVariables): 'yes' | 'no' {
-  const current = node.variable && Object.prototype.hasOwnProperty.call(variables, node.variable) ? variables[node.variable] : '';
+  const current =
+    node.variable && Object.prototype.hasOwnProperty.call(variables, node.variable) ? variables[node.variable] : '';
   const expected = renderAutomationText(node.value || '', variables);
-  const matched = node.operator === 'exists' ? Boolean(current.trim()) :
-    node.operator === 'contains' ? current.includes(expected) : current === expected;
+  const matched =
+    node.operator === 'exists'
+      ? Boolean(current.trim())
+      : node.operator === 'contains'
+        ? current.includes(expected)
+        : current === expected;
   return matched ? 'yes' : 'no';
 }

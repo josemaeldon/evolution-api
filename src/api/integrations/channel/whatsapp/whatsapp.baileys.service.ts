@@ -1,9 +1,3 @@
-import { instanceVoipPolicy } from '@api/services/company-voip.service';
-import { disabledVoip } from '@api/services/cloudbr-call.logic';
-import { writeCallHistory } from '@api/services/conversation-history.service';
-import { GroupMetadataGate } from '@api/services/group-metadata-gate';
-import { attachCloudbrCalls, cloudbrSocketRuntime, loadCallRuntime, registerCloudbrSocketRuntime } from '@api/services/cloudbr-call.service';
-import { diagnosticRelayAttributes, nativeButtonParameters, nativeFlowEnvelope, nativeFlowPayload, nativeInteractiveRelayNodes } from '@api/services/cloudbr-interactive.logic';
 import { getCollectionsDto } from '@api/dto/business.dto';
 import { OfferCallDto } from '@api/dto/call.dto';
 import {
@@ -66,10 +60,27 @@ import { ProviderFiles } from '@api/provider/sessions';
 import { PrismaRepository, Query } from '@api/repository/repository.service';
 import { chatbotController, eventManager, waMonitor } from '@api/server.module';
 import { handleAutomationInbound } from '@api/services/automation.service';
-import { reopenDeskOnInbound } from '@api/services/desk.service';
 import { baileysAutomationReply } from '@api/services/automation-reply';
 import { CacheService } from '@api/services/cache.service';
 import { ChannelStartupService } from '@api/services/channel.service';
+import { disabledVoip } from '@api/services/cloudbr-call.logic';
+import {
+  attachCloudbrCalls,
+  cloudbrSocketRuntime,
+  loadCallRuntime,
+  registerCloudbrSocketRuntime,
+} from '@api/services/cloudbr-call.service';
+import {
+  diagnosticRelayAttributes,
+  nativeButtonParameters,
+  nativeFlowEnvelope,
+  nativeFlowPayload,
+  nativeInteractiveRelayNodes,
+} from '@api/services/cloudbr-interactive.logic';
+import { instanceVoipPolicy } from '@api/services/company-voip.service';
+import { writeCallHistory } from '@api/services/conversation-history.service';
+import { reopenDeskOnInbound } from '@api/services/desk.service';
+import { GroupMetadataGate } from '@api/services/group-metadata-gate';
 import { getCompanyStorageTarget, hasCompanyStorageCapacity } from '@api/services/manager-storage.service';
 import { sendOutsideOfficeHours } from '@api/services/office-hours.service';
 import { Events, MessageSubtype, TypeMediaMessage, wa } from '@api/types/wa.types';
@@ -826,16 +837,28 @@ export class BaileysStartupService extends ChannelStartupService {
 
     // Existing Wavoip, call rejection and the patched legacy socket keep their behavior.
     const callPolicy = await instanceVoipPolicy(this.instance.name).catch(() => disabledVoip);
-    const callRuntime = !this.localSettings.wavoipToken && !this.localSettings.rejectCall
-      ? await loadCallRuntime(this.instance.name, callPolicy.enabled)?.catch(() => {
-          this.logger.warn('CloudBR calling runtime unavailable; using legacy Baileys');
-          return null;
-        }) : null;
-    this.client = callRuntime ? callRuntime.baileys.default(socketConfig) as WASocket : makeWASocket(socketConfig);
+    const callRuntime =
+      !this.localSettings.wavoipToken && !this.localSettings.rejectCall
+        ? await loadCallRuntime(this.instance.name, callPolicy.enabled)?.catch(() => {
+            this.logger.warn('CloudBR calling runtime unavailable; using legacy Baileys');
+            return null;
+          })
+        : null;
+    this.client = callRuntime ? (callRuntime.baileys.default(socketConfig) as WASocket) : makeWASocket(socketConfig);
     if (callRuntime) {
       registerCloudbrSocketRuntime(this.client, callRuntime.baileys);
-      try { attachCloudbrCalls(this.instance.name, this.client, callRuntime.voip, message => this.logger.warn(`[CloudBR Call] ${message}`), writeCallHistory, callPolicy); }
-      catch { this.logger.warn('CloudBR call manager could not start'); }
+      try {
+        attachCloudbrCalls(
+          this.instance.name,
+          this.client,
+          callRuntime.voip,
+          (message) => this.logger.warn(`[CloudBR Call] ${message}`),
+          writeCallHistory,
+          callPolicy,
+        );
+      } catch {
+        this.logger.warn('CloudBR call manager could not start');
+      }
     }
 
     if (this.localSettings.wavoipToken && this.localSettings.wavoipToken.length > 0) {
@@ -905,13 +928,24 @@ export class BaileysStartupService extends ChannelStartupService {
   private readonly voipReconnectSockets = new WeakSet<object>();
 
   public requestCloudbrVoipReconnect(enabled: boolean): boolean {
-    if (this.stateConnection.state !== 'open' || !this.client || this.localSettings.wavoipToken || this.localSettings.rejectCall) return false;
-    if (Boolean(cloudbrSocketRuntime(this.client)) === enabled || this.voipReconnectSockets.has(this.client)) return false;
+    if (
+      this.stateConnection.state !== 'open' ||
+      !this.client ||
+      this.localSettings.wavoipToken ||
+      this.localSettings.rejectCall
+    )
+      return false;
+    if (Boolean(cloudbrSocketRuntime(this.client)) === enabled || this.voipReconnectSockets.has(this.client))
+      return false;
     this.voipReconnectSockets.add(this.client);
     // Closing the transport triggers the existing authenticated reconnect path.
     // Do not logout, call reloadConnection directly, or create competing sockets.
-    try { this.client.end(new Error('CloudBR VoIP configuration changed')); }
-    catch (error) { this.voipReconnectSockets.delete(this.client); throw error; }
+    try {
+      this.client.end(new Error('CloudBR VoIP configuration changed'));
+    } catch (error) {
+      this.voipReconnectSockets.delete(this.client);
+      throw error;
+    }
     return true;
   }
 
@@ -1497,9 +1531,14 @@ export class BaileysStartupService extends ChannelStartupService {
             const incomingContent = normalizeMessageContent(received.message);
             const incomingType = getContentType(incomingContent) || messageRaw.messageType;
             try {
-              await reopenDeskOnInbound(this.instanceId, { remoteJid: messageRaw.key.remoteJid,
-                remoteJidAlt: messageRaw.key.remoteJidAlt, fromMe: received.key.fromMe,
-                id: received.key.id, messageType: incomingType, timestamp: messageRaw.messageTimestamp });
+              await reopenDeskOnInbound(this.instanceId, {
+                remoteJid: messageRaw.key.remoteJid,
+                remoteJidAlt: messageRaw.key.remoteJidAlt,
+                fromMe: received.key.fromMe,
+                id: received.key.id,
+                messageType: incomingType,
+                timestamp: messageRaw.messageTimestamp,
+              });
             } catch (error) {
               this.logger.error(`Desk inbound reopening failed: ${String(error)}`);
             }
@@ -1661,7 +1700,14 @@ export class BaileysStartupService extends ChannelStartupService {
             const { pollUpdates, ...messageData } = messageRaw;
             const msg = await this.prismaRepository.message.create({ data: messageData });
             if (!isStatusBroadcast) {
-              eventManager.websocket.emitManager(this.instance.name, 'manager.message.persisted', { ...msg, key: { ...messageRaw.key, remoteJidAlt: originalRemoteJid !== messageRaw.key.remoteJid ? originalRemoteJid : messageRaw.key.remoteJidAlt } });
+              eventManager.websocket.emitManager(this.instance.name, 'manager.message.persisted', {
+                ...msg,
+                key: {
+                  ...messageRaw.key,
+                  remoteJidAlt:
+                    originalRemoteJid !== messageRaw.key.remoteJid ? originalRemoteJid : messageRaw.key.remoteJidAlt,
+                },
+              });
             }
 
             const { remoteJid } = received.key;
@@ -2300,12 +2346,15 @@ export class BaileysStartupService extends ChannelStartupService {
     const latestPresence = new Map<string, number>();
     let presenceSequence = 0;
     client.ev.on('presence.update', (payload) => {
-      const sequence = presenceSequence = Math.max(Date.now() * 1000, presenceSequence + 1);
+      const sequence = (presenceSequence = Math.max(Date.now() * 1000, presenceSequence + 1));
       latestPresence.set(payload.id, sequence);
       const oldest = latestPresence.keys().next().value;
       if (latestPresence.size > 2000 && oldest) latestPresence.delete(oldest);
-      if (!this.endSession && this.client === client &&
-          !(this.localSettings.groupsIgnore && payload.id.includes('@g.us'))) {
+      if (
+        !this.endSession &&
+        this.client === client &&
+        !(this.localSettings.groupsIgnore && payload.id.includes('@g.us'))
+      ) {
         eventManager.websocket.emitManager(this.instance.name, 'manager.presence.update', { ...payload, sequence });
       }
       presenceQueue = presenceQueue
@@ -2330,7 +2379,11 @@ export class BaileysStartupService extends ChannelStartupService {
           }
           if (this.endSession || this.client !== client) return;
           if (idAlt && latestPresence.get(payload.id) === sequence) {
-            eventManager.websocket.emitManager(this.instance.name, 'manager.presence.update', { ...payload, idAlt, sequence });
+            eventManager.websocket.emitManager(this.instance.name, 'manager.presence.update', {
+              ...payload,
+              idAlt,
+              sequence,
+            });
           }
           void this.sendDataWebhook(Events.PRESENCE_UPDATE, { ...payload, idAlt }).catch((error) =>
             this.logger.error(error),
@@ -2346,14 +2399,25 @@ export class BaileysStartupService extends ChannelStartupService {
           try {
             const key = received.key;
             const content = received.message;
-            if (!key?.id || !key.remoteJid || !content || key.fromMe !== false ||
-                key.remoteJid.endsWith('@broadcast') || key.remoteJid.endsWith('@newsletter') ||
-                (this.localSettings.groupsIgnore && isJidGroup(key.remoteJid)) ||
-                received.messageStubParameters?.length || content.protocolMessage ||
-                content.editedMessage || content.secretEncryptedMessage || content.pollUpdateMessage ||
-                content.conversation === 'requestPlaceholder' || content.conversation === 'onDemandHistSync' ||
-                content.extendedTextMessage?.text === 'requestPlaceholder' ||
-                content.extendedTextMessage?.text === 'onDemandHistSync') continue;
+            if (
+              !key?.id ||
+              !key.remoteJid ||
+              !content ||
+              key.fromMe !== false ||
+              key.remoteJid.endsWith('@broadcast') ||
+              key.remoteJid.endsWith('@newsletter') ||
+              (this.localSettings.groupsIgnore && isJidGroup(key.remoteJid)) ||
+              received.messageStubParameters?.length ||
+              content.protocolMessage ||
+              content.editedMessage ||
+              content.secretEncryptedMessage ||
+              content.pollUpdateMessage ||
+              content.conversation === 'requestPlaceholder' ||
+              content.conversation === 'onDemandHistSync' ||
+              content.extendedTextMessage?.text === 'requestPlaceholder' ||
+              content.extendedTextMessage?.text === 'onDemandHistSync'
+            )
+              continue;
             const preview = this.prepareMessage({ ...received, key: { ...key } });
             if (preview.key.remoteJid.includes('@lid') && preview.key.remoteJidAlt) {
               const original = preview.key.remoteJid;
@@ -2671,7 +2735,9 @@ export class BaileysStartupService extends ChannelStartupService {
         userJid: this.instance.wuid,
         messageId:
           messageId ||
-          (nativeCopy || diagnostic ? (modernRuntime?.generateMessageIDV2 || generateMessageIDV2)(this.client.user?.id || this.instance.wuid) : undefined),
+          (nativeCopy || diagnostic
+            ? (modernRuntime?.generateMessageIDV2 || generateMessageIDV2)(this.client.user?.id || this.instance.wuid)
+            : undefined),
         quoted,
         ephemeralExpiration,
       });
@@ -3178,7 +3244,12 @@ export class BaileysStartupService extends ChannelStartupService {
       } catch (error) {
         this.logger.error(error);
       }
-      const subscriptions = [...await directSubscription, ...await Promise.allSettled([...jids].filter(jid => jid !== number).map(jid => client.presenceSubscribe(jid)))];
+      const subscriptions = [
+        ...(await directSubscription),
+        ...(await Promise.allSettled(
+          [...jids].filter((jid) => jid !== number).map((jid) => client.presenceSubscribe(jid)),
+        )),
+      ];
       if (subscriptions.every((result) => result.status === 'rejected')) {
         const failure = subscriptions[0];
         if (failure.status === 'rejected') throw failure.reason;
@@ -3196,8 +3267,11 @@ export class BaileysStartupService extends ChannelStartupService {
 
       // Interactive typing already has a chat JID. Avoid onWhatsApp/group metadata
       // lookups for every keystroke; do not change delayed API send semantics.
-      if (data.delay === 0 && /^(?:\d+)(?::\d+)?@(?:s\.whatsapp\.net|lid)$/.test(number) &&
-          (data.presence === 'composing' || data.presence === 'paused' || data.presence === 'recording')) {
+      if (
+        data.delay === 0 &&
+        /^(?:\d+)(?::\d+)?@(?:s\.whatsapp\.net|lid)$/.test(number) &&
+        (data.presence === 'composing' || data.presence === 'paused' || data.presence === 'recording')
+      ) {
         let sender = number.replace(/:\d+(?=@)/, '');
         if (isPnUser(sender)) {
           try {
@@ -4048,7 +4122,9 @@ export class BaileysStartupService extends ChannelStartupService {
       title: data.title,
       description: data.description,
       footer: data.footer,
-      header: generate?.message?.imageMessage ? { hasMediaAttachment: true, imageMessage: generate.message.imageMessage } : undefined,
+      header: generate?.message?.imageMessage
+        ? { hasMediaAttachment: true, imageMessage: generate.message.imageMessage }
+        : undefined,
       buttons,
       params: hasCopyButton || diagnostic ? '{}' : JSON.stringify({ from: 'api', templateId: v4() }),
       version: diagnostic ? diagnostic.options.flowVersion : hasCopyButton ? 1 : undefined,
@@ -4088,7 +4164,10 @@ export class BaileysStartupService extends ChannelStartupService {
     }
 
     const fallbackText = buttonFallbackText(data);
-    const outgoingMessage: proto.IMessage = nativeFlowEnvelope(message, diagnostic ? diagnostic.envelope === 'wrapped' : hasCopyButton);
+    const outgoingMessage: proto.IMessage = nativeFlowEnvelope(
+      message,
+      diagnostic ? diagnostic.envelope === 'wrapped' : hasCopyButton,
+    );
     try {
       return await this.sendMessageWithTyping(data.number, outgoingMessage, {
         delay: data?.delay,
@@ -5095,19 +5174,23 @@ export class BaileysStartupService extends ChannelStartupService {
   }
 
   private async updateGroupMetadataCache(groupJid: string) {
-    const meta = await this.groupMetadataGate.request(groupJid, async () => {
-      const metadata = await this.client.groupMetadata(groupJid);
-      const cacheConf = this.configService.get<CacheConf>('CACHE');
-      if ((cacheConf?.REDIS?.ENABLED && cacheConf?.REDIS?.URI !== '') || cacheConf?.LOCAL?.ENABLED) {
-        try {
-          await groupMetadataCache.set(`${this.instanceId}:${groupJid}`, { timestamp: Date.now(), data: metadata });
-        } catch (error) {
-          this.logger.warn('Unable to persist group metadata cache');
+    const meta = await this.groupMetadataGate.request(
+      groupJid,
+      async () => {
+        const metadata = await this.client.groupMetadata(groupJid);
+        const cacheConf = this.configService.get<CacheConf>('CACHE');
+        if ((cacheConf?.REDIS?.ENABLED && cacheConf?.REDIS?.URI !== '') || cacheConf?.LOCAL?.ENABLED) {
+          try {
+            await groupMetadataCache.set(`${this.instanceId}:${groupJid}`, { timestamp: Date.now(), data: metadata });
+          } catch {
+            this.logger.warn('Unable to persist group metadata cache');
+          }
         }
-      }
-      return metadata;
-    }, ms => this.logger.warn(`WhatsApp group metadata rate-overlimit; pausing background lookups for ${ms / 1000}s`),
-    error => this.logger.error(error));
+        return metadata;
+      },
+      (ms) => this.logger.warn(`WhatsApp group metadata rate-overlimit; pausing background lookups for ${ms / 1000}s`),
+      (error) => this.logger.error(error),
+    );
     return meta || this.groupMetadataGate.cached(groupJid, 24 * 3600_000);
   }
 
@@ -5215,7 +5298,10 @@ export class BaileysStartupService extends ChannelStartupService {
 
   public async findGroup(id: GroupJid, reply: 'inner' | 'out' = 'out') {
     try {
-      const group = reply === 'inner' ? await this.getGroupMetadataCache(id.groupJid) : await this.client.groupMetadata(id.groupJid);
+      const group =
+        reply === 'inner'
+          ? await this.getGroupMetadataCache(id.groupJid)
+          : await this.client.groupMetadata(id.groupJid);
 
       if (!group) {
         this.logger.error('Group not found');

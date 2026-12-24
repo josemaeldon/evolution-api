@@ -1,6 +1,3 @@
-import { authGuard } from '@api/guards/auth.guard';
-import { getManagerPrincipal, globalManagerKey } from '@api/services/manager-saas.service';
-import { conversationWhere, normalizeNote, noteAccess, privateNoteWhere } from '@api/services/conversation-history.logic';
 import { RouterBroker } from '@api/abstract/abstract.router';
 import {
   ArchiveChatDto,
@@ -23,11 +20,24 @@ import {
   WhatsAppNumberDto,
 } from '@api/dto/chat.dto';
 import { InstanceDto } from '@api/dto/instance.dto';
+import { authGuard } from '@api/guards/auth.guard';
 import { Query } from '@api/repository/repository.service';
 import { chatController, prismaRepository } from '@api/server.module';
+import {
+  conversationWhere,
+  normalizeNote,
+  noteAccess,
+  privateNoteWhere,
+} from '@api/services/conversation-history.logic';
 import { enforceDeskAssignment } from '@api/services/desk.service';
-import { loadProfileAvatar, normalizeAvatarJid, profileAvatarCache, refreshAvatarUrl } from '@api/services/profile-avatar.service';
 import { managerSender, recordManagerSender, runIdempotentSend } from '@api/services/manager-message.service';
+import { getManagerPrincipal, globalManagerKey } from '@api/services/manager-saas.service';
+import {
+  loadProfileAvatar,
+  normalizeAvatarJid,
+  profileAvatarCache,
+  refreshAvatarUrl,
+} from '@api/services/profile-avatar.service';
 import { Contact, Message, MessageUpdate } from '@prisma/client';
 import {
   archiveChatSchema,
@@ -55,12 +65,28 @@ import { Request, RequestHandler, Router } from 'express';
 
 import { HttpStatus } from './index.router';
 
-const timelineSelect = { id: true, kind: true, body: true, direction: true, video: true, callStatus: true,
-  acceptedAt: true, activeAt: true, endedAt: true, createdAt: true, noteEditedAt: true } as const;
+const timelineSelect = {
+  id: true,
+  kind: true,
+  body: true,
+  direction: true,
+  video: true,
+  callStatus: true,
+  acceptedAt: true,
+  activeAt: true,
+  endedAt: true,
+  createdAt: true,
+  noteEditedAt: true,
+} as const;
 
 function authenticatedNoteAccess(req: Request) {
   const principal = getManagerPrincipal(req);
-  return noteAccess(principal?.userId, principal?.role, principal?.companyId, globalManagerKey(req) ? req.get('apikey') : undefined);
+  return noteAccess(
+    principal?.userId,
+    principal?.role,
+    principal?.companyId,
+    globalManagerKey(req) ? req.get('apikey') : undefined,
+  );
 }
 
 export class ChatRouter extends RouterBroker {
@@ -71,56 +97,114 @@ export class ChatRouter extends RouterBroker {
         const access = authenticatedNoteAccess(req);
         const jid = normalizeAvatarJid(req.query.remoteJid);
         if (!access || !jid) return res.status(HttpStatus.BAD_REQUEST).json({ error: 'Conversa inválida' });
-        const instance = await prismaRepository.instance.findUnique({ where: { name: req.params.instanceName, ...(access.companyId ? { companyId: access.companyId } : {}) }, select: { id: true, companyId: true } });
+        const instance = await prismaRepository.instance.findUnique({
+          where: { name: req.params.instanceName, ...(access.companyId ? { companyId: access.companyId } : {}) },
+          select: { id: true, companyId: true },
+        });
         if (!instance) return res.status(HttpStatus.NOT_FOUND).json({ error: 'Instância não encontrada' });
         const where = conversationWhere(instance.id, jid, access.actor, access);
         const cursor = req.query.before;
-        if (cursor !== undefined && (typeof cursor !== 'string' || cursor.length > 100)) return res.status(HttpStatus.BAD_REQUEST).json({ error: 'Cursor inválido' });
-        const previous = typeof cursor === 'string' ? await prismaRepository.managerConversationEntry.findFirst({
-          where: { ...where, id: cursor }, select: { id: true, createdAt: true },
-        }) : null;
+        if (cursor !== undefined && (typeof cursor !== 'string' || cursor.length > 100))
+          return res.status(HttpStatus.BAD_REQUEST).json({ error: 'Cursor inválido' });
+        const previous =
+          typeof cursor === 'string'
+            ? await prismaRepository.managerConversationEntry.findFirst({
+                where: { ...where, id: cursor },
+                select: { id: true, createdAt: true },
+              })
+            : null;
         if (cursor && !previous) return res.status(HttpStatus.BAD_REQUEST).json({ error: 'Cursor inválido' });
         const records = await prismaRepository.managerConversationEntry.findMany({
-          where: { ...where, ...(previous ? { OR: [{ createdAt: { lt: previous.createdAt } }, { createdAt: previous.createdAt, id: { lt: previous.id } }] } : {}) },
-          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 101, select: { ...timelineSelect, ownerKey: true },
+          where: {
+            ...where,
+            ...(previous
+              ? {
+                  OR: [
+                    { createdAt: { lt: previous.createdAt } },
+                    { createdAt: previous.createdAt, id: { lt: previous.id } },
+                  ],
+                }
+              : {}),
+          },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          take: 101,
+          select: { ...timelineSelect, ownerKey: true },
         });
         res.set('Cache-Control', 'private, no-store');
         const page = records.slice(0, 100);
         const ticket = await prismaRepository.deskTicket.findFirst({
-          where: { instanceId: instance.id, remoteJid: jid }, select: { id: true },
+          where: { instanceId: instance.id, remoteJid: jid },
+          select: { id: true },
         });
-        const deskEvents = ticket ? await prismaRepository.deskEvent.findMany({
-          where: { ticketId: ticket.id, kind: { in: ['chat_opened', 'incoming_reopened', 'transfer_decision'] } },
-          orderBy: { createdAt: 'desc' }, take: 100,
-          select: { id: true, kind: true, actorId: true, detail: true, createdAt: true },
-        }) : [];
-        const visibleDeskEvents = deskEvents.flatMap(event => {
-          const detail = event.detail && typeof event.detail === 'object' ? event.detail as Record<string, unknown> : {};
-          if (event.kind === 'transfer_decision' && !access.canManageAll &&
-            access.actor !== `user:${String(detail.requesterId || '')}` && access.actor !== `user:${String(detail.ownerId || '')}`) return [];
-          const body = event.kind === 'incoming_reopened'
-            ? 'Conversa reaberta após uma nova mensagem do contato.'
-            : event.kind === 'transfer_decision'
-              ? `Solicitação para assumir a conversa ${detail.decision === 'accepted' ? 'aceita' : 'recusada'}.`
-              : detail.previousStatus === 'closed' ? 'Conversa reaberta para atendimento.' : 'Conversa aberta para atendimento.';
-          return [{
-            id: `desk-${event.id}`, kind: 'attendance', body, direction: null, video: null, callStatus: null,
-            acceptedAt: null, activeAt: null, endedAt: null, createdAt: event.createdAt, noteEditedAt: null,
-            ownerKey: event.actorId ? `user:${event.actorId}` : null,
-          }];
+        const deskEvents = ticket
+          ? await prismaRepository.deskEvent.findMany({
+              where: { ticketId: ticket.id, kind: { in: ['chat_opened', 'incoming_reopened', 'transfer_decision'] } },
+              orderBy: { createdAt: 'desc' },
+              take: 100,
+              select: { id: true, kind: true, actorId: true, detail: true, createdAt: true },
+            })
+          : [];
+        const visibleDeskEvents = deskEvents.flatMap((event) => {
+          const detail =
+            event.detail && typeof event.detail === 'object' ? (event.detail as Record<string, unknown>) : {};
+          if (
+            event.kind === 'transfer_decision' &&
+            !access.canManageAll &&
+            access.actor !== `user:${String(detail.requesterId || '')}` &&
+            access.actor !== `user:${String(detail.ownerId || '')}`
+          )
+            return [];
+          const body =
+            event.kind === 'incoming_reopened'
+              ? 'Conversa reaberta após uma nova mensagem do contato.'
+              : event.kind === 'transfer_decision'
+                ? `Solicitação para assumir a conversa ${detail.decision === 'accepted' ? 'aceita' : 'recusada'}.`
+                : detail.previousStatus === 'closed'
+                  ? 'Conversa reaberta para atendimento.'
+                  : 'Conversa aberta para atendimento.';
+          return [
+            {
+              id: `desk-${event.id}`,
+              kind: 'attendance',
+              body,
+              direction: null,
+              video: null,
+              callStatus: null,
+              acceptedAt: null,
+              activeAt: null,
+              endedAt: null,
+              createdAt: event.createdAt,
+              noteEditedAt: null,
+              ownerKey: event.actorId ? `user:${event.actorId}` : null,
+            },
+          ];
         });
-        const userIds = [...new Set([...page, ...visibleDeskEvents].filter(r => (r.kind === 'note' || r.kind === 'attendance') && r.ownerKey?.startsWith('user:')).map(r => r.ownerKey!.slice(5)))];
-        const authors = userIds.length ? await prismaRepository.managerUser.findMany({
-          where: { id: { in: userIds }, ...(access.companyId ? { companyId: access.companyId } : {}) }, select: { id: true, name: true },
-        }) : [];
-        const authorNames = new Map(authors.map(u => [u.id, u.name]));
-        const serialize = ({ ownerKey, ...record }: typeof page[number] | typeof visibleDeskEvents[number]) => ({
+        const userIds = [
+          ...new Set(
+            [...page, ...visibleDeskEvents]
+              .filter((r) => (r.kind === 'note' || r.kind === 'attendance') && r.ownerKey?.startsWith('user:'))
+              .map((r) => r.ownerKey!.slice(5)),
+          ),
+        ];
+        const authors = userIds.length
+          ? await prismaRepository.managerUser.findMany({
+              where: { id: { in: userIds }, ...(access.companyId ? { companyId: access.companyId } : {}) },
+              select: { id: true, name: true },
+            })
+          : [];
+        const authorNames = new Map(authors.map((u) => [u.id, u.name]));
+        const serialize = ({ ownerKey, ...record }: (typeof page)[number] | (typeof visibleDeskEvents)[number]) => ({
           ...record,
-          ...(['note', 'attendance'].includes(record.kind) ? {
-            isOwn: ownerKey === access.actor,
-            authorName: ownerKey?.startsWith('user:') ? authorNames.get(ownerKey.slice(5)) || 'Usuário removido' :
-              record.kind === 'attendance' ? 'Sistema' : 'Superadministrador',
-          } : {}),
+          ...(['note', 'attendance'].includes(record.kind)
+            ? {
+                isOwn: ownerKey === access.actor,
+                authorName: ownerKey?.startsWith('user:')
+                  ? authorNames.get(ownerKey.slice(5)) || 'Usuário removido'
+                  : record.kind === 'attendance'
+                    ? 'Sistema'
+                    : 'Superadministrador',
+              }
+            : {}),
         });
         const merged = [...page, ...visibleDeskEvents].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
         return res.json({ records: merged.map(serialize), nextCursor: records.length > 100 ? records[99].id : null });
@@ -129,12 +213,25 @@ export class ChatRouter extends RouterBroker {
         const access = authenticatedNoteAccess(req);
         const jid = normalizeAvatarJid(req.body?.remoteJid);
         const body = normalizeNote(req.body?.body);
-        if (!access || !jid || !body) return res.status(HttpStatus.BAD_REQUEST).json({ error: 'Informe uma anotação de até 10.000 caracteres' });
-        const instance = await prismaRepository.instance.findUnique({ where: { name: req.params.instanceName, ...(access.companyId ? { companyId: access.companyId } : {}) }, select: { id: true, companyId: true } });
+        if (!access || !jid || !body)
+          return res.status(HttpStatus.BAD_REQUEST).json({ error: 'Informe uma anotação de até 10.000 caracteres' });
+        const instance = await prismaRepository.instance.findUnique({
+          where: { name: req.params.instanceName, ...(access.companyId ? { companyId: access.companyId } : {}) },
+          select: { id: true, companyId: true },
+        });
         if (!instance) return res.status(HttpStatus.NOT_FOUND).json({ error: 'Instância não encontrada' });
         const now = new Date();
         const record = await prismaRepository.managerConversationEntry.create({
-          data: { instanceId: instance.id, remoteJid: jid, kind: 'note', ownerKey: access.actor, noteCompanyId: instance.companyId, body, createdAt: now, updatedAt: now },
+          data: {
+            instanceId: instance.id,
+            remoteJid: jid,
+            kind: 'note',
+            ownerKey: access.actor,
+            noteCompanyId: instance.companyId,
+            body,
+            createdAt: now,
+            updatedAt: now,
+          },
           select: timelineSelect,
         });
         res.set('Cache-Control', 'private, no-store');
@@ -147,7 +244,8 @@ export class ChatRouter extends RouterBroker {
         if (!access || !jid || !body || req.params.noteId.length > 100)
           return res.status(HttpStatus.BAD_REQUEST).json({ error: 'Anotação inválida' });
         const instance = await prismaRepository.instance.findUnique({
-          where: { name: req.params.instanceName, ...(access.companyId ? { companyId: access.companyId } : {}) }, select: { id: true },
+          where: { name: req.params.instanceName, ...(access.companyId ? { companyId: access.companyId } : {}) },
+          select: { id: true },
         });
         if (!instance) return res.status(HttpStatus.NOT_FOUND).json({ error: 'Instância não encontrada' });
         const changed = await prismaRepository.managerConversationEntry.updateMany({
@@ -164,7 +262,8 @@ export class ChatRouter extends RouterBroker {
         if (!access || !jid || req.params.noteId.length > 100)
           return res.status(HttpStatus.BAD_REQUEST).json({ error: 'Anotação inválida' });
         const instance = await prismaRepository.instance.findUnique({
-          where: { name: req.params.instanceName, ...(access.companyId ? { companyId: access.companyId } : {}) }, select: { id: true },
+          where: { name: req.params.instanceName, ...(access.companyId ? { companyId: access.companyId } : {}) },
+          select: { id: true },
         });
         if (!instance) return res.status(HttpStatus.NOT_FOUND).json({ error: 'Instância não encontrada' });
         const changed = await prismaRepository.managerConversationEntry.deleteMany({
@@ -338,9 +437,17 @@ export class ChatRouter extends RouterBroker {
           const self = normalizeAvatarJid(instance.ownerJid) === jid;
           return loadProfileAvatar(
             contact?.profilePicUrl || (self ? instance.profilePicUrl : null),
-            async () => refreshAvatarUrl(instance.id, async () =>
-              (await chatController.fetchProfilePicture({ instanceName: instance.name } as InstanceDto, { number: jid })).profilePictureUrl),
-            async url => {
+            async () =>
+              refreshAvatarUrl(
+                instance.id,
+                async () =>
+                  (
+                    await chatController.fetchProfilePicture({ instanceName: instance.name } as InstanceDto, {
+                      number: jid,
+                    })
+                  ).profilePictureUrl,
+              ),
+            async (url) => {
               if (url.length > 500 || !contact) return;
               await prismaRepository.contact.updateMany({
                 where: { remoteJid: jid, instanceId: instance.id, profilePicUrl: contact.profilePicUrl },

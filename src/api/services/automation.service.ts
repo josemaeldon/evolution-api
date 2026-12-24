@@ -1,16 +1,16 @@
 import { prismaRepository, waMonitor } from '@api/server.module';
 import {
-  AutomationNode,
-  AutomationDefinition,
-  automationVariables,
   automationDecision,
-  renderAutomationText,
+  AutomationDefinition,
+  AutomationNode,
+  automationVariables,
   matchesAutomationKeyword,
   nextAutomationNode,
   parseAutomationDefinition,
+  renderAutomationText,
 } from '@api/services/automation.definition';
-import { handoffDeskTicket } from '@api/services/desk.service';
 import { parseAutomationButtonId } from '@api/services/automation-reply';
+import { handoffDeskTicket } from '@api/services/desk.service';
 import { Logger } from '@config/logger.config';
 import { Prisma } from '@prisma/client';
 import { createHash } from 'crypto';
@@ -58,8 +58,12 @@ async function sendNode(
 
 // Every automatic transition is persisted before its side effect; never retry an uncertain send.
 async function runAutomation(
-  instanceName: string, session: { id: string; flowId: string; instanceId: string; remoteJid: string; createdAt: Date },
-  definition: AutomationDefinition, node: AutomationNode, step: number, business: boolean,
+  instanceName: string,
+  session: { id: string; flowId: string; instanceId: string; remoteJid: string; createdAt: Date },
+  definition: AutomationDefinition,
+  node: AutomationNode,
+  step: number,
+  business: boolean,
   storedVariables: unknown,
 ) {
   const variables = automationVariables(storedVariables);
@@ -86,10 +90,17 @@ async function runAutomation(
       } else if (current.kind === 'handoff') {
         await handoffDeskTicket(session.instanceId, session.remoteJid, current.departmentId);
       } else {
-        const rendered = { ...current, title: renderAutomationText(current.title, variables),
-          body: renderAutomationText(current.body, variables) };
-        if (!rendered.body.trim() || (current.kind === 'buttons' && (!rendered.title.trim() ||
-          rendered.title.length + rendered.body.length + 2 > 1024))) throw new Error('Mensagem renderizada inválida');
+        const rendered = {
+          ...current,
+          title: renderAutomationText(current.title, variables),
+          body: renderAutomationText(current.body, variables),
+        };
+        if (
+          !rendered.body.trim() ||
+          (current.kind === 'buttons' &&
+            (!rendered.title.trim() || rendered.title.length + rendered.body.length + 2 > 1024))
+        )
+          throw new Error('Mensagem renderizada inválida');
         messageId = await sendNode(instanceName, session.remoteJid, session.id, step, rendered, business);
       }
       const waiting = current.kind === 'buttons' || current.kind === 'input';
@@ -97,22 +108,26 @@ async function runAutomation(
       if (waiting || terminal) {
         const status = waiting ? 'waiting' : 'completed';
         const changed = await prismaRepository.automationSession.updateMany({
-          where: { id: session.id, status: 'sending' }, data: { status, messageId, variables },
+          where: { id: session.id, status: 'sending' },
+          data: { status, messageId, variables },
         });
         await prismaRepository.automationExecutionEvent.update({
-          where: { id: event.id }, data: { status: changed.count ? status : 'interrupted' },
+          where: { id: event.id },
+          data: { status: changed.count ? status : 'interrupted' },
         });
         if (changed.count && current.kind === 'text' && definition.finishConversation)
           await finalizeConversation(session.instanceId, session.remoteJid, session.createdAt);
         return { sessionId: session.id, messageId, status: changed.count ? status : 'interrupted' };
       }
       await prismaRepository.automationExecutionEvent.update({
-        where: { id: event.id }, data: { status: 'completed' },
+        where: { id: event.id },
+        data: { status: 'completed' },
       });
       current = nextAutomationNode(definition, current.id, port);
     } catch (error) {
       await prismaRepository.automationExecutionEvent.update({
-        where: { id: event.id }, data: { status: 'failed' },
+        where: { id: event.id },
+        data: { status: 'failed' },
       });
       throw error;
     }
@@ -222,7 +237,15 @@ export async function handleAutomationReply(input: {
   });
   if (!claimed.count) return true;
   try {
-    await runAutomation(input.instanceName, session, definition, next, step + 1, Boolean(input.business), session.variables);
+    await runAutomation(
+      input.instanceName,
+      session,
+      definition,
+      next,
+      step + 1,
+      Boolean(input.business),
+      session.variables,
+    );
   } catch (error) {
     logger.error(
       `Automation send failed for session ${session.id}: ${error instanceof Error ? error.message : String(error)}`,
@@ -260,7 +283,7 @@ export async function handleAutomationInbound(input: {
     if (active.requestId === currentRequestId) return true;
     if (active.lastInboundId === input.inboundId) return true;
     const definition = parseAutomationDefinition(active.definition);
-    const node = definition?.nodes.find(item => item.id === active.currentNodeId);
+    const node = definition?.nodes.find((item) => item.id === active.currentNodeId);
     if (definition && node?.kind === 'input' && active.status === 'waiting') {
       if (!input.text?.trim() || !node.variable) return true;
       const next = nextAutomationNode(definition, node.id, 'next');
@@ -275,10 +298,19 @@ export async function handleAutomationInbound(input: {
       });
       if (!claim.count) return true;
       try {
-        await runAutomation(input.instanceName, active, definition, next, active.step + 1, Boolean(input.business), variables);
+        await runAutomation(
+          input.instanceName,
+          active,
+          definition,
+          next,
+          active.step + 1,
+          Boolean(input.business),
+          variables,
+        );
       } catch {
         await prismaRepository.automationSession.updateMany({
-          where: { id: active.id, status: 'sending' }, data: { status: 'failed' },
+          where: { id: active.id, status: 'sending' },
+          data: { status: 'failed' },
         });
         logger.error(`Automation input failed for session ${active.id}`);
       }

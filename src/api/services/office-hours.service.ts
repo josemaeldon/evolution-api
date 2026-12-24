@@ -3,8 +3,8 @@ import { startAutomation } from '@api/services/automation.service';
 import { parseAutomationButtonId } from '@api/services/automation-reply';
 import { BadRequestException } from '@exceptions';
 import { Prisma } from '@prisma/client';
-import { isDirectContactJid, isInsideOfficeHours, OfficeDay, officeMinutes } from '@utils/officeHours';
 import { isOfficeException, OfficeException, validOfficeExceptions } from '@utils/officeExceptions';
+import { isDirectContactJid, isInsideOfficeHours, OfficeDay, officeMinutes } from '@utils/officeHours';
 import { createHash } from 'crypto';
 
 export type { OfficeDay } from '@utils/officeHours';
@@ -30,7 +30,8 @@ export function validateOfficeHours(config: OfficeHoursConfig) {
     throw new BadRequestException('Informe a mensagem fora do expediente');
   if (config.enabled && config.responseMode === 'flow' && !config.flowId)
     throw new BadRequestException('Selecione um fluxo de Automação');
-  if (config.exceptions !== undefined && !validOfficeExceptions(config.exceptions)) throw new BadRequestException('Períodos de exceção inválidos');
+  if (config.exceptions !== undefined && !validOfficeExceptions(config.exceptions))
+    throw new BadRequestException('Períodos de exceção inválidos');
   if (config.message.length > 4000) throw new BadRequestException('Mensagem muito longa');
   if (new Set(config.schedule.map((day) => day.day)).size !== config.schedule.length)
     throw new BadRequestException('Há dias repetidos no expediente');
@@ -86,7 +87,9 @@ export async function saveOfficeHours(instanceId: string, input: OfficeHoursInpu
       officeEnabled: config.enabled,
       officeTimezone: config.timezone,
       officeSchedule: config.schedule as unknown as Prisma.InputJsonValue,
-      ...(config.exceptions !== undefined ? { officeExceptions: config.exceptions as unknown as Prisma.InputJsonValue } : {}),
+      ...(config.exceptions !== undefined
+        ? { officeExceptions: config.exceptions as unknown as Prisma.InputJsonValue }
+        : {}),
       officeMessage: config.message,
       officeResponseMode: config.responseMode,
       officeFlowId: config.flowId,
@@ -96,7 +99,9 @@ export async function saveOfficeHours(instanceId: string, input: OfficeHoursInpu
       officeEnabled: config.enabled,
       officeTimezone: config.timezone,
       officeSchedule: config.schedule as unknown as Prisma.InputJsonValue,
-      ...(config.exceptions !== undefined ? { officeExceptions: config.exceptions as unknown as Prisma.InputJsonValue } : {}),
+      ...(config.exceptions !== undefined
+        ? { officeExceptions: config.exceptions as unknown as Prisma.InputJsonValue }
+        : {}),
       officeMessage: config.message,
       officeResponseMode: config.responseMode,
       officeFlowId: config.flowId,
@@ -115,7 +120,12 @@ export async function sendOutsideOfficeHours(
 ): Promise<boolean> {
   if (!isDirectContactJid(remoteJid)) return false;
   const config = await findOfficeHours(instanceId);
-  if (!config.enabled || (!isOfficeException(config.exceptions || [], config.timezone) && isInsideOfficeHours(config.schedule, config.timezone))) return false;
+  if (
+    !config.enabled ||
+    (!isOfficeException(config.exceptions || [], config.timezone) &&
+      isInsideOfficeHours(config.schedule, config.timezone))
+  )
+    return false;
   if (config.responseMode === 'flow') {
     if (!config.flowId || !inboundId) return false;
     if (parseAutomationButtonId(replyId || '')) return false;
