@@ -7,6 +7,7 @@ import { PrismaRepository } from '@api/repository/repository.service';
 import { HttpStatus, router } from '@api/routes/index.router';
 import { processBulkCampaignQueue } from '@api/routes/manager-saas.router';
 import { eventManager, waMonitor } from '@api/server.module';
+import { processChatFormPdfSchedules } from '@api/services/chat-form-pdf.service';
 import { initCloudbrCallMedia } from '@api/services/cloudbr-call.service';
 import { processDeskQueue } from '@api/services/desk.service';
 import { startSicoobReconciliation } from '@api/services/sicoob-pix.service';
@@ -173,6 +174,7 @@ async function bootstrap() {
       setInterval(() => {
         processDeskQueue().catch((error) => logger.error('Desk queue error: ' + error));
         processBulkCampaignQueue().catch((error) => logger.error('Bulk campaign queue error: ' + error));
+        processChatFormPdfSchedules().catch((error) => logger.error('Form PDF queue error: ' + error));
       }, 30_000).unref();
     })
     .catch((error) => {

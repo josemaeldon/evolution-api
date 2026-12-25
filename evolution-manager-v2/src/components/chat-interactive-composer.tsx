@@ -138,7 +138,9 @@ export function ChatInteractiveComposer({ instanceName, token, integration, remo
       }
       let formUrl = "";
       if (kind === "form") {
-        const response = await api.post(`/forms/${instanceName}/${formId}/invite`, { remoteJid });
+        const response = selectedForm?.mode === "permanent"
+          ? await api.post(`/forms/${instanceName}/${formId}/link`)
+          : await api.post(`/forms/${instanceName}/${formId}/invite`, { remoteJid });
         formUrl = response.data.url;
       }
       const payload =

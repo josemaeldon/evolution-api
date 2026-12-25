@@ -166,13 +166,15 @@ export async function createSicoobCharge(
   description: string,
   baseUrl: string,
   title = 'Cobrança Pix',
+  sendToWhatsapp = true,
 ) {
   const config = await prismaRepository.sicoobPixConfig.findFirst({
     where: { instanceId: instance.id, selected: true },
   });
   if (!config) throw new SicoobError('Configure a integração Sicoob antes de criar cobranças');
   if (!/^\d{1,8}\.\d{2}$/.test(amount) || Number(amount) <= 0) throw new SicoobError('Informe um valor válido');
-  if (!/^\d{8,20}@s\.whatsapp\.net$/.test(remoteJid)) throw new SicoobError('Selecione uma conversa individual válida');
+  if (sendToWhatsapp ? !/^\d{8,20}@s\.whatsapp\.net$/.test(remoteJid) : remoteJid !== 'form@public')
+    throw new SicoobError('Destinatário inválido');
   if (description.length > 140) throw new SicoobError('A descrição deve ter até 140 caracteres');
   const host = new URL(baseUrl);
   if (host.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(host.hostname)) {
@@ -219,15 +221,16 @@ export async function createSicoobCharge(
     data: { id, instanceId: instance.id, provider: 'sicoob', accountId: config.id, txid, remoteJid, charge },
   });
   const number = remoteJid.split('@')[0];
-  await sendMessageController.sendButtons(
-    { instanceName: instance.name },
-    {
-      number,
-      title,
-      description: [`Valor: R$ ${amount.replace('.', ',')}`, description].filter(Boolean).join('\n'),
-      buttons: pixPaymentAction(paymentUrl),
-    },
-  );
+  if (sendToWhatsapp)
+    await sendMessageController.sendButtons(
+      { instanceName: instance.name },
+      {
+        number,
+        title,
+        description: [`Valor: R$ ${amount.replace('.', ',')}`, description].filter(Boolean).join('\n'),
+        buttons: pixPaymentAction(paymentUrl),
+      },
+    );
   return { id, txid, paymentUrl, amount };
 }
 
@@ -298,6 +301,10 @@ export async function reconcileSicoobPayment(payment: PixPaymentLink): Promise<v
   });
   if (!claimed.count) return;
   try {
+    if (payment.remoteJid === 'form@public') {
+      await prismaRepository.pixPaymentLink.update({ where: { id: payment.id }, data: { notifiedAt: new Date() } });
+      return;
+    }
     const instance = await prismaRepository.instance.findUnique({
       where: { id: payment.instanceId },
       select: { name: true },

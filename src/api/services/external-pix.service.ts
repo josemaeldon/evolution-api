@@ -30,11 +30,12 @@ export async function createExternalCharge(
   baseUrl: string,
   payerEmail: unknown,
   title = 'Cobrança Pix',
+  sendToWhatsapp = true,
 ) {
   if (
     !/^\d{1,8}\.\d{2}$/.test(amount) ||
     Number(amount) <= 0 ||
-    !/^\d{8,20}@s\.whatsapp\.net$/.test(remoteJid) ||
+    (sendToWhatsapp ? !/^\d{8,20}@s\.whatsapp\.net$/.test(remoteJid) : remoteJid !== 'form@public') ||
     description.length > 140
   )
     throw new SicoobError('Dados da cobrança inválidos');
@@ -106,15 +107,16 @@ export async function createExternalCharge(
   await prismaRepository.pixPaymentLink.create({
     data: { id, instanceId: instance.id, provider, accountId: account.id, txid, remoteJid, charge },
   });
-  await sendMessageController.sendButtons(
-    { instanceName: instance.name },
-    {
-      number: remoteJid.split('@')[0],
-      title,
-      description: ['Valor: R$ ' + amount.replace('.', ','), description].filter(Boolean).join('\n'),
-      buttons: pixPaymentAction(paymentUrl),
-    },
-  );
+  if (sendToWhatsapp)
+    await sendMessageController.sendButtons(
+      { instanceName: instance.name },
+      {
+        number: remoteJid.split('@')[0],
+        title,
+        description: ['Valor: R$ ' + amount.replace('.', ','), description].filter(Boolean).join('\n'),
+        buttons: pixPaymentAction(paymentUrl),
+      },
+    );
   return { id, txid, paymentUrl, amount };
 }
 export async function reconcileExternal(payment: PixPaymentLink) {

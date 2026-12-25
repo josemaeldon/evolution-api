@@ -1,9 +1,10 @@
 import { Button } from "@evoapi/design-system/button";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ClipboardList, Download, Pencil, Plus, Save, Trash2, X } from "lucide-react";
+import { ClipboardList, Copy, Download, Pencil, Plus, Save, Settings2, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
+import QRCode from "react-qr-code";
 
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -25,7 +26,8 @@ const fieldTypes: { value: FormFieldType; label: string }[] = [
 ];
 
 const newField = (): FormField => ({ id: crypto.randomUUID(), label: "", type: "text", required: true });
-const escapeHtml = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]!);
+type HeaderConfig = { organization: string; subtitle: string; detail: string; contact: string; leftLogo?: string; rightLogo?: string };
+const emptyHeader: HeaderConfig = { organization: "", subtitle: "", detail: "", contact: "" };
 
 export default function ChatForms() {
   const { instance } = useInstance();
@@ -37,6 +39,17 @@ export default function ChatForms() {
   const [saving, setSaving] = useState(false);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  const [mode, setMode] = useState<"single" | "permanent">("single");
+  const [contributionEnabled, setContributionEnabled] = useState(false);
+  const [contributionAmounts, setContributionAmounts] = useState("");
+  const [contributionCustom, setContributionCustom] = useState(false);
+  const [headerOpen, setHeaderOpen] = useState(false);
+  const [header, setHeader] = useState<HeaderConfig>(emptyHeader);
+  const [sharingUrl, setSharingUrl] = useState("");
+  const [search, setSearch] = useState("");
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [scheduleNumber, setScheduleNumber] = useState("");
+  const [scheduleAt, setScheduleAt] = useState("");
   const [fields, setFields] = useState<FormField[]>(() => [newField()]);
   const [page, setPage] = useState(0);
   const [editingSubmissionId, setEditingSubmissionId] = useState<string | null>(null);
@@ -48,6 +61,13 @@ export default function ChatForms() {
     enabled: !!instance?.name,
   });
   const selected = forms.find((form) => form.id === selectedId);
+  const visibleForms = forms.filter((form) => `${form.title} ${form.description || ""}`.toLocaleLowerCase("pt-BR").includes(search.toLocaleLowerCase("pt-BR")));
+
+  const { data: schedules = [], refetch: refreshSchedules } = useQuery<{ id: string; remoteJid: string; runAt: string; status: string }[]>({
+    queryKey: ["chatFormSchedules", instance?.name, selectedId],
+    queryFn: async () => (await api.get(`/forms/${instance?.name}/${selectedId}/schedules`)).data,
+    enabled: !!instance?.name && !!selectedId,
+  });
 
   useEffect(() => {
     const formId = searchParams.get("formId");
@@ -62,49 +82,105 @@ export default function ChatForms() {
 
   const exportSubmissions = async () => {
     if (!instance || !selected) return;
-    const printWindow = window.open("", "_blank");
-    if (!printWindow) {
-      toast.error("Permita janelas pop-up para exportar o PDF");
+    try {
+      const response = await api.get(`/forms/${instance.name}/${selected.id}/pdf`, { responseType: "blob" });
+      const url = URL.createObjectURL(new Blob([response.data], { type: "application/pdf" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `respostas-${selected.title.replace(/[^a-z0-9-]/gi, "-")}.pdf`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    } catch { toast.error("Não foi possível gerar o PDF"); }
+  };
+
+  const openHeader = async () => {
+    if (!instance) return;
+    try {
+      const { data } = await api.get<HeaderConfig>(`/forms/${instance.name}/header`);
+      setHeader({ ...emptyHeader, ...data });
+      setHeaderOpen(true);
+    } catch { toast.error("Não foi possível carregar o cabeçalho"); }
+  };
+
+  const uploadLogo = (side: "leftLogo" | "rightLogo", file?: File) => {
+    if (!file) return;
+    if (!["image/png", "image/jpeg"].includes(file.type) || file.size > 250000) {
+      toast.error("Use PNG ou JPEG de até 250 KB");
       return;
     }
-    printWindow.opener = null;
+    const reader = new FileReader();
+    reader.onload = () => setHeader((current) => ({ ...current, [side]: String(reader.result) }));
+    reader.readAsDataURL(file);
+  };
+
+  const saveHeader = async () => {
+    if (!instance) return;
     try {
-      const allSubmissions: FormSubmission[] = [];
-      let currentPage = 0;
-      let hasMore = true;
-      while (hasMore) {
-        const { data } = await api.get<{ items: FormSubmission[]; hasMore: boolean }>(`/forms/${instance.name}/${selected.id}/submissions`, { params: { page: currentPage } });
-        allSubmissions.push(...data.items);
-        hasMore = data.hasMore;
-        currentPage += 1;
+      await api.put(`/forms/${instance.name}/header`, header);
+      setHeaderOpen(false);
+      toast.success("Cabeçalho salvo");
+    } catch { toast.error("Não foi possível salvar o cabeçalho"); }
+  };
+
+  const createLink = async () => {
+    if (!instance || !selected) return;
+    try {
+      const { data } = await api.post<{ url: string }>(`/forms/${instance.name}/${selected.id}/link`);
+      setSharingUrl(data.url);
+    } catch { toast.error("Não foi possível gerar o link"); }
+  };
+
+  const downloadQr = () => {
+    const svg = document.querySelector("#form-link-qr svg");
+    if (!svg || !selected) return;
+    const xml = new XMLSerializer().serializeToString(svg);
+    const url = URL.createObjectURL(new Blob([xml], { type: "image/svg+xml;charset=utf-8" }));
+    const image = new Image();
+    image.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 600;
+      canvas.height = 600;
+      const context = canvas.getContext("2d");
+      if (context) {
+        context.fillStyle = "white";
+        context.fillRect(0, 0, 600, 600);
+        context.drawImage(image, 30, 30, 540, 540);
+        const link = document.createElement("a");
+        link.href = canvas.toDataURL("image/png");
+        link.download = `qrcode-${selected.title.replace(/[^a-z0-9-]/gi, "-")}.png`;
+        link.click();
       }
-      const headers = ["Contato", "WhatsApp", "Data", ...selected.fields.map((field) => field.label)];
-      const rows = allSubmissions.map((submission) => [
-        submission.contactName,
-        submission.remoteJid.split("@")[0],
-        new Date(submission.createdAt).toLocaleString("pt-BR"),
-        ...selected.fields.map((field) => {
-          const answer = submission.answers[field.id];
-          return answer === true ? "Sim" : answer === false ? "Não" : String(answer ?? "—");
-        }),
-      ]);
-      const table = `<table><thead><tr>${headers.map((header) => `<th>${escapeHtml(header)}</th>`).join("")}</tr></thead><tbody>${rows
-        .map((row) => `<tr>${row.map((cell) => `<td>${escapeHtml(cell)}</td>`).join("")}</tr>`)
-        .join("")}</tbody></table>`;
-      printWindow.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${escapeHtml(selected.title)} - Respostas</title><style>
-        @page{size:A4 landscape;margin:9mm}*{box-sizing:border-box}body{font:9px Arial,sans-serif;color:#202936;margin:0}h1{font-size:16px;margin:0 0 3px}p{font-size:9px;color:#596579;margin:0 0 10px}table{border-collapse:collapse;width:100%;table-layout:fixed}thead{display:table-header-group}tr{break-inside:avoid}th,td{border:1px solid #cbd3df;padding:4px 5px;text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:#edf2f8;font-weight:700}tbody tr:nth-child(even){background:#f7f9fc}th:nth-child(1),td:nth-child(1){width:13%}th:nth-child(2),td:nth-child(2){width:12%}th:nth-child(3),td:nth-child(3){width:14%}@media print{body{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
-        </style></head><body><h1>${escapeHtml(selected.title)}</h1><p>${allSubmissions.length} respostas · Exportado em ${escapeHtml(new Date().toLocaleString("pt-BR"))}</p>${table}<script>window.onload=()=>window.print()</script></body></html>`);
-      printWindow.document.close();
-    } catch (cause: any) {
-      printWindow.close();
-      toast.error(cause?.response?.data?.error || "Não foi possível exportar as respostas");
+      URL.revokeObjectURL(url);
+    };
+    image.onerror = () => { URL.revokeObjectURL(url); toast.error("Não foi possível baixar o QR Code"); };
+    image.src = url;
+  };
+
+  const schedulePdf = async () => {
+    if (!instance || !selected) return;
+    const digits = scheduleNumber.replace(/\D/g, "");
+    if (!/^\d{8,15}$/.test(digits) || !scheduleAt) {
+      toast.error("Informe número com DDI, data e horário");
+      return;
     }
+    try {
+      await api.post(`/forms/${instance.name}/${selected.id}/schedules`, { remoteJid: `${digits}@s.whatsapp.net`, runAt: new Date(scheduleAt).toISOString() });
+      await refreshSchedules();
+      setScheduleOpen(false);
+      setScheduleNumber("");
+      setScheduleAt("");
+      toast.success("Envio do PDF programado");
+    } catch (cause: any) { toast.error(cause?.response?.data?.error || "Não foi possível programar o envio"); }
   };
 
   const startCreate = () => {
     setEditingFormId(null);
     setTitle("");
     setDescription("");
+    setMode("single");
+    setContributionEnabled(false);
+    setContributionAmounts("");
+    setContributionCustom(false);
     setFields([newField()]);
     setCreating(true);
   };
@@ -113,6 +189,10 @@ export default function ChatForms() {
     setEditingFormId(form.id);
     setTitle(form.title);
     setDescription(form.description || "");
+    setMode(form.mode || "single");
+    setContributionEnabled(Boolean(form.contribution?.enabled));
+    setContributionAmounts((form.contribution?.amounts || []).map((cents) => (cents / 100).toFixed(2).replace(".", ",")).join("\n"));
+    setContributionCustom(Boolean(form.contribution?.allowCustom));
     setFields(form.fields.map((field) => ({ ...field, options: field.options ? [...field.options] : undefined })));
     setCreating(true);
   };
@@ -123,7 +203,7 @@ export default function ChatForms() {
       await api.delete(`/forms/${instance.name}/${form.id}`);
       await queryClient.invalidateQueries({ queryKey: ["chatForms", instance.name] });
       await queryClient.removeQueries({ queryKey: ["chatFormSubmissions", instance.name, form.id] });
-      if (selectedId === form.id) setSelectedId(null);
+      if (selectedId === form.id) { setSelectedId(null); setSearchParams({}, { replace: true }); }
       toast.success("Formulário excluído");
     } catch (cause: any) {
       toast.error(cause?.response?.data?.error || "Não foi possível excluir o formulário");
@@ -165,17 +245,25 @@ export default function ChatForms() {
       label: field.label.trim(),
       ...(field.type === "select" ? { options: (field.options || []).map((option) => option.trim()).filter(Boolean) } : { options: undefined }),
     }));
-    if (!title.trim() || clean.some((field) => !field.label || (field.type === "select" && (field.options?.length || 0) < 2))) {
-      toast.error("Informe o título e preencha todos os campos do formulário");
+    if (!title.trim()) { toast.error("Informe o título do formulário"); return; }
+    const invalidField = clean.findIndex((field) => !field.label || (field.type === "select" && (field.options?.length || 0) < 2));
+    if (invalidField >= 0) {
+      toast.error(clean[invalidField].label ? `Campo ${invalidField + 1}: informe pelo menos duas opções` : `Campo ${invalidField + 1}: informe a pergunta ou remova o campo`);
       return;
     }
+    const amounts = contributionAmounts.split(/[\n;]+/).map((value) => value.trim()).filter(Boolean).map((value) => Math.round(Number(value.replace(",", ".")) * 100));
+    if (contributionEnabled && (amounts.some((amount) => !Number.isInteger(amount) || amount < 1 || amount > 99999999999) || (!amounts.length && !contributionCustom))) {
+      toast.error("Configure valores Pix válidos ou habilite outro valor"); return;
+    }
+    const payload = { title: title.trim(), description: description.trim(), fields: clean, mode, contribution: { enabled: contributionEnabled, amounts, allowCustom: contributionCustom } };
     setSaving(true);
     try {
       const response = editingFormId
-        ? await api.put<ChatForm>(`/forms/${instance.name}/${editingFormId}`, { title: title.trim(), description: description.trim(), fields: clean })
-        : await api.post<ChatForm>(`/forms/${instance.name}`, { title: title.trim(), description: description.trim(), fields: clean });
+        ? await api.put<ChatForm>(`/forms/${instance.name}/${editingFormId}`, payload)
+        : await api.post<ChatForm>(`/forms/${instance.name}`, payload);
       await queryClient.invalidateQueries({ queryKey: ["chatForms", instance.name] });
       setSelectedId(response.data.id);
+      setSearchParams({ formId: response.data.id }, { replace: true });
       setPage(0);
       setCreating(false);
       setTitle("");
@@ -197,16 +285,19 @@ export default function ChatForms() {
           <h1 className="text-2xl font-semibold">Formulários</h1>
           <p className="mt-1 text-sm text-muted-foreground">Crie modelos compartilhados com sua empresa, reutilize-os em novos envios e acompanhe as respostas.</p>
         </div>
-        <Button onClick={startCreate}>
-          <Plus className="mr-2 h-4 w-4" /> Criar formulário
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={openHeader}><Settings2 className="mr-2 h-4 w-4" /> Configurar Cabeçalho</Button>
+          <Button onClick={startCreate}><Plus className="mr-2 h-4 w-4" /> Criar formulário</Button>
+        </div>
       </div>
 
       <div className="grid gap-5 lg:grid-cols-[minmax(240px,320px)_minmax(0,1fr)]">
         <aside className="space-y-2">
+          <Input aria-label="Buscar formulários" placeholder="Buscar formulários..." value={search} onChange={(event) => setSearch(event.target.value)} />
           {isLoading && <p className="text-sm text-muted-foreground">Carregando formulários...</p>}
           {!isLoading && !forms.length && <p className="rounded-xl border p-5 text-sm text-muted-foreground">Nenhum formulário criado.</p>}
-          {forms.map((form) => (
+          {!isLoading && forms.length > 0 && !visibleForms.length && <p className="rounded-xl border p-5 text-sm text-muted-foreground">Nenhum formulário encontrado.</p>}
+          {visibleForms.map((form) => (
             <button
               key={form.id}
               type="button"
@@ -220,7 +311,7 @@ export default function ChatForms() {
               <span className="min-w-0">
                 <span className="block truncate font-medium">{form.title}</span>
                 <span className="text-xs text-muted-foreground">
-                  {form.fields.length} campos · {new Date(form.createdAt).toLocaleDateString("pt-BR")}
+                  {form.fields.length} campos · {form.mode === "permanent" ? "Permanente" : "Link único"} · {new Date(form.createdAt).toLocaleDateString("pt-BR")}
                 </span>
               </span>
             </button>
@@ -240,12 +331,22 @@ export default function ChatForms() {
                   <h2 className="text-xl font-semibold">{selected.title}</h2>
                   {selected.description && <p className="mt-2 text-sm text-muted-foreground">{selected.description}</p>}
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" variant="outline" size="sm" onClick={createLink}><Copy className="mr-1 h-4 w-4" /> Link e QR Code</Button>
+                  <Button type="button" variant="outline" size="sm" onClick={() => setScheduleOpen(true)}>Programar PDF</Button>
                   <Button type="button" variant="outline" size="sm" onClick={exportSubmissions}><Download className="mr-1 h-4 w-4" /> Exportar PDF</Button>
                   <Button type="button" variant="outline" size="sm" onClick={() => startEdit(selected)}><Pencil className="mr-1 h-4 w-4" /> Editar</Button>
                   <Button type="button" variant="ghost" size="sm" onClick={() => deleteForm(selected)}><Trash2 className="mr-1 h-4 w-4" /> Excluir</Button>
                 </div>
               </div>
+              <p className="mt-3 text-xs text-muted-foreground">{selected.mode === "permanent" ? "Link permanente: aceita várias respostas." : "Cada link aceita uma resposta; gere um novo para cada compartilhamento."}</p>
+              {schedules.length > 0 && <div className="mt-5 rounded-lg border p-4">
+                <h3 className="text-sm font-medium">PDFs programados</h3>
+                <div className="mt-2 space-y-2">{schedules.map((job) => <div key={job.id} className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span>{job.remoteJid.split("@")[0]} · {new Date(job.runAt).toLocaleString("pt-BR")} · {job.status === "queued" ? "Aguardando" : job.status === "sent" ? "Envio solicitado" : job.status === "failed" ? "Falhou" : job.status === "uncertain" ? "Resultado incerto" : job.status === "cancelled" ? "Cancelado" : "Enviando"}</span>
+                  {job.status === "queued" && <Button size="sm" variant="ghost" onClick={async () => { await api.delete(`/forms/${instance?.name}/${selected.id}/schedules/${job.id}`); await refreshSchedules(); }}>Cancelar</Button>}
+                </div>)}</div>
+              </div>}
               <div className="mt-5 border-t pt-5">
                 <h3 className="font-medium">Respostas por contato</h3>
                 {loadingSubmissions && <p className="mt-3 text-sm text-muted-foreground">Carregando respostas...</p>}
@@ -257,7 +358,8 @@ export default function ChatForms() {
                         <strong>{submission.contactName}</strong>
                         <time className="text-xs text-muted-foreground">{new Date(submission.createdAt).toLocaleString("pt-BR")}</time>
                       </div>
-                      <p className="text-xs text-muted-foreground">{submission.remoteJid.split("@")[0]}</p>
+                      <p className="text-xs text-muted-foreground">{submission.remoteJid === "manual" ? "Resposta pelo link" : submission.remoteJid.split("@")[0]}</p>
+                      {submission.payment && <p className="mt-1 text-xs font-medium">Pix: {submission.payment.status === "paid" ? "Pago" : "Pendente"} · R$ {submission.payment.charge.amount?.replace(".", ",")}</p>}
                       <dl className="mt-3 grid gap-2 sm:grid-cols-2">
                         {submission.fields.map((field) => (
                           <div key={field.id} className="min-w-0">
@@ -326,8 +428,18 @@ export default function ChatForms() {
             <DialogDescription>{editingFormId ? "Atualize as informações e os campos do formulário." : "Defina as perguntas que o contato deverá responder."}</DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
-            <Input aria-label="Título do formulário" placeholder="Título do formulário" maxLength={120} value={title} onChange={(event) => setTitle(event.target.value)} />
-            <Textarea aria-label="Descrição do formulário" placeholder="Descrição (opcional)" maxLength={1000} value={description} onChange={(event) => setDescription(event.target.value)} />
+            <label className="block space-y-1 text-sm font-medium">Título do formulário
+              <Input placeholder="Ex.: Intenção de Missa" maxLength={120} value={title} onChange={(event) => setTitle(event.target.value)} />
+            </label>
+            <label className="block space-y-1 text-sm font-medium">Descrição (opcional)
+              <Textarea maxLength={1000} value={description} onChange={(event) => setDescription(event.target.value)} />
+            </label>
+            <fieldset className="space-y-2 rounded-xl border p-4">
+              <legend className="px-1 text-sm font-medium">Como o formulário será usado?</legend>
+              <label className="flex items-start gap-2 text-sm"><input type="radio" name="formMode" checked={mode === "single"} onChange={() => setMode("single")} /> <span><strong>Único por envio</strong><br /><span className="text-muted-foreground">Cada link aceita uma resposta. Gere um link novo para cada conversa ou compartilhamento.</span></span></label>
+              <label className="flex items-start gap-2 text-sm"><input type="radio" name="formMode" checked={mode === "permanent"} onChange={() => setMode("permanent")} /> <span><strong>Permanente</strong><br /><span className="text-muted-foreground">O mesmo link pode receber várias respostas.</span></span></label>
+            </fieldset>
+            <p className="text-xs text-muted-foreground">Para separar o PDF em seções como no exemplo, use uma pergunta “Escolha única” para a categoria. A primeira lista de escolha organiza as respostas no PDF.</p>
             {fields.map((field, index) => (
               <div key={field.id} className="space-y-3 rounded-xl border p-4">
                 <div className="flex items-center justify-between">
@@ -375,14 +487,64 @@ export default function ChatForms() {
                 )}
               </div>
             ))}
+            <fieldset className="space-y-3 rounded-xl border p-4">
+              <legend className="px-1 text-sm font-medium">Colaboração via Pix</legend>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={contributionEnabled} onChange={(event) => setContributionEnabled(event.target.checked)} /> Oferecer colaboração ao responder</label>
+              {contributionEnabled && <>
+                <p className="text-xs text-muted-foreground">Usa o provedor e a conta selecionados em Cobranças da instância. O visitante paga na página Pix após enviar as respostas.</p>
+                <label className="block space-y-1 text-sm">Valores sugeridos em R$ (um por linha)
+                  <Textarea placeholder={"10,00\n25,00\n50,00"} value={contributionAmounts} onChange={(event) => setContributionAmounts(event.target.value)} />
+                </label>
+                <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={contributionCustom} onChange={(event) => setContributionCustom(event.target.checked)} /> Permitir outro valor</label>
+              </>}
+            </fieldset>
             <div className="flex flex-wrap gap-2">
               <Button type="button" variant="outline" disabled={fields.length >= 20} onClick={() => setFields((current) => [...current, newField()])}>
                 <Plus className="mr-2 h-4 w-4" /> Adicionar campo
+              </Button>
+              <Button type="button" variant="outline" disabled={fields.length >= 20 || fields.some((field) => field.type === "select")} onClick={() => setFields((current) => [{ id: crypto.randomUUID(), label: "Categoria", type: "select", required: true, options: ["Categoria 1", "Categoria 2"] }, ...current.filter((field) => field.label.trim())])}>
+                Adicionar categorias
               </Button>
               <Button type="button" disabled={saving} onClick={save}>
                 {saving ? "Salvando..." : editingFormId ? "Salvar alterações" : "Salvar formulário"}
               </Button>
             </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={headerOpen} onOpenChange={setHeaderOpen}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
+          <DialogHeader><DialogTitle>Configurar Cabeçalho</DialogTitle><DialogDescription>Identificação central e dois logotipos para o PDF de respostas.</DialogDescription></DialogHeader>
+          <div className="space-y-3">
+            {([ ["organization", "Organização"], ["subtitle", "Subtítulo"], ["detail", "Identificação"], ["contact", "Contato"] ] as const).map(([key, label]) => <label key={key} className="block space-y-1 text-sm">{label}<Input value={header[key]} maxLength={180} onChange={(event) => setHeader((current) => ({ ...current, [key]: event.target.value }))} /></label>)}
+            <div className="grid gap-4 sm:grid-cols-2">{([ ["leftLogo", "Logo esquerda"], ["rightLogo", "Logo direita"] ] as const).map(([key, label]) => <div key={key} className="space-y-2 rounded-lg border p-3 text-sm">
+              <label>{label}<Input type="file" accept="image/png,image/jpeg" onChange={(event) => uploadLogo(key, event.target.files?.[0])} /></label>
+              {header[key] && <><img src={header[key]} alt={label} className="h-20 w-full object-contain" /><Button size="sm" variant="ghost" onClick={() => setHeader((current) => ({ ...current, [key]: undefined }))}>Remover</Button></>}
+            </div>)}</div>
+            <Button onClick={saveHeader}>Salvar cabeçalho</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!sharingUrl} onOpenChange={(open) => { if (!open) setSharingUrl(""); }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader><DialogTitle>Link do formulário</DialogTitle><DialogDescription>Compartilhe o link ou baixe o QR Code deste formulário.</DialogDescription></DialogHeader>
+          <div className="space-y-4">
+            <Input aria-label="Link do formulário" readOnly value={sharingUrl} onFocus={(event) => event.target.select()} />
+            <div id="form-link-qr" className="flex justify-center rounded-xl bg-white p-5">{sharingUrl && <QRCode value={sharingUrl} size={220} />}</div>
+            <div className="flex flex-wrap gap-2"><Button onClick={async () => { try { await navigator.clipboard.writeText(sharingUrl); toast.success("Link copiado"); } catch { toast.error("Selecione e copie o link acima"); } }}><Copy className="mr-2 h-4 w-4" /> Copiar link</Button><Button variant="outline" onClick={downloadQr}><Download className="mr-2 h-4 w-4" /> Baixar QR Code</Button></div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={scheduleOpen} onOpenChange={setScheduleOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader><DialogTitle>Programar envio do PDF</DialogTitle><DialogDescription>O PDF será gerado na data escolhida com as respostas disponíveis naquele momento.</DialogDescription></DialogHeader>
+          <div className="space-y-3">
+            <label className="block space-y-1 text-sm">WhatsApp do contato com DDI<Input type="tel" placeholder="5591999999999" value={scheduleNumber} onChange={(event) => setScheduleNumber(event.target.value)} /></label>
+            <label className="block space-y-1 text-sm">Data e horário<Input type="datetime-local" value={scheduleAt} onChange={(event) => setScheduleAt(event.target.value)} /></label>
+            <Button onClick={schedulePdf}>Programar envio</Button>
           </div>
         </DialogContent>
       </Dialog>
