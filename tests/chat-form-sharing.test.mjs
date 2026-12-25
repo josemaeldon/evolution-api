@@ -84,6 +84,9 @@ test('Pix contribution uses the account chosen for the form and displays the pro
   assert.match(manager, /Selecione a conta Pix deste formulário/);
   assert.match(manager, /accountId: account\.id/);
   assert.match(publicPage, /contributionChoice === "yes"/);
+  assert.match(publicPage, /setContributionChoice\(data\.contribution\?\.enabled \? "yes" : ""\)/);
+  assert.match(publicPage, /checked=\{contributionChoice === "no"\}/);
+  assert.match(publicPage, /required value=\{contributionAmount\}/);
   assert.match(publicPage, /<QRCode value=\{paymentCode\}/);
   assert.match(publicPage, /navigator\.clipboard\.writeText\(paymentCode\)/);
   assert.match(sicoob, /accountId \? \{ id: accountId \} : \{ selected: true \}/);

@@ -50,7 +50,10 @@ export default function PublicChatForm() {
     axios
       .get<PublicForm>(`/forms/public/${encodeURIComponent(inviteId)}`)
       .then(({ data }) => {
-        if (active) setForm(data);
+        if (active) {
+          setForm(data);
+          setContributionChoice(data.contribution?.enabled ? "yes" : "");
+        }
       })
       .catch(() => {
         if (active) setError("Este formulário não está disponível.");
