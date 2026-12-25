@@ -126,10 +126,34 @@ export function createChatFormPdf(
     let activeSection: string | undefined;
     drawPageHeader();
     doc.on('pageAdded', () => drawPageHeader(activeSection));
-    const fillSectionSpace = () => {
-      const positions = chatFormPdfWritingLinePositions(doc.y);
-      for (const position of positions) drawRule(position);
-      if (positions.length) doc.y = positions[positions.length - 1] + 24;
+    const fillManualWritingLines = (sectionGroups: string[]) => {
+      doc.font('Helvetica-BoldOblique').fontSize(9);
+      const headingHeight =
+        doc.heightOfString('Linhas para complemento manual', { width: 507 }) + doc.currentLineHeight() * 0.35;
+      const labelsHeight = sectionGroups.reduce((height, group) => {
+        doc.font('Helvetica-Bold').fontSize(8);
+        return height + doc.heightOfString(group, { width: 507 }) + doc.currentLineHeight() * 0.2;
+      }, 0);
+      const lineCount = chatFormPdfWritingLinePositions(doc.y + headingHeight + labelsHeight).length;
+      if (lineCount < sectionGroups.length) return;
+      doc
+        .font('Helvetica-BoldOblique')
+        .fontSize(9)
+        .fillColor('#475569')
+        .text('Linhas para complemento manual', 44, doc.y, { width: 507 });
+      doc.moveDown(0.35);
+      const baseLines = Math.floor(lineCount / sectionGroups.length);
+      let extraLines = lineCount % sectionGroups.length;
+      for (const group of sectionGroups) {
+        doc.font('Helvetica-Bold').fontSize(8).fillColor('#475569').text(group, 44, doc.y, { width: 507 });
+        doc.moveDown(0.2);
+        const groupLines = baseLines + (extraLines > 0 ? 1 : 0);
+        if (extraLines > 0) extraLines--;
+        for (let index = 0; index < groupLines; index++) {
+          drawRule(doc.y);
+          doc.y += 24;
+        }
+      }
     };
     for (const group of groups) {
       activeSection = group;
@@ -152,7 +176,6 @@ export function createChatFormPdf(
           .text('Nenhuma resposta nesta categoria.', 44, doc.y, { width: 507 });
       for (const invite of items) {
         if (doc.y > 710) {
-          fillSectionSpace();
           doc.addPage();
         }
         const answers = invite.submission?.answers as Record<string, unknown>;
@@ -176,8 +199,8 @@ export function createChatFormPdf(
         doc.moveDown(0.5);
       }
       doc.moveDown(1.2);
-      fillSectionSpace();
     }
+    fillManualWritingLines(groups);
     const count = doc.bufferedPageRange().count;
     for (let index = 0; index < count; index++) {
       doc.switchToPage(index);

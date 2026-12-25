@@ -192,7 +192,8 @@ test('section choice, filtered PDFs and multi-contact recurring schedules are wi
   assert.match(worker, /nextChatFormRunAt\(/);
   assert.match(renderer, /const selectedFields = fields\.filter/);
   assert.match(renderer, /doc\.on\('pageAdded', \(\) => drawPageHeader\(activeSection\)\)/);
-  assert.match(renderer, /chatFormPdfWritingLinePositions\(doc\.y\)/);
+  assert.match(renderer, /fillManualWritingLines\(groups\)/);
+  assert.doesNotMatch(renderer, /fillManualWritingLines\(\[group\]\)/);
   assert.doesNotMatch(renderer, /`\$\{field\.label\}:/);
 });
 
