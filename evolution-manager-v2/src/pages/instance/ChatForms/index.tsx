@@ -33,12 +33,13 @@ type PdfFilters = { section?: string; answers: Record<string, string | boolean> 
 type PdfOptions = { fieldIds: string[]; filters: PdfFilters };
 const emptyHeader: HeaderConfig = { organization: "", subtitle: "", detail: "", contact: "" };
 
-function FormFilters({ form, section, answers, onSectionChange, onAnswerChange }: {
+function FormFilters({ form, section, answers, onSectionChange, onAnswerChange, lockedAnswerIds = [] }: {
   form: ChatForm;
   section: string;
   answers: Record<string, string>;
   onSectionChange: (value: string) => void;
   onAnswerChange: (id: string, value: string) => void;
+  lockedAnswerIds?: string[];
 }) {
   return <div className="space-y-3 rounded-xl border bg-muted/20 p-4">
     <p className="text-sm font-medium">Filtrar respostas</p>
@@ -49,10 +50,10 @@ function FormFilters({ form, section, answers, onSectionChange, onAnswerChange }
         </select>
       </label>}
       {form.fields.map((field) => <label key={field.id} className="space-y-1 text-xs">{field.label}
-        {field.type === "select" || field.type === "checkbox" ? <select className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={answers[field.id] || ""} onChange={(event) => onAnswerChange(field.id, event.target.value)}>
+        {field.type === "select" || field.type === "checkbox" ? <select disabled={lockedAnswerIds.includes(field.id)} className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={answers[field.id] || ""} onChange={(event) => onAnswerChange(field.id, event.target.value)}>
           <option value="">Qualquer valor</option>
           {field.type === "checkbox" ? <><option value="true">Sim</option><option value="false">Não</option></> : field.options?.map((option) => <option key={option} value={option}>{option}</option>)}
-        </select> : <Input placeholder="Valor exato" value={answers[field.id] || ""} onChange={(event) => onAnswerChange(field.id, event.target.value)} />}
+        </select> : <Input disabled={lockedAnswerIds.includes(field.id)} placeholder="Valor exato" value={answers[field.id] || ""} onChange={(event) => onAnswerChange(field.id, event.target.value)} />}
       </label>)}
     </div>
   </div>;
@@ -118,6 +119,22 @@ export default function ChatForms() {
     answers: Object.fromEntries(Object.entries(filterAnswers).filter(([, value]) => value !== "").map(([id, value]) => [id, selected?.fields.find((field) => field.id === id)?.type === "checkbox" ? value === "true" : value])),
   };
   const pdfOptions: PdfOptions = { fieldIds: pdfFieldIds === null ? selected?.fields.map((field) => field.id) || [] : pdfFieldIds, filters };
+  const scheduledDateFields = selected?.fields.filter((field) => field.label.trim().toLocaleLowerCase("pt-BR") === "data") || [];
+  const scheduleDateValue = scheduleAt.split("T", 1)[0].split("-").reverse().join("/");
+  const scheduleFilterAnswers = {
+    ...filterAnswers,
+    ...(scheduleRecurrence === "daily" && scheduleDateValue ? Object.fromEntries(scheduledDateFields.map((field) => [field.id, scheduleDateValue])) : {}),
+  };
+  const scheduledPdfOptions: PdfOptions = {
+    ...pdfOptions,
+    filters: {
+      ...filters,
+      answers: {
+        ...filters.answers,
+        ...(scheduleRecurrence === "daily" && scheduleDateValue ? Object.fromEntries(scheduledDateFields.map((field) => [field.id, scheduleDateValue])) : {}),
+      },
+    },
+  };
   const listOptions = JSON.stringify({ fieldIds: selected?.fields.map((field) => field.id) || [], filters });
   const visibleForms = forms.filter((form) => `${form.title} ${form.description || ""}`.toLocaleLowerCase("pt-BR").includes(search.toLocaleLowerCase("pt-BR")));
 
@@ -242,7 +259,7 @@ export default function ChatForms() {
     }
     try {
       if (!pdfOptions.fieldIds.length) { toast.error("Selecione pelo menos um campo para o PDF"); return; }
-      await api.post(`/forms/${instance.name}/${selected.id}/schedules`, { remoteJids: normalizedNumbers.map((value) => `${value}@s.whatsapp.net`), runAt: new Date(scheduleAt).toISOString(), recurrence: scheduleRecurrence, options: pdfOptions });
+      await api.post(`/forms/${instance.name}/${selected.id}/schedules`, { remoteJids: normalizedNumbers.map((value) => `${value}@s.whatsapp.net`), runAt: new Date(scheduleAt).toISOString(), recurrence: scheduleRecurrence, options: scheduledPdfOptions });
       await refreshSchedules();
       setScheduleOpen(false);
       setScheduleNumber("");
@@ -665,7 +682,7 @@ export default function ChatForms() {
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader><DialogTitle>Programar envio do PDF</DialogTitle><DialogDescription>O PDF será gerado na data escolhida com as respostas disponíveis naquele momento.</DialogDescription></DialogHeader>
           <div className="space-y-3">
-            {selected && <><FormFilters form={selected} section={filterSection} answers={filterAnswers} onSectionChange={(value) => { setFilterSection(value); setPage(0); }} onAnswerChange={(id, value) => { setFilterAnswers((current) => ({ ...current, [id]: value })); setPage(0); }} /><PdfFieldPicker form={selected} selectedIds={pdfOptions.fieldIds} onChange={setPdfFieldIds} /></>}
+            {selected && <><FormFilters form={selected} section={filterSection} answers={scheduleFilterAnswers} lockedAnswerIds={scheduleRecurrence === "daily" ? scheduledDateFields.map((field) => field.id) : []} onSectionChange={(value) => { setFilterSection(value); setPage(0); }} onAnswerChange={(id, value) => { setFilterAnswers((current) => ({ ...current, [id]: value })); setPage(0); }} /><PdfFieldPicker form={selected} selectedIds={pdfOptions.fieldIds} onChange={setPdfFieldIds} /></>}
             <label className="block space-y-1 text-sm">WhatsApp dos contatos com DDI<Textarea placeholder={"5591999999999\n5591888888888"} value={scheduleNumber} onChange={(event) => setScheduleNumber(event.target.value)} /><span className="text-xs text-muted-foreground">Informe um único contato ou vários, um por linha (até 20).</span></label>
             <label className="block space-y-1 text-sm">Data e horário<Input type="datetime-local" value={scheduleAt} onChange={(event) => setScheduleAt(event.target.value)} /></label>
             <label className="block space-y-1 text-sm">Repetição
@@ -673,6 +690,7 @@ export default function ChatForms() {
                 <option value="once">Enviar uma vez</option><option value="daily">Todos os dias</option><option value="weekly">Toda semana</option><option value="monthly">Todo mês</option>
               </select>
             </label>
+            {scheduleRecurrence === "daily" && scheduledDateFields.length > 0 && <p className="text-xs text-muted-foreground">O filtro Data acompanha cada execução e mostra apenas respostas com a data do envio.</p>}
             {scheduleRecurrence !== "once" && <p className="text-xs text-muted-foreground">A repetição usa o mesmo horário UTC da primeira data e ignora horários perdidos. Cancelar interrompe os próximos envios.</p>}
             <Button onClick={schedulePdf}>Programar envio</Button>
           </div>

@@ -1,5 +1,40 @@
 export type ChatFormRecurrence = 'once' | 'daily' | 'weekly' | 'monthly';
 
+export function chatFormDateFilterForRun(
+  fields: { id: string; label: string; type: string }[],
+  runAt: Date,
+  timeZone = 'America/Belem',
+): Record<string, string> {
+  const dateFields = fields.filter((field) => field.label.trim().toLocaleLowerCase('pt-BR') === 'data');
+  if (!dateFields.length) return {};
+  const parts = new Intl.DateTimeFormat('pt-BR', {
+    timeZone,
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).formatToParts(runAt);
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  const value = `${values.day}/${values.month}/${values.year}`;
+  return Object.fromEntries(dateFields.map(({ id }) => [id, value]));
+}
+
+export function chatFormPdfOptionsForRun(
+  fields: { id: string; label: string; type: string }[],
+  options: { fieldIds: string[]; filters: { section?: string; answers: Record<string, string | boolean> } },
+  recurrence: ChatFormRecurrence,
+  runAt: Date,
+  timeZone = 'America/Belem',
+) {
+  if (recurrence !== 'daily') return options;
+  return {
+    ...options,
+    filters: {
+      ...options.filters,
+      answers: { ...options.filters.answers, ...chatFormDateFilterForRun(fields, runAt, timeZone) },
+    },
+  };
+}
+
 export function nextChatFormRunAt(
   previous: Date,
   recurrence: ChatFormRecurrence,

@@ -148,7 +148,7 @@ test('sections and PDF selections reject invalid values and build scoped filters
 
 test('recurring PDF dates skip missed runs and retain the monthly day', async () => {
   const source = read('src/api/services/chat-form-schedule.logic.ts');
-  const { nextChatFormRunAt } = await import(`data:text/javascript,${encodeURIComponent(stripTypeScriptTypes(source))}`);
+  const { chatFormPdfOptionsForRun, nextChatFormRunAt } = await import(`data:text/javascript,${encodeURIComponent(stripTypeScriptTypes(source))}`);
   const first = new Date('2026-01-31T12:00:00Z');
   assert.equal(nextChatFormRunAt(first, 'once', new Date('2026-02-01T00:00:00Z')), null);
   assert.equal(nextChatFormRunAt(first, 'daily', new Date('2026-02-03T13:00:00Z')).toISOString(), '2026-02-04T12:00:00.000Z');
@@ -156,6 +156,13 @@ test('recurring PDF dates skip missed runs and retain the monthly day', async ()
   const february = nextChatFormRunAt(first, 'monthly', new Date('2026-02-01T00:00:00Z'), 31);
   assert.equal(february.toISOString(), '2026-02-28T12:00:00.000Z');
   assert.equal(nextChatFormRunAt(february, 'monthly', new Date('2026-02-28T13:00:00Z'), 31).toISOString(), '2026-03-31T12:00:00.000Z');
+  const fields = [{ id: 'eventDate', label: 'Data', type: 'date' }, { id: 'birthDate', label: 'Nascimento', type: 'date' }];
+  const options = { fieldIds: ['eventDate', 'birthDate'], filters: { answers: { birthDate: '01/01/2000' } } };
+  assert.deepEqual(chatFormPdfOptionsForRun(fields, options, 'daily', new Date('2026-12-26T02:00:00Z')), {
+    fieldIds: ['eventDate', 'birthDate'],
+    filters: { answers: { birthDate: '01/01/2000', eventDate: '25/12/2026' } },
+  });
+  assert.deepEqual(chatFormPdfOptionsForRun(fields, options, 'weekly', new Date('2026-12-26T02:00:00Z')), options);
 });
 
 test('section choice, filtered PDFs and multi-contact recurring schedules are wired end to end', () => {
@@ -164,6 +171,7 @@ test('section choice, filtered PDFs and multi-contact recurring schedules are wi
   const manager = read('evolution-manager-v2/src/pages/instance/ChatForms/index.tsx');
   const publicPage = read('evolution-manager-v2/src/pages/PublicChatForm.tsx');
   const renderer = read('src/api/services/chat-form-pdf.logic.ts');
+  const schedule = read('src/api/services/chat-form-schedule.logic.ts');
   const guard = read('src/api/services/desk.service.ts');
   for (const provider of ['postgresql', 'psql_bouncer']) {
     const schema = read(`prisma/${provider}-schema.prisma`);
@@ -189,6 +197,10 @@ test('section choice, filtered PDFs and multi-contact recurring schedules are wi
   assert.match(manager, /<FormFilters form=\{selected\}/);
   assert.match(manager, /<PdfFieldPicker form=\{selected\}/);
   assert.match(manager, /recurrence: scheduleRecurrence/);
+  assert.match(manager, /options: scheduledPdfOptions/);
+  assert.match(manager, /scheduleDateValue/);
+  assert.match(schedule, /chatFormDateFilterForRun/);
+  assert.match(worker, /chatFormPdfOptionsForRun\(/);
   assert.match(worker, /nextChatFormRunAt\(/);
   assert.match(renderer, /const selectedFields = fields\.filter/);
   assert.match(renderer, /doc\.on\('pageAdded', \(\) => drawPageHeader\(activeSection\)\)/);

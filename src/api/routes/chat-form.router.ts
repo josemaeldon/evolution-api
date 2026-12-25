@@ -8,6 +8,7 @@ import {
   parseChatFormPdfOptions,
   parseChatFormSections,
 } from '@api/services/chat-form-pdf-options.logic';
+import { chatFormPdfOptionsForRun } from '@api/services/chat-form-schedule.logic';
 import { enforceDeskAssignment } from '@api/services/desk.service';
 import { createExternalCharge } from '@api/services/external-pix.service';
 import { getManagerPrincipal } from '@api/services/manager-saas.service';
@@ -763,10 +764,28 @@ export class ChatFormRouter {
         return res.status(400).json(error('Informe contato, data e horário futuros válidos'));
       const options = parseChatFormPdfOptions(form.fields, form.sections, req.body?.options);
       if (!options) return res.status(400).json(error('Filtros do PDF inválidos'));
+      const setting = await prismaRepository.setting.findUnique({
+        where: { instanceId: instance.id },
+        select: { officeTimezone: true },
+      });
+      const scheduledOptions = chatFormPdfOptionsForRun(
+        form.fields as FormField[],
+        options,
+        recurrence,
+        runAt,
+        setting?.officeTimezone || 'America/Belem',
+      );
       const jobs = await prismaRepository.$transaction(
         remoteJids.map((remoteJid: string) =>
           prismaRepository.chatFormPdfSchedule.create({
-            data: { formId: form.id, remoteJid, runAt, options, recurrence, anchorDay: runAt.getUTCDate() },
+            data: {
+              formId: form.id,
+              remoteJid,
+              runAt,
+              options: scheduledOptions,
+              recurrence,
+              anchorDay: runAt.getUTCDate(),
+            },
           }),
         ),
       );

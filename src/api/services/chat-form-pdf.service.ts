@@ -6,7 +6,7 @@ import {
   chatFormSubmissionWhere,
   parseChatFormPdfOptions,
 } from './chat-form-pdf-options.logic';
-import { type ChatFormRecurrence, nextChatFormRunAt } from './chat-form-schedule.logic';
+import { chatFormPdfOptionsForRun, type ChatFormRecurrence, nextChatFormRunAt } from './chat-form-schedule.logic';
 
 export async function renderChatFormPdf(form: PdfForm, options?: ChatFormPdfOptions): Promise<Buffer> {
   const resolved = options || parseChatFormPdfOptions(form.fields, form.sections, undefined)!;
@@ -32,7 +32,9 @@ export async function processChatFormPdfSchedules(): Promise<void> {
     });
     const jobs = await prismaRepository.chatFormPdfSchedule.findMany({
       where: { status: 'queued', runAt: { lte: new Date() } },
-      include: { form: { include: { Instance: { select: { name: true } } } } },
+      include: {
+        form: { include: { Instance: { select: { name: true, Setting: { select: { officeTimezone: true } } } } } },
+      },
       orderBy: { runAt: 'asc' },
       take: 20,
     });
@@ -44,8 +46,15 @@ export async function processChatFormPdfSchedules(): Promise<void> {
       });
       if (!claim.count) continue;
       try {
-        const options = parseChatFormPdfOptions(job.form.fields, job.form.sections, job.options);
-        if (!options) throw new Error('Os campos ou filtros do PDF programado não estão mais disponíveis');
+        const parsedOptions = parseChatFormPdfOptions(job.form.fields, job.form.sections, job.options);
+        if (!parsedOptions) throw new Error('Os campos ou filtros do PDF programado não estão mais disponíveis');
+        const options = chatFormPdfOptionsForRun(
+          job.form.fields as { id: string; label: string; type: string }[],
+          parsedOptions,
+          job.recurrence as ChatFormRecurrence,
+          job.runAt,
+          job.form.Instance.Setting?.officeTimezone || 'America/Belem',
+        );
         const pdf = await renderChatFormPdf(job.form, options);
         await sendMessageController.sendMedia(
           { instanceName: job.form.Instance.name },
