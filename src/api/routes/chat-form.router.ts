@@ -599,10 +599,10 @@ export class ChatFormRouter {
         where: { formId: form.id, submission: { is: chatFormSubmissionWhere(options) } },
         include: { submission: true },
         orderBy: { createdAt: 'desc' },
-        skip: page * 50,
-        take: 51,
+        skip: page * 20,
+        take: 21,
       });
-      const pageInvites = invites.slice(0, 50);
+      const pageInvites = invites.slice(0, 20);
       const contacts = await prismaRepository.contact.findMany({
         where: { instanceId: instance.id, remoteJid: { in: pageInvites.map((invite) => invite.remoteJid) } },
         select: { remoteJid: true, pushName: true },
@@ -629,7 +629,7 @@ export class ChatFormRouter {
           payment: invite.submission!.paymentId ? paymentById.get(invite.submission!.paymentId) || null : null,
           createdAt: invite.submission!.createdAt,
         })),
-        hasMore: invites.length > 50,
+        hasMore: invites.length > 20,
       });
     });
 

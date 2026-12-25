@@ -177,6 +177,9 @@ test('section choice, filtered PDFs and multi-contact recurring schedules are wi
   assert.match(publicPage, /section, submissionKey/);
   assert.match(route, /'Selecione uma seção válida'/);
   assert.match(route, /chatFormSubmissionWhere\(options\)/);
+  assert.match(route, /skip: page \* 20,[\s\S]*take: 21/);
+  assert.match(route, /const pageInvites = invites\.slice\(0, 20\)/);
+  assert.match(route, /hasMore: invites\.length > 20/);
   assert.match(route, /remoteJids\.map/);
   assert.match(guard, /rawJids = Array\.isArray\(req\.body\?\.remoteJids\)/);
   assert.match(route, /!remoteJids\.length/);
@@ -188,13 +191,17 @@ test('section choice, filtered PDFs and multi-contact recurring schedules are wi
   assert.match(manager, /recurrence: scheduleRecurrence/);
   assert.match(worker, /nextChatFormRunAt\(/);
   assert.match(renderer, /const selectedFields = fields\.filter/);
+  assert.match(renderer, /doc\.on\('pageAdded', \(\) => drawPageHeader\(activeSection\)\)/);
+  assert.match(renderer, /chatFormPdfWritingLinePositions\(doc\.y\)/);
   assert.doesNotMatch(renderer, /`\$\{field\.label\}:/);
 });
 
 test('PDF renderer produces a document with category sections and two logos', async () => {
   const source = read('src/api/services/chat-form-pdf.logic.ts');
   const javascript = stripTypeScriptTypes(source).replace("from 'pdfkit'", `from '${import.meta.resolve('pdfkit')}'`);
-  const { createChatFormPdf } = await import(`data:text/javascript,${encodeURIComponent(javascript)}`);
+  const { createChatFormPdf, chatFormPdfWritingLinePositions } = await import(`data:text/javascript,${encodeURIComponent(javascript)}`);
+  assert.deepEqual(chatFormPdfWritingLinePositions(100, 180, 24), [100, 124, 148]);
+  assert.deepEqual(chatFormPdfWritingLinePositions(732, 750, 24), []);
   const logo = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/Z9kAAAAASUVORK5CYII=';
   const pdf = await createChatFormPdf(
     { id: 'fixture', instanceId: 'instance', title: 'Formulário de teste', description: null, fields: [
