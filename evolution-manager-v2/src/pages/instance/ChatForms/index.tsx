@@ -12,6 +12,7 @@ import { DatePicker } from "@/components/ui/date-picker";
 import { Textarea } from "@/components/ui/textarea";
 import { useInstance } from "@/contexts/InstanceContext";
 import { api } from "@/lib/queries/api";
+import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from "@/lib/upload-limits";
 import { ChatForm, FormField, FormFieldType, FormSubmission } from "@/types/chat-form";
 
 const fieldTypes: { value: FormFieldType; label: string }[] = [
@@ -32,6 +33,8 @@ type PaymentAccount = { id: string; accountName: string; provider: string; selec
 type PdfFilters = { section?: string; answers: Record<string, string | boolean> };
 type PdfOptions = { fieldIds: string[]; filters: PdfFilters };
 const emptyHeader: HeaderConfig = { organization: "", subtitle: "", detail: "", contact: "" };
+const dateFilterToInput = (value: string) => { const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value); return match ? `${match[3]}-${match[2]}-${match[1]}` : value; };
+const dateFilterFromInput = (value: string) => { const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value); return match ? `${match[3]}/${match[2]}/${match[1]}` : ""; };
 
 function FormFilters({ form, section, answers, onSectionChange, onAnswerChange, lockedAnswerIds = [] }: {
   form: ChatForm;
@@ -50,7 +53,7 @@ function FormFilters({ form, section, answers, onSectionChange, onAnswerChange, 
         </select>
       </label>}
       {form.fields.map((field) => <label key={field.id} className="space-y-1 text-xs">{field.label}
-        {field.type === "select" || field.type === "checkbox" ? <select disabled={lockedAnswerIds.includes(field.id)} className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={answers[field.id] || ""} onChange={(event) => onAnswerChange(field.id, event.target.value)}>
+        {field.type === "date" ? <Input type="date" disabled={lockedAnswerIds.includes(field.id)} value={dateFilterToInput(answers[field.id] || "")} onChange={(event) => onAnswerChange(field.id, dateFilterFromInput(event.target.value))} /> : field.type === "select" || field.type === "checkbox" ? <select disabled={lockedAnswerIds.includes(field.id)} className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={answers[field.id] || ""} onChange={(event) => onAnswerChange(field.id, event.target.value)}>
           <option value="">Qualquer valor</option>
           {field.type === "checkbox" ? <><option value="true">Sim</option><option value="false">Não</option></> : field.options?.map((option) => <option key={option} value={option}>{option}</option>)}
         </select> : <Input disabled={lockedAnswerIds.includes(field.id)} placeholder="Valor exato" value={answers[field.id] || ""} onChange={(event) => onAnswerChange(field.id, event.target.value)} />}
@@ -74,6 +77,7 @@ export default function ChatForms() {
   const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const [selectedId, setSelectedId] = useState<string | null>(() => searchParams.get("formId"));
+  const [detailTab, setDetailTab] = useState<"responses" | "schedules">("responses");
   const [creating, setCreating] = useState(false);
   const [editingFormId, setEditingFormId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -181,8 +185,8 @@ export default function ChatForms() {
 
   const uploadLogo = (side: "leftLogo" | "rightLogo", file?: File) => {
     if (!file) return;
-    if (!["image/png", "image/jpeg"].includes(file.type) || file.size > 250000) {
-      toast.error("Use PNG ou JPEG de até 250 KB");
+    if (!["image/png", "image/jpeg"].includes(file.type) || file.size > MAX_UPLOAD_BYTES) {
+      toast.error(`Use PNG ou JPEG de até ${MAX_UPLOAD_LABEL}`);
       return;
     }
     const reader = new FileReader();
@@ -416,6 +420,7 @@ export default function ChatForms() {
               type="button"
               onClick={() => {
                 setSelectedId(form.id);
+                setDetailTab("responses");
                 setSearchParams({ formId: form.id }, { replace: true });
                 setPage(0);
                 setFilterSection("");
@@ -456,13 +461,26 @@ export default function ChatForms() {
                 </div>
               </div>
               <p className="mt-3 text-xs text-muted-foreground">{selected.mode === "permanent" ? "Link permanente: aceita várias respostas." : "Cada link aceita uma resposta; gere um novo para cada compartilhamento."}</p>
-              {schedules.length > 0 && <div className="mt-5 rounded-lg border p-4">
-                <h3 className="text-sm font-medium">PDFs programados</h3>
-                <div className="mt-2 space-y-2">{schedules.map((job) => <div key={job.id} className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="mt-5 flex gap-2 border-b" role="tablist" aria-label="Conteúdo do formulário">
+                <Button type="button" role="tab" aria-selected={detailTab === "responses"} variant={detailTab === "responses" ? "default" : "ghost"} size="sm" onClick={() => setDetailTab("responses")}>Respostas</Button>
+                <Button type="button" role="tab" aria-selected={detailTab === "schedules"} variant={detailTab === "schedules" ? "default" : "ghost"} size="sm" onClick={() => setDetailTab("schedules")}>PDFs programados ({schedules.length})</Button>
+              </div>
+              {detailTab === "schedules" && <div className="mt-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-medium">Programações e histórico</h3>
+                  {schedules.some((job) => ["sent", "failed", "uncertain", "cancelled"].includes(job.status)) && <Button type="button" size="sm" variant="outline" onClick={async () => {
+                    if (!window.confirm("Excluir o histórico dos PDFs programados? Agendamentos ativos serão mantidos.")) return;
+                    try { await api.delete(`/forms/${instance?.name}/${selected.id}/schedules/history`); await refreshSchedules(); toast.success("Histórico de PDFs excluído"); }
+                    catch (cause: any) { toast.error(cause?.response?.data?.error || "Não foi possível excluir o histórico"); }
+                  }}><Trash2 className="mr-1 h-4 w-4" /> Excluir histórico</Button>}
+                </div>
+                {!schedules.length && <p className="rounded-lg border p-4 text-sm text-muted-foreground">Nenhum PDF programado.</p>}
+                {schedules.map((job) => <div key={job.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-xs">
                   <span>{job.remoteJid.split("@")[0]} · {new Date(job.runAt).toLocaleString("pt-BR")} · {job.recurrence === "daily" ? "Diário" : job.recurrence === "weekly" ? "Semanal" : job.recurrence === "monthly" ? "Mensal" : "Único"} · {job.status === "queued" ? (job.sentAt ? "Próximo envio" : "Aguardando") : job.status === "sent" ? "Envio solicitado" : job.status === "failed" ? "Falhou" : job.status === "uncertain" ? "Resultado incerto" : job.status === "cancelled" ? "Cancelado" : "Enviando"}</span>
                   {job.status === "queued" && <Button size="sm" variant="ghost" onClick={async () => { await api.delete(`/forms/${instance?.name}/${selected.id}/schedules/${job.id}`); await refreshSchedules(); }}>Cancelar</Button>}
-                </div>)}</div>
+                </div>)}
               </div>}
+              {detailTab === "responses" && (
               <div className="mt-5 border-t pt-5">
                 <h3 className="font-medium">Respostas por contato</h3>
                 <div className="mt-3"><FormFilters form={selected} section={filterSection} answers={filterAnswers} onSectionChange={(value) => { setFilterSection(value); setPage(0); }} onAnswerChange={(id, value) => { setFilterAnswers((current) => ({ ...current, [id]: value })); setPage(0); }} /></div>
@@ -534,6 +552,7 @@ export default function ChatForms() {
                   </div>
                 )}
               </div>
+              )}
             </>
           )}
         </section>
@@ -648,7 +667,7 @@ export default function ChatForms() {
           <div className="space-y-3">
             {([ ["organization", "Organização"], ["subtitle", "Subtítulo"], ["detail", "Identificação"], ["contact", "Contato"] ] as const).map(([key, label]) => <label key={key} className="block space-y-1 text-sm">{label}<Input value={header[key]} maxLength={180} onChange={(event) => setHeader((current) => ({ ...current, [key]: event.target.value }))} /></label>)}
             <div className="grid gap-4 sm:grid-cols-2">{([ ["leftLogo", "Logo esquerda"], ["rightLogo", "Logo direita"] ] as const).map(([key, label]) => <div key={key} className="space-y-2 rounded-lg border p-3 text-sm">
-              <label>{label}<Input type="file" accept="image/png,image/jpeg" onChange={(event) => uploadLogo(key, event.target.files?.[0])} /></label>
+              <label>{label}<Input type="file" accept="image/png,image/jpeg" onChange={(event) => uploadLogo(key, event.target.files?.[0])} /></label><p className="text-xs text-muted-foreground">PNG ou JPEG, até {MAX_UPLOAD_LABEL}.</p>
               {header[key] && <><img src={header[key]} alt={label} className="h-20 w-full object-contain" /><Button size="sm" variant="ghost" onClick={() => setHeader((current) => ({ ...current, [key]: undefined }))}>Remover</Button></>}
             </div>)}</div>
             <Button onClick={saveHeader}>Salvar cabeçalho</Button>

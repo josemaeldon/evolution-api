@@ -140,6 +140,7 @@ model Instance {
 model ManagerCompany {
   id            String        @id @default(cuid())
   name          String        @db.VarChar(255)
+  logo          String?       @db.Text
   maxInstances  Int           @default(1)
   storageQuotaMb Int          @default(10240)
   storageBackend String?       @db.VarChar(20)

@@ -7,6 +7,7 @@ import { toast } from "react-toastify";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ManagerCompany, ManagerUser, saasApi, UnassignedInstance, useManagerAccount } from "@/lib/queries/saas";
+import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from "@/lib/upload-limits";
 
 const errorMessage = (error: unknown) => {
   if (typeof error === "object" && error && "response" in error) {
@@ -33,6 +34,8 @@ export default function Companies() {
   const [storageQuotaMb, setStorageQuotaMb] = useState(10240);
   const [storageBackend, setStorageBackend] = useState<"local" | "minio">("local");
   const [storageBucket, setStorageBucket] = useState("");
+  const [createLogo, setCreateLogo] = useState("");
+  const [editLogo, setEditLogo] = useState("");
   const [userName, setUserName] = useState("");
   const [userEmail, setUserEmail] = useState("");
   const [userPassword, setUserPassword] = useState("");
@@ -126,6 +129,7 @@ export default function Companies() {
     if (!selectedId && companies.length) setSelectedId(companies[0].id);
   }, [companies, selectedId]);
   const selected = companies.find((company) => company.id === selectedId);
+  useEffect(() => setEditLogo(selected?.logo || ""), [selected?.id, selected?.logo]);
   const { data: users = [] } = useQuery<ManagerUser[]>({
     queryKey: ["saas", "users", selectedId],
     queryFn: async () => (await saasApi.get(`/saas/companies/${selectedId}/users`)).data,
@@ -146,6 +150,19 @@ export default function Companies() {
   const refresh = async () => {
     await queryClient.invalidateQueries({ queryKey: ["saas"] });
     await queryClient.invalidateQueries({ queryKey: ["instance"] });
+  };
+  const readCompanyLogo = async (file?: File): Promise<string | null> => {
+    if (!file) return null;
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > MAX_UPLOAD_BYTES) {
+      toast.error(`Escolha uma imagem PNG, JPEG ou WebP de até ${MAX_UPLOAD_LABEL}.`);
+      return null;
+    }
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => { toast.error("Não foi possível ler a logo."); resolve(null); };
+      reader.readAsDataURL(file);
+    });
   };
   const run = async (action: () => Promise<unknown>, success: string) => {
     setBusy(true);
@@ -181,6 +198,7 @@ export default function Companies() {
                 storageQuotaMb,
                 storageBackend,
                 storageBucket: storageBackend === "minio" ? storageBucket.trim() : null,
+                logo: createLogo || null,
               });
               setSelectedId(response.data.id);
               setCompanyName("");
@@ -188,6 +206,7 @@ export default function Companies() {
               setStorageQuotaMb(10240);
               setStorageBackend("local");
               setStorageBucket("");
+              setCreateLogo("");
             }, "Empresa criada");
           }}>
           <Input aria-label="Nome da empresa" placeholder="Nome da empresa" required maxLength={255} value={companyName} onChange={(event) => setCompanyName(event.target.value)} />
@@ -198,6 +217,7 @@ export default function Companies() {
             <option value="minio">MinIO</option>
           </select>
           {storageBackend === "minio" && <Input aria-label="Bucket MinIO da empresa" placeholder="Bucket MinIO" pattern="[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]" required value={storageBucket} onChange={(event) => setStorageBucket(event.target.value)} />}
+          <label className="space-y-1 text-sm sm:col-span-full">Logo da empresa (até {MAX_UPLOAD_LABEL})<Input type="file" accept="image/png,image/jpeg,image/webp" onChange={async (event) => { const logo = await readCompanyLogo(event.target.files?.[0]); if (logo) setCreateLogo(logo); event.currentTarget.value = ""; }} />{createLogo && <img src={createLogo} alt="Prévia da logo da empresa" className="mt-2 h-14 max-w-48 object-contain" />}</label>
           <Button type="submit" disabled={busy}>
             Criar empresa
           </Button>
@@ -249,6 +269,7 @@ export default function Companies() {
                     Bucket MinIO
                     <Input defaultValue={selected.storageBucket || ""} key={`${selected.id}-bucket`} id="company-storage-bucket" className="w-48" placeholder="ex.: empresa-arquivos" pattern="[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]" />
                   </label>
+                  <label className="space-y-1 text-sm">Logo da empresa (até {MAX_UPLOAD_LABEL})<Input type="file" accept="image/png,image/jpeg,image/webp" onChange={async (event) => { const logo = await readCompanyLogo(event.target.files?.[0]); if (logo) setEditLogo(logo); event.currentTarget.value = ""; }} />{editLogo && <img src={editLogo} alt="Prévia da logo da empresa" className="mt-2 h-14 max-w-48 object-contain" />}{editLogo && <button type="button" className="text-xs text-destructive underline" onClick={() => setEditLogo("")}>Remover logo</button>}</label>
                   <Button
                     disabled={busy}
                     variant="outline"
@@ -263,6 +284,7 @@ export default function Companies() {
                             storageBucket: (document.getElementById("company-storage-backend") as HTMLSelectElement).value === "minio"
                               ? (document.getElementById("company-storage-bucket") as HTMLInputElement).value.trim()
                               : null,
+                            logo: editLogo || null,
                           }),
                         "Empresa atualizada",
                       )

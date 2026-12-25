@@ -12,12 +12,13 @@ export type ManagerAccount = {
   role: "superadmin" | "admin" | "user";
   signMessages?: boolean;
   voipAllowed?: boolean;
-  company?: { id: string; name: string };
+  company?: { id: string; name: string; logo?: string | null };
 };
 
 export type ManagerCompany = {
   id: string;
   name: string;
+  logo: string | null;
   maxInstances: number;
   instanceCount: number;
   storageQuotaMb: number;

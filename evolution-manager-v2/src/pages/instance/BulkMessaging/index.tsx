@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useInstance } from "@/contexts/InstanceContext";
 import { saasApi } from "@/lib/queries/saas";
+import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from "@/lib/upload-limits";
 
 type Label = { id: string; name: string; color: string };
 type Group = { id: string; subject: string; size: number };
@@ -128,8 +129,8 @@ export default function BulkMessaging() {
       toast.error("Use uma imagem JPG, PNG ou WebP.");
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      toast.error("A imagem deve ter no máximo 5 MB.");
+    if (file.size > MAX_UPLOAD_BYTES) {
+      toast.error(`A imagem deve ter no máximo ${MAX_UPLOAD_LABEL}.`);
       return;
     }
     setImage(file);
@@ -324,7 +325,7 @@ export default function BulkMessaging() {
             ) : (
               <>
                 <ImagePlus className="h-5 w-5 text-muted-foreground" />
-                <span>Arraste uma imagem aqui ou clique para selecionar · JPG, PNG ou WebP, até 5 MB</span>
+                <span>Arraste uma imagem aqui ou clique para selecionar · JPG, PNG ou WebP, até {MAX_UPLOAD_LABEL}</span>
               </>
             )}
           </div>

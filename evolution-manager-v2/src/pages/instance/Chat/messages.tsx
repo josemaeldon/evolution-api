@@ -474,13 +474,13 @@ const StatusMentionContent = ({ message, instanceName, token }: { message: Messa
     {!reference && <p className="text-xs chat-bubble-secondary">O status original não foi incluído nesta mensagem.</p>}
     {!!reference && !!scope && !!instanceName && !!token &&
       <button type="button" className="chat-bubble-action w-full rounded-md border px-2 text-sm font-medium" aria-expanded={view}
-        onClick={() => { if (view) setView(false); else { setView(true); if (statusQuery.isError) void statusQuery.refetch(); } }}>
+        onClick={() => { if (view) setView(false); else { setView(true); if (statusQuery.isError) statusQuery.refetch(); } }}>
         {view ? "Ocultar status original" : "Ver status original"}
       </button>}
     {view && <div className="space-y-2" aria-live="polite">
       {statusQuery.isFetching ? <p className="text-xs chat-bubble-secondary">Consultando status original…</p> :
         statusQuery.isError ? <div className="space-y-2"><p className="text-xs chat-bubble-secondary">Não foi possível consultar o status.</p>
-          <button type="button" className="chat-bubble-action w-full rounded-md border px-2 text-sm" onClick={() => void statusQuery.refetch()}>Tentar novamente</button></div> :
+          <button type="button" className="chat-bubble-action w-full rounded-md border px-2 text-sm" onClick={() => statusQuery.refetch()}>Tentar novamente</button></div> :
         !supported ? <p className="text-xs chat-bubble-secondary">Status original indisponível. Ele pode ter expirado ou não ter sido sincronizado.</p> :
         <>
           {media === "imageMessage" && <ChatMessageImage message={original!} instanceName={instanceName} token={token} className="max-h-64 max-w-full rounded-lg object-contain" />}
@@ -1241,7 +1241,7 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
     socket.on("manager.message.persisted", data => updateMessagesFromWebsocket(data));
     const onConnect = () => {
       setSocketConnected(true);
-      void queryClient.invalidateQueries({ queryKey: ["chats", "findMessages", instance.name, remoteJid, PAGE_SIZE] });
+      queryClient.invalidateQueries({ queryKey: ["chats", "findMessages", instance.name, remoteJid, PAGE_SIZE] });
     };
     const onDisconnect = () => setSocketConnected(false);
     socket.on("connect", onConnect);
@@ -1721,7 +1721,7 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
             <div className="flex flex-col items-center gap-2 text-center">
               <Upload className="h-8 w-8" />
               <span className="font-medium">Solte a mídia ou arquivo para anexar</span>
-              <span className="text-sm text-muted-foreground">Tamanho máximo: 25 MB</span>
+              <span className="text-sm text-muted-foreground">Tamanho máximo: 100 MB</span>
             </div>
           </div>
         )}
@@ -1751,8 +1751,8 @@ function Messages({ onBack, contacts = [], contactVariables, headerNameOverride,
               Carregar mensagens anteriores
             </button>
           )}
-          {timeline.hasNextPage && !timeline.isFetchingNextPage && <button type="button" className="py-2 text-center text-xs text-primary hover:underline" onClick={() => void timeline.fetchNextPage()}>Carregar registros anteriores de chamadas e anotações</button>}
-          {timeline.isError && <button type="button" className="py-2 text-center text-xs text-muted-foreground" onClick={() => void timeline.refetch()}>Não foi possível carregar chamadas e anotações. Tentar novamente.</button>}
+          {timeline.hasNextPage && !timeline.isFetchingNextPage && <button type="button" className="py-2 text-center text-xs text-primary hover:underline" onClick={() => timeline.fetchNextPage()}>Carregar registros anteriores de chamadas e anotações</button>}
+          {timeline.isError && <button type="button" className="py-2 text-center text-xs text-muted-foreground" onClick={() => timeline.refetch()}>Não foi possível carregar chamadas e anotações. Tentar novamente.</button>}
           {timelineGroups.map((group) => (
             <div key={group.day}>
               <DateSeparator date={group.date} />

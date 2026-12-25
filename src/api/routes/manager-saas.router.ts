@@ -33,6 +33,7 @@ import {
 import { Prisma } from '@prisma/client';
 import { scrypt as scryptCallback } from 'crypto';
 import { Router } from 'express';
+import sharp from 'sharp';
 import { promisify } from 'util';
 
 import { deskRouter } from './desk.router';
@@ -43,9 +44,31 @@ let bulkQueueRunning = false;
 const BIRTHDAY_LABEL_ID = '__birthdays_today__';
 const BIRTHDAY_LABEL = { id: BIRTHDAY_LABEL_ID, name: 'Aniversariantes de hoje', color: '#db2777' };
 const loginAttempts = new Map<string, { count: number; until: number }>();
+const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
+const MAX_LOGO_BASE64_LENGTH = 4 * Math.ceil(MAX_UPLOAD_BYTES / 3) + 64;
 const mediaExtensions = (extensions: string[]): Prisma.MediaWhereInput[] =>
   extensions.map((extension) => ({ fileName: { endsWith: `.${extension}`, mode: 'insensitive' } }));
 const stickerFilter: Prisma.MediaWhereInput = { type: { in: ['sticker', 'stickerMessage'] } };
+
+async function normalizeCompanyLogo(value: unknown): Promise<string | null | undefined> {
+  if (value === undefined) return undefined;
+  if (value === null || value === '') return null;
+  if (typeof value !== 'string' || value.length > MAX_LOGO_BASE64_LENGTH)
+    throw new Error('Logo inválida ou maior que 100 MB');
+  const match = /^data:image\/(?:png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
+  if (!match) throw new Error('Use uma imagem PNG, JPEG ou WebP');
+  const bytes = Buffer.from(match[1], 'base64');
+  if (!bytes.length || bytes.length > MAX_UPLOAD_BYTES) throw new Error('Logo inválida ou maior que 100 MB');
+  const image = sharp(bytes, { limitInputPixels: 25_000_000, failOn: 'error' });
+  const metadata = await image.metadata();
+  if (!['png', 'jpeg', 'webp'].includes(metadata.format || '')) throw new Error('Use uma imagem PNG, JPEG ou WebP');
+  const optimized = await image
+    .rotate()
+    .resize(1024, 1024, { fit: 'inside', withoutEnlargement: true })
+    .webp({ quality: 88 })
+    .toBuffer();
+  return `data:image/webp;base64,${optimized.toString('base64')}`;
+}
 
 async function managedInstance(req: any, res: any) {
   const principal = getManagerPrincipal(req);
@@ -183,7 +206,10 @@ router.post('/login', async (req, res) => {
   loginAttempts.delete(attemptKey);
   const token = await createSession(user.id);
   setSessionCookie(res, token, req);
-  return res.json({ ...safeUser(user), company: { id: user.company.id, name: user.company.name } });
+  return res.json({
+    ...safeUser(user),
+    company: { id: user.company.id, name: user.company.name, logo: user.company.logo },
+  });
 });
 
 router.get('/me', async (req, res) => {
@@ -199,7 +225,10 @@ router.get('/me', async (req, res) => {
     include: { company: true },
   });
   if (!user) return res.status(401).json(fail('Sessão expirada'));
-  return res.json({ ...safeUser(user), company: { id: user.company.id, name: user.company.name } });
+  return res.json({
+    ...safeUser(user),
+    company: { id: user.company.id, name: user.company.name, logo: user.company.logo },
+  });
 });
 
 router.post('/logout', async (req, res) => {
@@ -290,8 +319,21 @@ router.post('/companies', async (req, res) => {
   if (storageBucket && (await prismaRepository.managerCompany.findUnique({ where: { storageBucket } }))) {
     return res.status(409).json(fail('Esse bucket MinIO já está atribuído a outra empresa'));
   }
+  let logo: string | null | undefined;
+  try {
+    logo = await normalizeCompanyLogo(req.body?.logo);
+  } catch (cause) {
+    return res.status(400).json(fail(cause instanceof Error ? cause.message : 'Logo inválida'));
+  }
   const company = await prismaRepository.managerCompany.create({
-    data: { name, maxInstances, storageQuotaMb, storageBackend, storageBucket },
+    data: {
+      name,
+      maxInstances,
+      storageQuotaMb,
+      storageBackend,
+      storageBucket,
+      ...(logo !== undefined ? { logo } : {}),
+    },
   });
   return res.status(201).json(company);
 });
@@ -334,6 +376,12 @@ router.patch('/companies/:companyId', async (req, res) => {
       return res.status(409).json(fail('Esse bucket MinIO já está atribuído a outra empresa'));
     }
   }
+  let logo: string | null | undefined;
+  try {
+    logo = await normalizeCompanyLogo(req.body?.logo);
+  } catch (cause) {
+    return res.status(400).json(fail(cause instanceof Error ? cause.message : 'Logo inválida'));
+  }
   if (storageConfigProvided && (storageBackend !== currentTarget.backend || storageBucket !== currentTarget.bucket)) {
     await pinLegacyMediaStorageTarget(prismaRepository, company.id, currentTarget);
   }
@@ -344,6 +392,7 @@ router.patch('/companies/:companyId', async (req, res) => {
       maxInstances,
       storageQuotaMb,
       ...(storageConfigProvided ? { storageBackend, storageBucket } : {}),
+      ...(logo !== undefined ? { logo } : {}),
       active,
     },
   });
@@ -1164,7 +1213,7 @@ router.post('/instance/:instanceId/campaigns', async (req, res) => {
       (typeof image.data !== 'string' ||
         !mediaData ||
         !['image/jpeg', 'image/png', 'image/webp'].includes(mediaMimeType || '') ||
-        mediaData.length > 7_000_000 ||
+        mediaData.length > 4 * Math.ceil((100 * 1024 * 1024) / 3) + 8 ||
         !/^[A-Za-z0-9+/]+={0,2}$/.test(mediaData))) ||
     (randomCount && (!Number.isInteger(randomCount) || randomCount < 1 || randomCount > 500))
   ) {

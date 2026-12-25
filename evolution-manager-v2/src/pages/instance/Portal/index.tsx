@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { useInstance } from "@/contexts/InstanceContext";
 import { api } from "@/lib/queries/api";
+import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from "@/lib/upload-limits";
 import { PortalCardView, PortalLanding, useBrandImage, BrandKind } from "@/pages/PublicPortal";
 import { categories, ContentPortal, PortalCard, PortalCategory, PortalAppearance, CardLayout } from "@/types/portal";
 
@@ -48,8 +49,8 @@ function PortalEditor({ instanceName }: { instanceName: string }) {
   if (isError) return <p role="alert">Não foi possível carregar o portal.</p>;
   const patch = (value: Partial<Draft>) => setEditing(current => current ? { ...current, draft: { ...current.draft, ...value } } : null);
   const readImage = async (file: File) => {
-    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 5 * 1024 * 1024) {
-      toast.error("Escolha uma imagem JPEG, PNG ou WebP de até 5 MB."); return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > MAX_UPLOAD_BYTES) {
+      toast.error(`Escolha uma imagem JPEG, PNG ou WebP de até ${MAX_UPLOAD_LABEL}.`); return;
     }
     setReadingImage(true);
     try {
@@ -64,8 +65,8 @@ function PortalEditor({ instanceName }: { instanceName: string }) {
     finally { setReadingImage(false); }
   };
   const readBrand = async (kind: BrandKind, file: File) => {
-    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 5 * 1024 * 1024) {
-      toast.error("Escolha uma imagem JPEG, PNG ou WebP de até 5 MB."); return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > MAX_UPLOAD_BYTES) {
+      toast.error(`Escolha uma imagem JPEG, PNG ou WebP de até ${MAX_UPLOAD_LABEL}.`); return;
     }
     setReadingBrand(true);
     try {
@@ -87,8 +88,8 @@ function PortalEditor({ instanceName }: { instanceName: string }) {
     const saved = kind === "logo" ? savedLogo : savedHero;
     const preview = (brandFiles[kind] === undefined ? saved : brandFiles[kind]?.preview) || config.appearance[field];
     return <div className="space-y-2 rounded-lg border p-3 sm:col-span-2">
-      <label className="block space-y-1 text-sm">{label}<Input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy || readingBrand} onChange={e => { const file = e.target.files?.[0]; if (file) void readBrand(kind, file); e.target.value = ""; }} /></label>
-      <p className="text-xs text-muted-foreground">JPEG, PNG ou WebP, até 5 MB. {kind === "logo" ? "Prefira uma imagem com fundo transparente." : "Prefira uma imagem horizontal."}</p>
+      <label className="block space-y-1 text-sm">{label}<Input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy || readingBrand} onChange={e => { const file = e.target.files?.[0]; if (file) readBrand(kind, file); e.target.value = ""; }} /></label>
+      <p className="text-xs text-muted-foreground">JPEG, PNG ou WebP, até {MAX_UPLOAD_LABEL}. {kind === "logo" ? "Prefira uma imagem com fundo transparente." : "Prefira uma imagem horizontal."}</p>
       {preview && <img src={preview} alt={label} className={kind === "logo" ? "h-20 max-w-full object-contain" : "max-h-64 w-full rounded object-contain"} referrerPolicy="no-referrer" />}
       {(preview || (brandFiles[kind] === undefined && data?.branding?.some(image => image.kind === kind))) && <Button type="button" variant="outline" size="sm" disabled={busy || readingBrand} onClick={() => { setBrandFiles(current => ({ ...current, [kind]: null })); updateAppearance({ [field]: "" }); }}>Remover imagem</Button>}
       <label className="block space-y-1 text-sm">Ou URL externa (HTTPS)<Input type="url" disabled={busy || readingBrand} value={config.appearance[field] || ""} onChange={e => { setBrandFiles(current => ({ ...current, [kind]: null })); updateAppearance({ [field]: e.target.value }); }} /></label>
@@ -96,7 +97,7 @@ function PortalEditor({ instanceName }: { instanceName: string }) {
   };
   return <section className="min-w-0 space-y-6">
     <header><h1 className="text-2xl font-bold">Portal</h1><p className="text-sm text-muted-foreground">Gerencie informativos, agenda e conteúdos em uma página pública.</p></header>
-    <form className="space-y-4 rounded-xl border bg-card p-4" onSubmit={event => { event.preventDefault(); if (readingBrand || busy) return; void run(async () => { await api.put(base, { ...config, logoUpload: brandFiles.logo === null ? null : brandFiles.logo?.upload, heroUpload: brandFiles.hero === null ? null : brandFiles.hero?.upload }); setSettings(null); setBrandFiles({}); }); }}>
+    <form className="space-y-4 rounded-xl border bg-card p-4" onSubmit={event => { event.preventDefault(); if (readingBrand || busy) return; run(async () => { await api.put(base, { ...config, logoUpload: brandFiles.logo === null ? null : brandFiles.logo?.upload, heroUpload: brandFiles.hero === null ? null : brandFiles.hero?.upload }); setSettings(null); setBrandFiles({}); }); }}>
       <h2 className="font-semibold">Identidade e publicação</h2>
       <label className="block space-y-1 text-sm">Nome do portal<Input required maxLength={160} value={config.title} onChange={e => setSettings({ ...config, title: e.target.value })} /></label>
       <label className="block space-y-1 text-sm">Descrição<Textarea maxLength={1000} value={config.description} onListEdit={description => setSettings({ ...config, description })} onChange={e => setSettings({ ...config, description: e.target.value })} /></label>
@@ -133,7 +134,7 @@ function PortalEditor({ instanceName }: { instanceName: string }) {
     <Dialog open={previewOpen} onOpenChange={setPreviewOpen}><DialogContent className="w-[calc(100%-1rem)] max-w-6xl p-2 sm:p-4"><DialogTitle>Prévia do portal</DialogTitle><DialogDescription>Simulação com as configurações atuais e os cards publicados.</DialogDescription><PortalLanding data={{ id: data?.id || "", ...config, branding: data?.branding, cards: (data?.cards || []).filter(card => card.published) }} instanceName={instanceName} admin brandPreview={brandPreview} /></DialogContent></Dialog>
     <Dialog open={!!editing} onOpenChange={open => { if (!open && !busy && !readingImage) setEditing(null); }}>
       <DialogContent><DialogTitle>{editing?.id ? "Editar card" : "Novo card"}</DialogTitle><DialogDescription>Configure o conteúdo e escolha quando publicá-lo.</DialogDescription>
-      {editing && <form className="space-y-3" onSubmit={event => { event.preventDefault(); if (readingImage) return; const current = editing; const { imagePreview: _preview, ...payload } = current.draft; void run(async () => { if (current.id) await api.put(base + "/cards/" + current.id, payload); else await api.post(base + "/cards", payload); setEditing(null); }); }}>
+      {editing && <form className="space-y-3" onSubmit={event => { event.preventDefault(); if (readingImage) return; const current = editing; const { imagePreview: _preview, ...payload } = current.draft; run(async () => { if (current.id) await api.put(base + "/cards/" + current.id, payload); else await api.post(base + "/cards", payload); setEditing(null); }); }}>
         <label className="block space-y-1 text-sm">Categoria<select className="h-10 w-full rounded-md border bg-background px-3" value={editing.draft.category} onChange={e => patch({ category: e.target.value as PortalCategory })}>{Object.entries(categories).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
         <label className="block space-y-1 text-sm">Formato visual<select className="h-10 w-full rounded-md border bg-background px-3" value={editing.draft.presentation?.layout || "auto"} onChange={e => patch({ presentation: { ...editing.draft.presentation, layout: e.target.value as CardLayout } })}><option value="auto">Automático por conteúdo</option><option value="compact">Compacto</option><option value="wide">Amplo</option><option value="feature">Destaque em largura total</option></select></label>
         <label className="block space-y-1 text-sm">Título<Input required maxLength={160} value={editing.draft.title} onChange={e => patch({ title: e.target.value })} /></label>
@@ -141,8 +142,8 @@ function PortalEditor({ instanceName }: { instanceName: string }) {
         <label className="block space-y-1 text-sm">Data e horário (opcional)<Input type="datetime-local" value={editing.draft.eventDate || ""} onChange={e => patch({ eventDate: e.target.value })} /></label>
         <label className="block space-y-1 text-sm">Local<Input maxLength={200} value={editing.draft.location || ""} onChange={e => patch({ location: e.target.value })} /></label>
         <div className="space-y-2 rounded-lg border p-3">
-          <label className="block space-y-1 text-sm">Enviar imagem<Input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy || readingImage} onChange={e => { const file = e.target.files?.[0]; if (file) void readImage(file); e.target.value = ""; }} /></label>
-          <p className="text-xs text-muted-foreground">JPEG, PNG ou WebP, até 5 MB. A imagem será otimizada ao salvar.</p>
+          <label className="block space-y-1 text-sm">Enviar imagem<Input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy || readingImage} onChange={e => { const file = e.target.files?.[0]; if (file) readImage(file); e.target.value = ""; }} /></label>
+          <p className="text-xs text-muted-foreground">JPEG, PNG ou WebP, até {MAX_UPLOAD_LABEL}. A imagem será otimizada ao salvar.</p>
           {typeof editing.draft.imageUpload === "string" && <img src={editing.draft.imagePreview} alt="Prévia da imagem selecionada" className="max-h-48 w-full rounded object-contain" />}
           {(typeof editing.draft.imageUpload === "string" || (editing.draft.image && editing.draft.imageUpload !== null)) && <Button type="button" variant="outline" size="sm" disabled={readingImage || busy} onClick={() => patch({ imageUpload: null, imageUrl: "" })}>Remover imagem enviada</Button>}
           <label className="block space-y-1 text-sm">Ou URL da imagem (HTTPS)<Input type="url" value={editing.draft.imageUrl || ""} onChange={e => patch({ imageUrl: e.target.value, imageUpload: null })} /></label>
@@ -160,7 +161,7 @@ function PortalEditor({ instanceName }: { instanceName: string }) {
       </form>}
       </DialogContent>
     </Dialog>
-    <Dialog open={!!deleting} onOpenChange={open => { if (!open && !busy) setDeleting(null); }}><DialogContent><DialogTitle>Excluir card?</DialogTitle><DialogDescription>Esta ação é permanente: {deleting?.title}</DialogDescription><Button variant="destructive" disabled={busy} onClick={() => { const card = deleting; if (card) void run(async () => { await api.delete(base + "/cards/" + card.id); setDeleting(null); }); }}>Confirmar exclusão</Button></DialogContent></Dialog>
+    <Dialog open={!!deleting} onOpenChange={open => { if (!open && !busy) setDeleting(null); }}><DialogContent><DialogTitle>Excluir card?</DialogTitle><DialogDescription>Esta ação é permanente: {deleting?.title}</DialogDescription><Button variant="destructive" disabled={busy} onClick={() => { const card = deleting; if (card) run(async () => { await api.delete(base + "/cards/" + card.id); setDeleting(null); }); }}>Confirmar exclusão</Button></DialogContent></Dialog>
   </section>;
 }
 

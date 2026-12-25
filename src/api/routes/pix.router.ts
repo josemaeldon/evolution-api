@@ -38,7 +38,10 @@ const sign = (payload: string, instanceToken: string) =>
     .update(payload)
     .digest('base64url');
 
-const certificateUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 256 * 1024, files: 3 } });
+const certificateUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 100 * 1024 * 1024, files: 3 },
+});
 const asyncRoute =
   (handler: (req: Request, res: Response) => Promise<void>) => (req: Request, res: Response, next: NextFunction) =>
     handler(req, res).catch(next);

@@ -43,10 +43,14 @@ function youtubeId(value: unknown): string | null {
 async function uploadedImage(value: unknown): Promise<Uint8Array<ArrayBuffer> | null | undefined> {
   if (value === undefined) return undefined;
   if (value === null) return null;
-  if (typeof value !== 'string' || value.length > 7_000_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value))
-    throw new Error('Imagem inválida ou maior que 5 MB');
+  if (
+    typeof value !== 'string' ||
+    value.length > 4 * Math.ceil((100 * 1024 * 1024) / 3) + 8 ||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(value)
+  )
+    throw new Error('Imagem inválida ou maior que 100 MB');
   const bytes = Buffer.from(value, 'base64');
-  if (bytes.length > 5 * 1024 * 1024) throw new Error('Imagem maior que 5 MB');
+  if (bytes.length > 100 * 1024 * 1024) throw new Error('Imagem maior que 100 MB');
   const image = sharp(bytes, { limitInputPixels: 25_000_000, failOn: 'error' });
   const metadata = await image.metadata();
   if (!['jpeg', 'png', 'webp'].includes(metadata.format || '')) throw new Error('Use uma imagem JPEG, PNG ou WebP');

@@ -105,7 +105,7 @@ function parseHeader(value: unknown): FormHeader | null {
       logo !== undefined &&
       (typeof logo !== 'string' ||
         !/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(logo) ||
-        logo.length > 350000)
+        logo.length > 4 * Math.ceil((100 * 1024 * 1024) / 3) + 64)
     )
       return null;
   }
@@ -124,13 +124,13 @@ async function validHeaderImages(header: FormHeader): Promise<boolean> {
     if (!logo) continue;
     try {
       const bytes = Buffer.from(logo.split(',')[1], 'base64');
-      const info = await sharp(bytes, { limitInputPixels: 4_000_000 }).metadata();
+      const info = await sharp(bytes, { limitInputPixels: 64_000_000 }).metadata();
       if (
         !['png', 'jpeg'].includes(info.format || '') ||
         !info.width ||
         !info.height ||
-        info.width > 2000 ||
-        info.height > 2000
+        info.width > 8000 ||
+        info.height > 8000
       )
         return false;
     } catch {
@@ -790,6 +790,23 @@ export class ChatFormRouter {
         ),
       );
       return res.status(201).json({ jobs });
+    });
+
+    this.router.delete('/:instanceName/:formId/schedules/history', authGuard.apikey, async (req, res) => {
+      const instance = await prismaRepository.instance.findUnique({
+        where: { name: req.params.instanceName },
+        select: { id: true },
+      });
+      if (!instance) return res.status(404).json(error('Instância não encontrada'));
+      const form = await prismaRepository.chatForm.findFirst({
+        where: { id: req.params.formId, instanceId: instance.id },
+        select: { id: true },
+      });
+      if (!form) return res.status(404).json(error('Formulário não encontrado'));
+      const deleted = await prismaRepository.chatFormPdfSchedule.deleteMany({
+        where: { formId: form.id, status: { in: ['sent', 'failed', 'uncertain', 'cancelled'] } },
+      });
+      return res.json({ deleted: deleted.count });
     });
 
     this.router.delete('/:instanceName/:formId/schedules/:scheduleId', authGuard.apikey, async (req, res) => {

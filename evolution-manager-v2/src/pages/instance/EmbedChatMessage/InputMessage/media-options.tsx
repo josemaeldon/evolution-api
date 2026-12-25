@@ -7,6 +7,7 @@ import { Button } from "@evoapi/design-system/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@evoapi/design-system/dropdown-menu";
 
 import { useEmbedColors } from "@/contexts/EmbedColorsContext";
+import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from "@/lib/upload-limits";
 
 import { Instance } from "@/types/evolution.types";
 
@@ -40,8 +41,8 @@ export const validateChatAttachment = (file: File): boolean => {
     toast.error("O arquivo está vazio.");
     return false;
   }
-  if (file.size > 25 * 1024 * 1024) {
-    toast.error("O tamanho máximo por arquivo é 25 MB.");
+  if (file.size > MAX_UPLOAD_BYTES) {
+    toast.error(`O tamanho máximo por arquivo é ${MAX_UPLOAD_LABEL}.`);
     return false;
   }
   return true;

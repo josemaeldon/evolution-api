@@ -45,7 +45,7 @@ import multer from 'multer';
 
 import { HttpStatus } from './index.router';
 
-const upload = multer({ storage: multer.memoryStorage() });
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 100 * 1024 * 1024, files: 1 } });
 
 export class MessageRouter extends RouterBroker {
   constructor(...guards: RequestHandler[]) {

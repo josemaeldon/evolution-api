@@ -14,6 +14,7 @@ O superadministrador administra empresas e instâncias; admin de empresa opera s
 - Toda consulta/mutação deve validar escopo no servidor; não confiar em ID de empresa, papel, autor, JID ou token enviado pelo frontend.
 - Escopar queries por instanceId, e por companyId/owner quando necessário. Em transferências de instância, dados privados de empresa anterior não podem ser expostos.
 - API key global preserva integração administrativa; sessão de empresa usa cookie HttpOnly e escopo verificado. Nunca expor chave global ou chave de instância ao usuário SaaS. Manter guardas de autenticação, origem e sessão em `src/api/guards/auth.guard.ts` e `src/api/services/manager-saas.service.ts`.
+- Branding da empresa é carregado pela sessão autenticada e aparece no Manager após login; a tela de login pública mantém a marca padrão CloudBR Chat. Logos são validados e normalizados no servidor.
 - Tickets Socket.IO assinados e salas autenticadas por instância; não emitir dados de empresa a sala global indevidamente. Validar leitura, escrita, exportação e subscriptions em dois tenants com usuários de perfis distintos.
 
 ## ARCH-03 — banco e concorrência
@@ -27,6 +28,7 @@ O superadministrador administra empresas e instâncias; admin de empresa opera s
 
 - Segredos em configuração/armazenamento criptografado; nunca em logs, specs, commits ou parâmetros de URL não previstos. Logs de diagnóstico sem payload sensível de mensagem, chave de pagamento, cookie, certificado ou token de mídia.
 - Validar URLs externas (SSRF, redirects, limites de bytes e duração), uploads, tipos de arquivo e tamanho. Usar timeouts, retries limitados, cache e limites de concorrência.
+- Uploads de arquivos do Manager aceitam até 100 MiB por arquivo, com limites equivalentes no frontend e na API; o limite do corpo JSON acomoda imagens base64 de múltiplos campos de marca em um envio.
 - Preservar contrato HTTP/webhook existente. Novos endpoints devem documentar autenticação, autorização, request/response, erros, efeitos colaterais, idempotência, rate limit e migração.
 
 ## ARCH-05 — critérios transversais

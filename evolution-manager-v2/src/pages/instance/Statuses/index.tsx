@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Input } from "@/components/ui/input";
 import { useInstance } from "@/contexts/InstanceContext";
 import { api } from "@/lib/queries/api";
+import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from "@/lib/upload-limits";
 import { useManagerAccount } from "@/lib/queries/saas";
 import { Message } from "@/types/evolution.types";
 
@@ -297,7 +298,7 @@ function ContactStatuses() {
         <DialogContent className="sm:max-w-lg">
           <DialogTitle>Adicionar status</DialogTitle>
           <DialogDescription>Seu status será compartilhado com os contatos salvos nesta instância.</DialogDescription>
-          <Input type="file" accept="image/*,video/*" aria-label="Selecionar foto ou vídeo" onChange={(event) => setStatusFile(event.target.files?.[0] || null)} />
+          <Input type="file" accept="image/*,video/*" aria-label="Selecionar foto ou vídeo" onChange={(event) => { const file = event.target.files?.[0]; if (file && file.size > MAX_UPLOAD_BYTES) { toast.error(`O arquivo deve ter no máximo ${MAX_UPLOAD_LABEL}.`); event.target.value = ""; return; } setStatusFile(file || null); }} /><p className="text-xs text-muted-foreground">Imagem ou vídeo de até {MAX_UPLOAD_LABEL}.</p>
           <Input value={statusTextValue} onChange={(event) => setStatusTextValue(event.target.value)} placeholder={statusFile ? "Legenda (opcional)" : "Escreva um status de texto"} maxLength={700} />
           <Button onClick={publishStatus} disabled={publishing || (!statusFile && !statusTextValue.trim())}>
             {statusFile?.type.startsWith("video/") ? <Video className="mr-2 h-4 w-4" /> : <Send className="mr-2 h-4 w-4" />}

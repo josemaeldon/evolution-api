@@ -36,7 +36,7 @@ type MenuGroup = {
 
 type Menu = MenuLeaf | MenuGroup;
 
-function SidebarShell({ children, footer }: { children: React.ReactNode; footer?: React.ReactNode }) {
+function SidebarShell({ children, footer, companyLogo, companyName }: { children: React.ReactNode; footer?: React.ReactNode; companyLogo?: string | null; companyName?: string }) {
   const currentYear = new Date().getFullYear();
   const [mobileOpen, setMobileOpen] = useState(false);
   const { pathname } = useLocation();
@@ -48,12 +48,12 @@ function SidebarShell({ children, footer }: { children: React.ReactNode; footer?
     return () => desktop.removeEventListener("change", closeOnDesktop);
   }, []);
   const { theme } = useTheme();
-  const logoSrc = theme === "dark" ? CLOUD_BR_CHAT_LOGO_DARK : CLOUD_BR_CHAT_LOGO;
+  const logoSrc = companyLogo || (theme === "dark" ? CLOUD_BR_CHAT_LOGO_DARK : CLOUD_BR_CHAT_LOGO);
 
   const navigation = (mobile = false) => (
     <aside className={cn("flex min-h-0 flex-col bg-sidebar text-sidebar-foreground", mobile ? "h-full min-h-0 w-full flex-1" : "hidden xl:flex w-56 shrink-0 border-r border-sidebar-border")}>
       <div className={cn("h-16 shrink-0 flex items-center px-4 border-b border-sidebar-border", mobile && "pr-14")}>
-        <img src={logoSrc} alt="CloudBR Chat" className="h-8 max-w-full w-auto object-contain" />
+        <img src={logoSrc} alt={companyLogo ? `Logo de ${companyName || "empresa"}` : "CloudBR Chat"} className="h-8 max-w-full w-auto object-contain" />
       </div>
 
       <nav aria-label="Menu principal" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-4 space-y-1" onClick={(event) => { if (mobile && (event.target as HTMLElement).closest("a")) setMobileOpen(false); }}>{children}</nav>
@@ -61,7 +61,7 @@ function SidebarShell({ children, footer }: { children: React.ReactNode; footer?
       {footer && <div className="shrink-0 border-t border-sidebar-border px-2 py-3 space-y-1">{footer}</div>}
 
       <div className="shrink-0 p-4 border-t border-sidebar-border">
-        <div className="text-sm font-medium text-primary">CloudBR Chat</div>
+        <div className="text-sm font-medium text-primary">{companyName || "CloudBR Chat"}</div>
         <div className="mt-1 text-xs text-muted-foreground">© {currentYear} All rights reserved</div>
       </div>
     </aside>
@@ -160,7 +160,7 @@ function MainSidebar() {
   const { t } = useTranslation();
   const { data: account } = useManagerAccount();
   return (
-    <SidebarShell footer={<ExternalLinks />}>
+    <SidebarShell footer={<ExternalLinks />} companyLogo={account?.company?.logo} companyName={account?.company?.name}>
       <NavItem to="/manager" icon={LayoutDashboard} label={t("sidebar.dashboard")} />
       {(account?.role === "superadmin" || account?.role === "admin") && (
         <NavItem to="/manager/companies" icon={Building2} label={account.role === "superadmin" ? "Empresas e usuários" : "Usuários da empresa"} />
@@ -252,7 +252,7 @@ function InstanceSidebar() {
   );
 
   return (
-    <SidebarShell footer={<ExternalLinks />}>
+    <SidebarShell footer={<ExternalLinks />} companyLogo={account?.company?.logo} companyName={account?.company?.name}>
       <NavItem to="/manager" icon={LayoutDashboard} label={`← ${t("dashboard.title")}`} />
       <div className="my-2 border-t border-sidebar-border" />
       {visibleMenus.map((menu) => {

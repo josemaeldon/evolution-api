@@ -7,6 +7,7 @@ import { Button } from "@evoapi/design-system/button";
 
 import { useInstance } from "@/contexts/InstanceContext";
 import { api } from "@/lib/queries/api";
+import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from "@/lib/upload-limits";
 import { AutomationDefinition, AutomationFlow, AutomationNode, AutomationSettings } from "@/types/automation";
 
 import { Input } from "@/components/ui/input";
@@ -288,7 +289,7 @@ export function Automation() {
   };
   const importFlow = async(file?:File) => {
     if(!file||!instance?.name)return;
-    if(file.size>512000){toast.error("Arquivo muito grande");return;}
+    if(file.size>MAX_UPLOAD_BYTES){toast.error(`O arquivo deve ter no máximo ${MAX_UPLOAD_LABEL}.`);return;}
     if(dirty&&!window.confirm("Descartar as mudanças não salvas?"))return;
     try {
       const raw=JSON.parse(await file.text());

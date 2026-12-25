@@ -4,6 +4,7 @@ import { toast } from "react-toastify";
 import { Button } from "@evoapi/design-system/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/queries/api";
+import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from "@/lib/upload-limits";
 
 type Account = { id: string; accountName: string; selected: boolean };
 type Settings = {
@@ -107,7 +108,8 @@ function SicoobAccountSettings({ instanceName }: { instanceName: string }) {
   const file = (key: "cert" | "key" | "ca", label: string, saved?: boolean) => (
     <label className="grid min-w-0 gap-1 text-sm font-medium" key={key}>
       {label} {saved && <span className="text-xs font-normal text-muted-foreground">(salvo)</span>}
-      <Input type="file" accept=".pem,.crt,.key,text/plain" required={key !== "ca" && !saved} onChange={(event) => setFiles((current) => ({ ...current, [key]: event.target.files?.[0] }))} />
+      <Input type="file" accept=".pem,.crt,.key,text/plain" required={key !== "ca" && !saved} onChange={(event) => { const selected = event.target.files?.[0]; if (selected && selected.size > MAX_UPLOAD_BYTES) { toast.error(`O arquivo deve ter no máximo ${MAX_UPLOAD_LABEL}.`); event.target.value = ""; return; } setFiles((current) => ({ ...current, [key]: selected })); }} />
+      <span className="text-xs font-normal text-muted-foreground">Até {MAX_UPLOAD_LABEL}.</span>
     </label>
   );
 
@@ -195,16 +197,16 @@ export function SicoobSettings({instanceName}:{instanceName:string}) {
   const base="/pix/providers/"+encodeURIComponent(instanceName);
   const accountBase="/pix/accounts/"+encodeURIComponent(instanceName);
   const refresh=async()=>{const {data}=await api.get(base);setProvider(data.provider);setAccounts(data.accounts);};
-  useEffect(()=>{void refresh().catch(()=>toast.error("Não foi possível carregar os provedores."));},[instanceName]);
+  useEffect(()=>{refresh().catch(()=>toast.error("Não foi possível carregar os provedores."));},[instanceName]);
   const run=async(action:()=>Promise<unknown>)=>{setBusy(true);try{await action();await refresh();toast.success("Operação concluída.");}catch(error:any){toast.error(error?.response?.data?.message || "Não foi possível concluir a operação.");}finally{setBusy(false);}};
   const labels:Record<string,string>={sicoob:"Sicoob",stripe:"Stripe",mercadopago:"Mercado Pago"};
   return <div className="space-y-4">
     <div className="rounded-xl border p-4 space-y-3"><h1 className="text-lg font-semibold">Provedores de cobrança Pix</h1><p className="text-sm">Provedor padrão: {labels[provider]}</p>
     <div className="flex flex-wrap gap-2">{Object.keys(labels).map(key=><Button key={key} type="button" variant={tab===key?"default":"outline"} disabled={busy} onClick={()=>{setTab(key);setName("");setMerchant("");setCredential("");}}>{labels[key]}</Button>)}</div>
-    <Button type="button" variant="outline" disabled={busy||provider===tab} onClick={()=>void run(()=>api.post(base,{provider:tab}))}>Usar {labels[tab]} como provedor padrão</Button></div>
+    <Button type="button" variant="outline" disabled={busy||provider===tab} onClick={()=>run(()=>api.post(base,{provider:tab}))}>Usar {labels[tab]} como provedor padrão</Button></div>
     {tab==="sicoob"?<SicoobAccountSettings key={instanceName} instanceName={instanceName}/>:<div className="rounded-xl border p-4 space-y-4">
-    {accounts.filter(a=>a.provider===tab).map(a=><div key={a.id} className="rounded-lg border p-3 space-y-2"><p className="font-medium">{a.accountName} {a.selected?"(padrão)":""}</p><p className="text-sm">{a.merchantName}</p><div className="flex flex-wrap gap-2"><Button type="button" variant="outline" disabled={busy||a.selected} onClick={()=>void run(()=>api.post(accountBase+"/select",{id:a.id}))}>Selecionar</Button><Button type="button" variant="outline" disabled={busy} onClick={()=>void run(()=>api.post(accountBase+"/test",{id:a.id}))}>Testar conexão</Button></div></div>)}
-    <form className="space-y-3" onSubmit={e=>{e.preventDefault();void run(async()=>{await api.post(accountBase,{provider:tab,accountName:name,merchantName:merchant,credential});setName("");setMerchant("");setCredential("");});}}>
+    {accounts.filter(a=>a.provider===tab).map(a=><div key={a.id} className="rounded-lg border p-3 space-y-2"><p className="font-medium">{a.accountName} {a.selected?"(padrão)":""}</p><p className="text-sm">{a.merchantName}</p><div className="flex flex-wrap gap-2"><Button type="button" variant="outline" disabled={busy||a.selected} onClick={()=>run(()=>api.post(accountBase+"/select",{id:a.id}))}>Selecionar</Button><Button type="button" variant="outline" disabled={busy} onClick={()=>run(()=>api.post(accountBase+"/test",{id:a.id}))}>Testar conexão</Button></div></div>)}
+    <form className="space-y-3" onSubmit={e=>{e.preventDefault();run(async()=>{await api.post(accountBase,{provider:tab,accountName:name,merchantName:merchant,credential});setName("");setMerchant("");setCredential("");});}}>
     <h2 className="font-semibold">Adicionar conta</h2><label className="grid gap-1 text-sm">Nome da conta<Input required maxLength={100} value={name} onChange={e=>setName(e.target.value)}/></label><label className="grid gap-1 text-sm">Nome do recebedor<Input required maxLength={100} value={merchant} onChange={e=>setMerchant(e.target.value)}/></label><label className="grid gap-1 text-sm">{tab==="stripe"?"Secret Key":"Access Token"}<Input required type="password" autoComplete="new-password" value={credential} onChange={e=>setCredential(e.target.value)}/></label><Button type="submit" disabled={busy}>Salvar conta</Button></form></div>}
   </div>;
 }

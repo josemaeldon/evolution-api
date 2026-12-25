@@ -241,3 +241,41 @@ test('PDF renderer produces a document with category sections and two logos', as
   );
   assert.ok(pdf.length > withoutLogos.length, 'Two logos must be embedded in the PDF');
 });
+
+test('PDF date filters use a calendar and company branding stays post-login', () => {
+  const forms = read('evolution-manager-v2/src/pages/instance/ChatForms/index.tsx');
+  const sidebar = read('evolution-manager-v2/src/components/sidebar.tsx');
+  const companies = read('evolution-manager-v2/src/pages/Companies/index.tsx');
+  assert.match(forms, /field\.type === "date" \? <Input type="date"/);
+  assert.match(forms, /dateFilterToInput/);
+  assert.match(forms, /dateFilterFromInput/);
+  assert.match(forms, /scheduleFilterAnswers/);
+  assert.match(forms, /PDFs programados \(\{schedules\.length\}\)/);
+  assert.match(forms, /Excluir histórico/);
+  assert.match(read('src/api/routes/chat-form.router.ts'), /schedules\/history/);
+  assert.match(sidebar, /companyLogo/);
+  assert.match(companies, /logo/);
+  assert.match(read('src/api/routes/manager-saas.router.ts'), /normalizeCompanyLogo/);
+  for (const provider of ['postgresql', 'psql_bouncer']) {
+    assert.match(read(`prisma/${provider}-schema.prisma`), /logo\s+String\?\s+@db\.Text/);
+    assert.match(read(`prisma/${provider}-migrations/20261225200000_manager_company_logo/migration.sql`), /ADD COLUMN "logo" TEXT/);
+  }
+  const login = read('evolution-manager-v2/src/pages/Login/index.tsx');
+  assert.doesNotMatch(login, /companyLogo|company\.logo/);
+});
+
+test('media upload limits are 100 MB in manager and API paths', () => {
+  const limits = read('evolution-manager-v2/src/lib/upload-limits.ts');
+  assert.match(limits, /100 \* 1024 \* 1024/);
+  for (const path of [
+    'evolution-manager-v2/src/pages/instance/Portal/index.tsx',
+    'evolution-manager-v2/src/pages/instance/BulkMessaging/index.tsx',
+    'evolution-manager-v2/src/pages/instance/ChatForms/index.tsx',
+    'evolution-manager-v2/src/pages/instance/Statuses/index.tsx',
+    'evolution-manager-v2/src/pages/instance/Automation/index.tsx',
+  ]) assert.match(read(path), /MAX_UPLOAD_BYTES/);
+  assert.match(read('src/api/routes/sendMessage.router.ts'), /fileSize: 100 \* 1024 \* 1024/);
+  assert.match(read('src/api/routes/pix.router.ts'), /fileSize: 100 \* 1024 \* 1024/);
+  assert.match(read('src/api/routes/portal.router.ts'), /100 \* 1024 \* 1024/);
+  assert.match(read('src/main.ts'), /limit: '300mb'/);
+});
