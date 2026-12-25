@@ -239,11 +239,14 @@ test('private transfer requests and open/reopen activity follow the conversation
 });
 test('attendance gate is enforced for human sends, reactions, form invites and bank charges; both providers migrate', () => {
   const worker = read('src/api/services/desk.service.ts');
+  const forms = read('src/api/routes/chat-form.router.ts');
   assert.match(worker,/jids\.some\(\(jid: string\) => !hasOpenedChat\(principal, tickets\.find/);
   assert.match(worker,/if \(!principal\) return next\(\)/);
   assert.match(read('src/api/routes/sendMessage.router.ts'),/'sendReaction'\), \.\.\.guards, enforceDeskAssignment/);
   assert.match(read('src/api/routes/pix.router.ts'),/'\/create-sicoob\/:instanceName',\s+auth,\s+enforceDeskAssignment/);
-  assert.match(read('src/api/routes/chat-form.router.ts'),/invite', authGuard.apikey, enforceDeskAssignment/);
+  assert.match(forms,/invite', authGuard.apikey, enforceDeskAssignment/);
+  assert.match(forms,/schedules', authGuard\.apikey, async/);
+  assert.doesNotMatch(forms,/schedules', authGuard\.apikey, enforceDeskAssignment/);
   const a = read('prisma/postgresql-migrations/20261221050000_chat_open_gate/migration.sql');
   assert.equal(a,read('prisma/psql_bouncer-migrations/20261221050000_chat_open_gate/migration.sql'));
   for (const provider of ['postgresql','psql_bouncer']) assert.match(read('prisma/'+provider+'-schema.prisma'),/chatOpenedBy String\?[^\n]*\n  chatOpenedAt DateTime\?/);

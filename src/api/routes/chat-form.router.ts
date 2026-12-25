@@ -736,7 +736,7 @@ export class ChatFormRouter {
       );
     });
 
-    this.router.post('/:instanceName/:formId/schedules', authGuard.apikey, enforceDeskAssignment, async (req, res) => {
+    this.router.post('/:instanceName/:formId/schedules', authGuard.apikey, async (req, res) => {
       const instance = await prismaRepository.instance.findUnique({
         where: { name: req.params.instanceName },
         select: { id: true },
