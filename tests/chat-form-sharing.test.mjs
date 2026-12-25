@@ -179,6 +179,10 @@ test('section choice, filtered PDFs and multi-contact recurring schedules are wi
   assert.match(route, /chatFormSubmissionWhere\(options\)/);
   assert.match(route, /remoteJids\.map/);
   assert.match(guard, /rawJids = Array\.isArray\(req\.body\?\.remoteJids\)/);
+  assert.match(route, /!remoteJids\.length/);
+  assert.doesNotMatch(route, /remoteJids\.length\s*<\s*2/);
+  assert.match(manager, /Informe um único contato ou vários/);
+  assert.match(manager, /toast\.error\("Informe a data e o horário do envio"\)/);
   assert.match(manager, /<FormFilters form=\{selected\}/);
   assert.match(manager, /<PdfFieldPicker form=\{selected\}/);
   assert.match(manager, /recurrence: scheduleRecurrence/);

@@ -220,8 +220,24 @@ export default function ChatForms() {
     if (!instance || !selected) return;
     const numbers = scheduleNumber.split(/[\n,;]+/).map((value) => value.trim()).filter(Boolean);
     const normalizedNumbers = numbers.map((value) => value.replace(/^\+/, ""));
-    if (!numbers.length || numbers.length > 20 || numbers.some((value) => !/^\+?\d{8,15}$/.test(value)) || new Set(normalizedNumbers).size !== numbers.length || !scheduleAt) {
-      toast.error("Informe até 20 números diferentes com DDI, separados por linha");
+    if (!numbers.length) {
+      toast.error("Informe pelo menos um contato com DDI");
+      return;
+    }
+    if (numbers.length > 20) {
+      toast.error("Informe no máximo 20 contatos");
+      return;
+    }
+    if (numbers.some((value) => !/^\+?\d{8,15}$/.test(value))) {
+      toast.error("Confira os números: use DDI e DDD, somente números, um contato por linha");
+      return;
+    }
+    if (new Set(normalizedNumbers).size !== numbers.length) {
+      toast.error("Remova os contatos repetidos");
+      return;
+    }
+    if (!scheduleAt) {
+      toast.error("Informe a data e o horário do envio");
       return;
     }
     try {
@@ -650,7 +666,7 @@ export default function ChatForms() {
           <DialogHeader><DialogTitle>Programar envio do PDF</DialogTitle><DialogDescription>O PDF será gerado na data escolhida com as respostas disponíveis naquele momento.</DialogDescription></DialogHeader>
           <div className="space-y-3">
             {selected && <><FormFilters form={selected} section={filterSection} answers={filterAnswers} onSectionChange={(value) => { setFilterSection(value); setPage(0); }} onAnswerChange={(id, value) => { setFilterAnswers((current) => ({ ...current, [id]: value })); setPage(0); }} /><PdfFieldPicker form={selected} selectedIds={pdfOptions.fieldIds} onChange={setPdfFieldIds} /></>}
-            <label className="block space-y-1 text-sm">WhatsApp dos contatos com DDI (um por linha, até 20)<Textarea placeholder={"5591999999999\n5591888888888"} value={scheduleNumber} onChange={(event) => setScheduleNumber(event.target.value)} /></label>
+            <label className="block space-y-1 text-sm">WhatsApp dos contatos com DDI<Textarea placeholder={"5591999999999\n5591888888888"} value={scheduleNumber} onChange={(event) => setScheduleNumber(event.target.value)} /><span className="text-xs text-muted-foreground">Informe um único contato ou vários, um por linha (até 20).</span></label>
             <label className="block space-y-1 text-sm">Data e horário<Input type="datetime-local" value={scheduleAt} onChange={(event) => setScheduleAt(event.target.value)} /></label>
             <label className="block space-y-1 text-sm">Repetição
               <select className="h-10 w-full rounded-md border bg-background px-3" value={scheduleRecurrence} onChange={(event) => setScheduleRecurrence(event.target.value as typeof scheduleRecurrence)}>
