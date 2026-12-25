@@ -207,6 +207,7 @@ test('section choice, filtered PDFs and multi-contact recurring schedules are wi
   assert.match(renderer, /fillSectionSpace\(targetY\)/);
   assert.match(renderer, /chatFormPdfSectionTargetY\(firstPageBodyStart, sectionIndex, groups\.length\)/);
   assert.doesNotMatch(renderer, /fillManualWritingLines/);
+  assert.doesNotMatch(renderer, /Nenhuma resposta nesta categoria/);
   assert.doesNotMatch(renderer, /`\$\{field\.label\}:/);
 });
 

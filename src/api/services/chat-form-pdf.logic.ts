@@ -159,12 +159,6 @@ export function createChatFormPdf(
           ? !groups.slice(0, -1).includes(value)
           : value === group;
       });
-      if (!items.length)
-        doc
-          .font('Helvetica-Oblique')
-          .fontSize(9)
-          .fillColor('#64748b')
-          .text('Nenhuma resposta nesta categoria.', 44, doc.y, { width: 507 });
       for (const invite of items) {
         if (doc.y > 710) {
           doc.addPage();
