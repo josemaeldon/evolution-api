@@ -91,6 +91,32 @@ test('Pix contribution uses the account chosen for the form and displays the pro
   assert.match(paymentPage, /charge\.isFormContribution \? "Sua colaboração foi confirmada pelo provedor\."/);
 });
 
+test('form confirmation accepts a custom plain message and keeps Pix in the first confirmation view', async () => {
+  const source = read('src/api/services/chat-form-confirmation.logic.ts');
+  const { parseChatFormConfirmationMessage, DEFAULT_CHAT_FORM_CONFIRMATION_MESSAGE } = await import(`data:text/javascript,${encodeURIComponent(stripTypeScriptTypes(source))}`);
+  assert.equal(parseChatFormConfirmationMessage(undefined), DEFAULT_CHAT_FORM_CONFIRMATION_MESSAGE);
+  assert.equal(parseChatFormConfirmationMessage('  Obrigado por participar!  '), 'Obrigado por participar!');
+  for (const invalid of ['', '   ', 'a'.repeat(501), null, 3, {}]) assert.equal(parseChatFormConfirmationMessage(invalid), null);
+
+  const route = read('src/api/routes/chat-form.router.ts');
+  const manager = read('evolution-manager-v2/src/pages/instance/ChatForms/index.tsx');
+  const publicPage = read('evolution-manager-v2/src/pages/PublicChatForm.tsx');
+  assert.match(route, /confirmationMessage: form\.confirmationMessage/);
+  assert.match(route, /parseChatFormConfirmationMessage\(req\.body\?\.confirmationMessage\)/);
+  assert.match(manager, /confirmationMessage: confirmationMessage\.trim\(\)/);
+  assert.match(manager, /Mensagem de confirmação após o envio/);
+  assert.match(publicPage, /mainRef\.current\?\.scrollTo\(0, 0\)/);
+  assert.match(publicPage, /form\.confirmationMessage/);
+  assert.ok(publicPage.indexOf('<QRCode value={paymentCode}') < publicPage.indexOf('Copiar código Pix'));
+  assert.ok(publicPage.indexOf('Copiar código Pix') < publicPage.indexOf('Acompanhar confirmação do Pix'));
+  for (const provider of ['postgresql', 'psql_bouncer']) {
+    const schema = read(`prisma/${provider}-schema.prisma`);
+    const migration = read(`prisma/${provider}-migrations/20261225190000_chat_form_confirmation_message/migration.sql`);
+    assert.match(schema, /confirmationMessage String/);
+    assert.match(migration, /ADD COLUMN "confirmationMessage" VARCHAR\(500\) NOT NULL DEFAULT/);
+  }
+});
+
 test('PDF title spans the page and omits response count and generation time', () => {
   const source = read('src/api/services/chat-form-pdf.logic.ts');
   assert.match(source, /\.text\(form\.title, 44, doc\.y, \{/);

@@ -1,5 +1,6 @@
 import { authGuard } from '@api/guards/auth.guard';
 import { prismaRepository } from '@api/server.module';
+import { parseChatFormConfirmationMessage } from '@api/services/chat-form-confirmation.logic';
 import { type FormHeader } from '@api/services/chat-form-pdf.logic';
 import { renderChatFormPdf } from '@api/services/chat-form-pdf.service';
 import {
@@ -254,6 +255,7 @@ export class ChatFormRouter {
       return res.json({
         title: form.title,
         description: form.description,
+        confirmationMessage: form.confirmationMessage,
         fields: form.fields,
         sections: form.sections || [],
         contribution: contribution
@@ -480,6 +482,7 @@ export class ChatFormRouter {
       if (!instance) return res.status(404).json(error('Instância não encontrada'));
       const title = String(req.body?.title || '').trim();
       const description = String(req.body?.description || '').trim();
+      const confirmationMessage = parseChatFormConfirmationMessage(req.body?.confirmationMessage);
       const fields = parseFields(req.body?.fields);
       const sections = parseChatFormSections(req.body?.sections);
       const mode =
@@ -489,6 +492,8 @@ export class ChatFormRouter {
             ? 'single'
             : null;
       const contribution = parseContribution(req.body?.contribution);
+      if (!confirmationMessage)
+        return res.status(400).json(error('Informe uma mensagem de confirmação com até 500 caracteres'));
       if (!title || title.length > 120 || description.length > 1000 || !fields || !sections || !mode || !contribution)
         return res.status(400).json(error('Informe título e campos válidos'));
       if (!(await validContributionAccount(instance.id, contribution)))
@@ -498,6 +503,7 @@ export class ChatFormRouter {
           instanceId: instance.id,
           title,
           description: description || null,
+          confirmationMessage,
           fields,
           sections,
           mode,
@@ -520,6 +526,9 @@ export class ChatFormRouter {
       if (!form) return res.status(404).json(error('Formulário não encontrado'));
       const title = String(req.body?.title || '').trim();
       const description = String(req.body?.description || '').trim();
+      const confirmationMessage = parseChatFormConfirmationMessage(
+        req.body?.confirmationMessage === undefined ? form.confirmationMessage : req.body.confirmationMessage,
+      );
       const fields = parseFields(req.body?.fields);
       const sections = parseChatFormSections(req.body?.sections);
       const mode =
@@ -529,6 +538,8 @@ export class ChatFormRouter {
             ? 'single'
             : null;
       const contribution = parseContribution(req.body?.contribution);
+      if (!confirmationMessage)
+        return res.status(400).json(error('Informe uma mensagem de confirmação com até 500 caracteres'));
       if (!title || title.length > 120 || description.length > 1000 || !fields || !sections || !mode || !contribution)
         return res.status(400).json(error('Informe título e campos válidos'));
       if (!(await validContributionAccount(instance.id, contribution)))
@@ -538,6 +549,7 @@ export class ChatFormRouter {
         data: {
           title,
           description: description || null,
+          confirmationMessage,
           fields,
           sections,
           mode,

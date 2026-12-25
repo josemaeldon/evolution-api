@@ -1,5 +1,6 @@
 import axios from "axios";
-import { useEffect, useState } from "react";
+import { Check, Copy } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import QRCode from "react-qr-code";
 
@@ -11,11 +12,13 @@ import { useTheme } from "@/components/theme-provider";
 import { CLOUD_BR_CHAT_LOGO, CLOUD_BR_CHAT_LOGO_DARK } from "@/lib/branding";
 import { FormField } from "@/types/chat-form";
 
-type PublicForm = { title: string; description: string | null; fields: FormField[]; sections: string[]; submitted: boolean; contribution?: { enabled: boolean; amounts: number[]; allowCustom: boolean }; requiresPayerEmail?: boolean };
+type PublicForm = { title: string; description: string | null; confirmationMessage: string; fields: FormField[]; sections: string[]; submitted: boolean; contribution?: { enabled: boolean; amounts: number[]; allowCustom: boolean }; requiresPayerEmail?: boolean };
 
 export default function PublicChatForm() {
   const { inviteId } = useParams<{ inviteId: string }>();
   const { theme } = useTheme();
+  const mainRef = useRef<HTMLElement>(null);
+  const pixCodeRef = useRef<HTMLTextAreaElement>(null);
   const [form, setForm] = useState<PublicForm | null>(null);
   const [answers, setAnswers] = useState<Record<string, string | boolean>>({});
   const [section, setSection] = useState("");
@@ -30,8 +33,16 @@ export default function PublicChatForm() {
   const [paymentUrl, setPaymentUrl] = useState("");
   const [paymentCode, setPaymentCode] = useState("");
   const [pixCopied, setPixCopied] = useState(false);
+  const [copyHelp, setCopyHelp] = useState(false);
   const [contributionError, setContributionError] = useState("");
   const [submissionKey] = useState(() => Array.from(crypto.getRandomValues(new Uint8Array(24)), (byte) => byte.toString(16).padStart(2, "0")).join("").slice(0, 32));
+  const hasSubmitted = Boolean(form?.submitted || submitted);
+
+  useLayoutEffect(() => {
+    if (!hasSubmitted) return;
+    mainRef.current?.scrollTo(0, 0);
+    window.scrollTo(0, 0);
+  }, [hasSubmitted]);
 
   useEffect(() => {
     if (!inviteId) return;
@@ -93,40 +104,49 @@ export default function PublicChatForm() {
   const copyPixCode = async () => {
     if (!paymentCode) return;
     try {
+      if (!navigator.clipboard?.writeText) throw new Error("Clipboard indisponível");
       await navigator.clipboard.writeText(paymentCode);
       setPixCopied(true);
+      setCopyHelp(false);
     } catch {
-      document.getElementById("form-pix-code")?.focus();
+      pixCodeRef.current?.focus();
+      pixCodeRef.current?.select();
+      let copied = false;
+      try { copied = document.execCommand("copy"); } catch { copied = false; }
+      setPixCopied(copied);
+      setCopyHelp(!copied);
     }
   };
 
   return (
-    <main className="h-[100dvh] overflow-y-auto bg-muted/30 px-3 py-5 text-foreground sm:px-6 sm:py-10">
+    <main ref={mainRef} className="h-[100dvh] overflow-y-auto bg-muted/30 px-3 py-3 text-foreground sm:px-6 sm:py-8">
       <div className="mx-auto w-full max-w-xl overflow-hidden rounded-2xl border bg-card shadow-sm sm:rounded-3xl">
         <div className="border-b px-5 py-5 sm:px-8">
           <img src={theme === "dark" ? CLOUD_BR_CHAT_LOGO_DARK : CLOUD_BR_CHAT_LOGO} alt="CloudBR Chat" className="h-9 max-w-full object-contain object-left" />
         </div>
-        <div className="space-y-5 px-5 py-6 sm:px-8 sm:py-8">
+        <div className="space-y-5 px-5 py-5 sm:px-8 sm:py-8">
           {!form && !error && <p>Carregando formulário...</p>}
           {form && (
             <>
-              <div>
+              {!hasSubmitted && <div>
                 <h1 className="text-2xl font-semibold sm:text-3xl">{form.title}</h1>
                 {form.description && <p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">{form.description}</p>}
-              </div>
-              {form.submitted || submitted ? (
-                <div role="status" className="space-y-3 rounded-xl bg-primary/10 p-4 text-sm font-medium text-primary">
-                  <p>Respostas enviadas. Obrigado!</p>
-                  {paymentCode && <section aria-label="Colaboração Pix" className="space-y-3 rounded-xl border bg-card p-4 text-foreground">
-                    <p className="font-semibold">Colabore com Pix</p>
-                    <p className="text-xs font-normal text-muted-foreground">Escaneie o QR Code ou copie o código para pagar no aplicativo do seu banco.</p>
-                    <div className="mx-auto w-fit rounded-lg bg-white p-3"><QRCode value={paymentCode} size={208} /></div>
-                    <label htmlFor="form-pix-code" className="block text-xs font-medium">Código Pix copia e cola</label>
-                    <textarea id="form-pix-code" readOnly value={paymentCode} onFocus={(event) => event.currentTarget.select()} className="h-24 w-full resize-y rounded-md border bg-background p-3 text-xs font-normal break-all" />
-                    <Button type="button" onClick={copyPixCode} className="w-full">{pixCopied ? "Código copiado" : "Copiar código Pix"}</Button>
-                    {paymentUrl && <a className="inline-block text-xs underline" href={paymentUrl} target="_blank" rel="noopener noreferrer">Abrir página do Pix e acompanhar o pagamento</a>}
+              </div>}
+              {hasSubmitted ? (
+                <div className="space-y-4">
+                  <h1 role="status" className="rounded-xl bg-primary/10 px-4 py-3 text-center text-base font-semibold text-primary">Respostas enviadas com sucesso</h1>
+                  {paymentCode && <section aria-label="Colaboração Pix" className="flex flex-col items-center rounded-2xl border bg-card px-4 py-4 text-center shadow-sm sm:px-6">
+                    <h2 className="text-xl font-semibold">Colabore com Pix agora</h2>
+                    <p className="mt-1 text-sm text-muted-foreground">Escaneie o QR Code ou copie o código no aplicativo do seu banco.</p>
+                    <div className="mt-3 w-[min(48vw,196px)] rounded-xl border bg-white p-2 shadow-sm"><QRCode value={paymentCode} size={196} className="h-auto w-full" /></div>
+                    <Button type="button" onClick={copyPixCode} className="mt-4 min-h-14 w-full max-w-sm gap-2 text-base font-bold shadow-md">{pixCopied ? <Check className="h-5 w-5" aria-hidden="true" /> : <Copy className="h-5 w-5" aria-hidden="true" />}{pixCopied ? "Código Pix copiado!" : "Copiar código Pix"}</Button>
+                    <label htmlFor="form-pix-code" className="mt-4 block w-full text-left text-xs font-medium">Código Pix copia e cola</label>
+                    <textarea ref={pixCodeRef} id="form-pix-code" readOnly value={paymentCode} onFocus={(event) => event.currentTarget.select()} className="mt-1 h-16 w-full resize-y rounded-md border bg-background p-2 text-xs font-normal break-all" />
+                    {copyHelp && <p className="mt-2 text-xs text-muted-foreground">Selecione e copie o código acima para colar no aplicativo do banco.</p>}
                   </section>}
-                  {contributionError && <p className="text-destructive">{contributionError}</p>}
+                  <p className="whitespace-pre-wrap rounded-xl bg-muted/50 px-4 py-3 text-center text-sm leading-relaxed">{form.confirmationMessage || "Respostas enviadas. Obrigado!"}</p>
+                  {contributionError && <p role="alert" className="text-sm text-destructive">{contributionError}</p>}
+                  {paymentUrl && paymentCode && <a className="block text-center text-xs text-muted-foreground underline" href={paymentUrl} target="_blank" rel="noopener noreferrer">Acompanhar confirmação do Pix</a>}
                 </div>
               ) : form.sections?.length && !sectionConfirmed ? (
                 <div className="space-y-4 rounded-xl border p-4">

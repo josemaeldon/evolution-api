@@ -27,6 +27,7 @@ const fieldTypes: { value: FormFieldType; label: string }[] = [
 
 const newField = (): FormField => ({ id: crypto.randomUUID(), label: "", type: "text", required: true });
 type HeaderConfig = { organization: string; subtitle: string; detail: string; contact: string; leftLogo?: string; rightLogo?: string };
+const defaultConfirmationMessage = "Respostas enviadas. Obrigado!";
 type PaymentAccount = { id: string; accountName: string; provider: string; selected: boolean };
 type PdfFilters = { section?: string; answers: Record<string, string | boolean> };
 type PdfOptions = { fieldIds: string[]; filters: PdfFilters };
@@ -77,6 +78,7 @@ export default function ChatForms() {
   const [saving, setSaving] = useState(false);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  const [confirmationMessage, setConfirmationMessage] = useState(defaultConfirmationMessage);
   const [mode, setMode] = useState<"single" | "permanent">("single");
   const [sectionsText, setSectionsText] = useState("");
   const [contributionEnabled, setContributionEnabled] = useState(false);
@@ -238,6 +240,7 @@ export default function ChatForms() {
     setEditingFormId(null);
     setTitle("");
     setDescription("");
+    setConfirmationMessage(defaultConfirmationMessage);
     setMode("single");
     setSectionsText("");
     setContributionEnabled(false);
@@ -252,6 +255,7 @@ export default function ChatForms() {
     setEditingFormId(form.id);
     setTitle(form.title);
     setDescription(form.description || "");
+    setConfirmationMessage(form.confirmationMessage || defaultConfirmationMessage);
     setMode(form.mode || "single");
     setSectionsText((form.sections || []).join("\n"));
     setContributionEnabled(Boolean(form.contribution?.enabled));
@@ -311,6 +315,7 @@ export default function ChatForms() {
       ...(field.type === "select" ? { options: (field.options || []).map((option) => option.trim()).filter(Boolean) } : { options: undefined }),
     }));
     if (!title.trim()) { toast.error("Informe o título do formulário"); return; }
+    if (!confirmationMessage.trim() || confirmationMessage.trim().length > 500) { toast.error("Informe uma mensagem de confirmação com até 500 caracteres"); return; }
     const sections = sectionsText.split("\n").map((item) => item.trim()).filter(Boolean);
     if (!sections.length || sections.length > 30 || sections.some((item) => item.length > 120) || new Set(sections).size !== sections.length) {
       toast.error("Informe de 1 a 30 seções diferentes, uma por linha"); return;
@@ -326,7 +331,7 @@ export default function ChatForms() {
     }
     const account = paymentAccounts.find((item) => `${item.provider}:${item.id}` === contributionAccount);
     if (contributionEnabled && !account) { toast.error("Selecione a conta Pix deste formulário"); return; }
-    const payload = { title: title.trim(), description: description.trim(), fields: clean, sections, mode, contribution: { enabled: contributionEnabled, amounts, allowCustom: contributionCustom, ...(account && contributionEnabled ? { provider: account.provider, accountId: account.id } : {}) } };
+    const payload = { title: title.trim(), description: description.trim(), confirmationMessage: confirmationMessage.trim(), fields: clean, sections, mode, contribution: { enabled: contributionEnabled, amounts, allowCustom: contributionCustom, ...(account && contributionEnabled ? { provider: account.provider, accountId: account.id } : {}) } };
     setSaving(true);
     try {
       const response = editingFormId
@@ -342,6 +347,7 @@ export default function ChatForms() {
       setCreating(false);
       setTitle("");
       setDescription("");
+      setConfirmationMessage(defaultConfirmationMessage);
       setFields([newField()]);
       setEditingFormId(null);
       toast.success(editingFormId ? "Formulário atualizado" : "Formulário criado");
@@ -512,6 +518,10 @@ export default function ChatForms() {
             </label>
             <label className="block space-y-1 text-sm font-medium">Descrição (opcional)
               <Textarea maxLength={1000} value={description} onChange={(event) => setDescription(event.target.value)} />
+            </label>
+            <label className="block space-y-1 text-sm font-medium">Mensagem de confirmação após o envio
+              <Textarea required maxLength={500} value={confirmationMessage} onChange={(event) => setConfirmationMessage(event.target.value)} />
+              <span className="block text-xs font-normal text-muted-foreground">Será exibida após o contato enviar as respostas, com ou sem colaboração Pix.</span>
             </label>
             <fieldset className="space-y-2 rounded-xl border p-4">
               <legend className="px-1 text-sm font-medium">Como o formulário será usado?</legend>

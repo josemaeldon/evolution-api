@@ -12,6 +12,7 @@ export type ChatForm = {
   id: string;
   title: string;
   description: string | null;
+  confirmationMessage: string;
   fields: FormField[];
   sections: string[] | null;
   mode: "single" | "permanent";

@@ -240,6 +240,7 @@ model ChatForm {
   instanceId  String
   title       String       @db.VarChar(120)
   description String?      @db.VarChar(1000)
+  confirmationMessage String @default("Respostas enviadas. Obrigado!") @db.VarChar(500)
   fields      Json         @db.JsonB
   sections    Json?        @db.JsonB
   mode        String       @default("single") @db.VarChar(12)
