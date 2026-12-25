@@ -1,5 +1,7 @@
 import PDFDocument from 'pdfkit';
 
+import type { ChatFormPdfOptions } from './chat-form-pdf-options.logic';
+
 export type FormHeader = {
   organization: string;
   subtitle: string;
@@ -9,7 +11,14 @@ export type FormHeader = {
   rightLogo?: string;
 };
 
-export type PdfForm = { id: string; instanceId: string; title: string; description: string | null; fields: unknown };
+export type PdfForm = {
+  id: string;
+  instanceId: string;
+  title: string;
+  description: string | null;
+  fields: unknown;
+  sections?: unknown;
+};
 type Field = { id: string; label: string; type: string; options?: string[] };
 
 function imageBuffer(value?: string): Buffer | null {
@@ -20,19 +29,32 @@ function imageBuffer(value?: string): Buffer | null {
 export function createChatFormPdf(
   form: PdfForm,
   header: Partial<FormHeader>,
-  invites: { submission: { answers: unknown } | null }[],
+  invites: { submission: { answers: unknown; section?: string | null } | null }[],
+  options?: ChatFormPdfOptions,
 ): Promise<Buffer> {
   const fields = form.fields as Field[];
-  const category = fields.find((field) => field.type === 'select');
-  const groups = category?.options?.length ? [...category.options] : ['Respostas'];
+  const sections = Array.isArray(form.sections) ? (form.sections as string[]) : [];
+  const category = sections.length ? undefined : fields.find((field) => field.type === 'select');
+  const groups = options?.filters.section
+    ? [options.filters.section]
+    : sections.length
+      ? [...sections]
+      : category?.options?.length
+        ? [...category.options]
+        : ['Respostas'];
   if (
-    category &&
+    (sections.length || category) &&
     invites.some(
       ({ submission }) =>
-        !groups.includes(String((submission?.answers as Record<string, unknown>)?.[category.id] || '')),
+        !groups.includes(
+          sections.length
+            ? String(submission?.section || '')
+            : String((submission?.answers as Record<string, unknown>)?.[category!.id] || ''),
+        ),
     )
   )
-    groups.push('Sem categoria');
+    groups.push(sections.length ? 'Sem seção' : 'Sem categoria');
+  const selectedFields = fields.filter((field) => !options || options.fieldIds.includes(field.id));
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ size: 'A4', margin: 44, bufferPages: true });
     const chunks: Buffer[] = [];
@@ -69,14 +91,15 @@ export function createChatFormPdf(
     center(header.detail || '', 8, true);
     center(header.contact || '', 7);
     doc.y = Math.max(doc.y + 18, 130);
-    doc.fillColor('#172033').font('Helvetica-Bold').fontSize(17).text(form.title, { align: 'center' });
+    doc.fillColor('#172033').font('Helvetica-Bold').fontSize(17).text(form.title, 44, doc.y, {
+      width: 507,
+      align: 'center',
+    });
     if (form.description)
-      doc.font('Helvetica').fontSize(9).fillColor('#475569').text(form.description, { align: 'center' });
-    doc
-      .moveDown(0.5)
-      .font('Helvetica')
-      .fontSize(8)
-      .text(`${invites.length} resposta(s) · Gerado em ${new Date().toLocaleString('pt-BR')}`, { align: 'center' });
+      doc.font('Helvetica').fontSize(9).fillColor('#475569').text(form.description, 44, doc.y, {
+        width: 507,
+        align: 'center',
+      });
     doc.moveDown(2);
     for (const group of groups) {
       if (doc.y > 690) doc.addPage();
@@ -89,9 +112,13 @@ export function createChatFormPdf(
         .stroke();
       doc.moveDown(0.8);
       const items = invites.filter(({ submission }) => {
-        if (!category) return true;
-        const value = String((submission?.answers as Record<string, unknown>)?.[category.id] || '');
-        return group === 'Sem categoria' ? !groups.slice(0, -1).includes(value) : value === group;
+        if (!sections.length && !category) return true;
+        const value = sections.length
+          ? String(submission?.section || '')
+          : String((submission?.answers as Record<string, unknown>)?.[category!.id] || '');
+        return group === 'Sem seção' || group === 'Sem categoria'
+          ? !groups.slice(0, -1).includes(value)
+          : value === group;
       });
       if (!items.length)
         doc
@@ -102,11 +129,14 @@ export function createChatFormPdf(
       for (const invite of items) {
         if (doc.y > 710) doc.addPage();
         const answers = invite.submission?.answers as Record<string, unknown>;
-        const detail = fields
-          .filter((field) => field.id !== category?.id)
-          .map(
-            (field) =>
-              `${field.label}: ${answers?.[field.id] === true ? 'Sim' : answers?.[field.id] === false ? 'Não' : String(answers?.[field.id] || '—')}`,
+        const detail = selectedFields
+          .filter((field) => sections.length || field.id !== category?.id)
+          .map((field) =>
+            answers?.[field.id] === true
+              ? 'Sim'
+              : answers?.[field.id] === false
+                ? 'Não'
+                : String(answers?.[field.id] || '—'),
           )
           .join('  ·  ');
         doc
@@ -127,12 +157,10 @@ export function createChatFormPdf(
         .font('Helvetica')
         .fontSize(7)
         .fillColor('#64748b')
-        .text(
-          `${header.organization || form.title} · ${new Date().toLocaleDateString('pt-BR')} · Página ${index + 1}/${count}`,
-          44,
-          780,
-          { width: 507, align: 'right' },
-        );
+        .text(`${header.organization || form.title} · Página ${index + 1}/${count}`, 44, 780, {
+          width: 507,
+          align: 'right',
+        });
     }
     doc.end();
   });

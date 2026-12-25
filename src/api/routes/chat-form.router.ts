@@ -2,6 +2,11 @@ import { authGuard } from '@api/guards/auth.guard';
 import { prismaRepository } from '@api/server.module';
 import { type FormHeader } from '@api/services/chat-form-pdf.logic';
 import { renderChatFormPdf } from '@api/services/chat-form-pdf.service';
+import {
+  chatFormSubmissionWhere,
+  parseChatFormPdfOptions,
+  parseChatFormSections,
+} from '@api/services/chat-form-pdf-options.logic';
 import { enforceDeskAssignment } from '@api/services/desk.service';
 import { createExternalCharge } from '@api/services/external-pix.service';
 import { getManagerPrincipal } from '@api/services/manager-saas.service';
@@ -32,7 +37,13 @@ function allowPublicSubmission(key: string): boolean {
   });
   return true;
 }
-type Contribution = { enabled: boolean; amounts: number[]; allowCustom: boolean };
+type Contribution = {
+  enabled: boolean;
+  amounts: number[];
+  allowCustom: boolean;
+  provider?: string;
+  accountId?: string;
+};
 
 function parseContribution(value: unknown): Contribution | null {
   if (!value || typeof value !== 'object') return { enabled: false, amounts: [], allowCustom: false };
@@ -45,7 +56,40 @@ function parseContribution(value: unknown): Contribution | null {
   )
     return null;
   if (input.enabled && !input.allowCustom && !input.amounts.length) return null;
-  return { enabled: input.enabled, amounts: input.amounts as number[], allowCustom: input.allowCustom };
+  if (
+    (input.provider !== undefined || input.accountId !== undefined) &&
+    (!['sicoob', 'stripe', 'mercadopago'].includes(String(input.provider)) ||
+      typeof input.accountId !== 'string' ||
+      !input.accountId ||
+      input.accountId.length > 100)
+  )
+    return null;
+  return {
+    enabled: input.enabled,
+    amounts: input.amounts as number[],
+    allowCustom: input.allowCustom,
+    ...(input.enabled && input.provider && input.accountId
+      ? { provider: input.provider as string, accountId: input.accountId as string }
+      : {}),
+  };
+}
+
+async function validContributionAccount(instanceId: string, contribution: Contribution): Promise<boolean> {
+  if (!contribution.enabled) return true;
+  if (!contribution.provider || !contribution.accountId) return false;
+  if (contribution.provider === 'sicoob')
+    return Boolean(
+      await prismaRepository.sicoobPixConfig.findFirst({
+        where: { id: contribution.accountId, instanceId },
+        select: { id: true },
+      }),
+    );
+  return Boolean(
+    await prismaRepository.externalPixAccount.findFirst({
+      where: { id: contribution.accountId, instanceId, provider: contribution.provider },
+      select: { id: true },
+    }),
+  );
 }
 
 function parseHeader(value: unknown): FormHeader | null {
@@ -201,16 +245,22 @@ export class ChatFormRouter {
       const form = invite?.form || (await prismaRepository.chatForm.findUnique({ where: { publicToken: token } }));
       if (!form || (!invite && form.mode !== 'permanent'))
         return res.status(404).json(error('Formulário não encontrado'));
-      const provider = form.contribution
-        ? await prismaRepository.pixProviderPreference.findUnique({ where: { instanceId: form.instanceId } })
-        : null;
+      const contribution = form.contribution as Contribution | null;
+      const preference =
+        contribution?.enabled && !contribution.provider
+          ? await prismaRepository.pixProviderPreference.findUnique({ where: { instanceId: form.instanceId } })
+          : null;
       res.set('Cache-Control', 'no-store');
       return res.json({
         title: form.title,
         description: form.description,
         fields: form.fields,
-        contribution: form.contribution,
-        requiresPayerEmail: !!provider && provider.provider !== 'sicoob',
+        sections: form.sections || [],
+        contribution: contribution
+          ? { enabled: contribution.enabled, amounts: contribution.amounts, allowCustom: contribution.allowCustom }
+          : null,
+        requiresPayerEmail:
+          contribution?.enabled && (contribution.provider || preference?.provider || 'sicoob') !== 'sicoob',
         submitted: !!invite?.submission,
       });
     });
@@ -232,9 +282,15 @@ export class ChatFormRouter {
         return res.status(400).json(error('Identificador de envio inválido'));
       const answers = parseAnswers(form.fields as FormField[], req.body?.answers);
       if (!answers) return res.status(400).json(error('Confira os campos do formulário'));
+      const sections = Array.isArray(form.sections) ? (form.sections as string[]) : [];
+      const section = req.body?.section;
+      if (sections.length && (typeof section !== 'string' || !sections.includes(section)))
+        return res.status(400).json(error('Selecione uma seção válida'));
       const contribution = (form.contribution || { enabled: false, amounts: [], allowCustom: false }) as Contribution;
       const wantsPix = req.body?.contributionChoice === 'yes';
       const cents = req.body?.contributionAmountCents;
+      if (contribution.enabled && !['yes', 'no'].includes(req.body?.contributionChoice))
+        return res.status(400).json(error('Escolha se deseja colaborar via Pix'));
       if (
         wantsPix &&
         (!contribution.enabled ||
@@ -249,8 +305,7 @@ export class ChatFormRouter {
           where: { instanceId: form.instanceId },
         });
         if (
-          provider?.provider &&
-          provider.provider !== 'sicoob' &&
+          (contribution.provider || provider?.provider || 'sicoob') !== 'sicoob' &&
           (typeof req.body?.payerEmail !== 'string' ||
             !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(req.body.payerEmail) ||
             req.body.payerEmail.length > 254)
@@ -265,10 +320,16 @@ export class ChatFormRouter {
               data: { id: String(req.body?.submissionKey || ''), formId: form.id, remoteJid: 'manual' },
             }));
           return tx.chatFormSubmission.create({
-            data: { inviteId: target.id, fields: form.fields as Prisma.InputJsonValue, answers },
+            data: {
+              inviteId: target.id,
+              fields: form.fields as Prisma.InputJsonValue,
+              answers,
+              section: sections.length ? section : null,
+            },
           });
         });
         let paymentUrl: string | undefined;
+        let paymentCode: string | undefined;
         let contributionError: string | undefined;
         if (wantsPix) {
           try {
@@ -281,13 +342,14 @@ export class ChatFormRouter {
             const preference = await prismaRepository.pixProviderPreference.findUnique({
               where: { instanceId: instance.id },
             });
+            const provider = contribution.provider || preference?.provider || 'sicoob';
             const amount = (cents / 100).toFixed(2);
             const baseUrl = configService.get('SERVER').URL || `${req.protocol}://${req.get('host')}`;
             const payment =
-              preference?.provider && preference.provider !== 'sicoob'
+              provider !== 'sicoob'
                 ? await createExternalCharge(
                     instance,
-                    preference.provider,
+                    provider,
                     'form@public',
                     amount,
                     form.title.slice(0, 140),
@@ -295,6 +357,7 @@ export class ChatFormRouter {
                     req.body?.payerEmail,
                     form.title.slice(0, 60),
                     false,
+                    contribution.accountId,
                   )
                 : await createSicoobCharge(
                     instance,
@@ -304,8 +367,10 @@ export class ChatFormRouter {
                     baseUrl,
                     form.title.slice(0, 60),
                     false,
+                    contribution.accountId,
                   );
             paymentUrl = payment.paymentUrl;
+            paymentCode = payment.code;
             await prismaRepository.chatFormSubmission.update({
               where: { id: submission.id },
               data: { paymentId: payment.id },
@@ -315,11 +380,30 @@ export class ChatFormRouter {
               'Respostas salvas, mas não foi possível gerar o Pix. Contate o responsável pelo formulário.';
           }
         }
-        return res.status(201).json({ submitted: true, paymentUrl, contributionError });
+        return res.status(201).json({ submitted: true, paymentUrl, paymentCode, contributionError });
       } catch (cause: any) {
         if (cause?.code === 'P2002') return res.status(409).json(error('Este formulário já foi respondido'));
         throw cause;
       }
+    });
+
+    this.router.get('/:instanceName/payment-accounts', authGuard.apikey, async (req, res) => {
+      const instance = await prismaRepository.instance.findUnique({
+        where: { name: req.params.instanceName },
+        select: { id: true },
+      });
+      if (!instance) return res.status(404).json(error('Instância não encontrada'));
+      const [sicoob, external] = await Promise.all([
+        prismaRepository.sicoobPixConfig.findMany({
+          where: { instanceId: instance.id },
+          select: { id: true, accountName: true, selected: true },
+        }),
+        prismaRepository.externalPixAccount.findMany({
+          where: { instanceId: instance.id },
+          select: { id: true, provider: true, accountName: true, selected: true },
+        }),
+      ]);
+      return res.json([...sicoob.map((account) => ({ ...account, provider: 'sicoob' })), ...external]);
     });
 
     this.router.get('/:instanceName', authGuard.apikey, async (req, res) => {
@@ -397,6 +481,7 @@ export class ChatFormRouter {
       const title = String(req.body?.title || '').trim();
       const description = String(req.body?.description || '').trim();
       const fields = parseFields(req.body?.fields);
+      const sections = parseChatFormSections(req.body?.sections);
       const mode =
         req.body?.mode === 'permanent'
           ? 'permanent'
@@ -404,14 +489,17 @@ export class ChatFormRouter {
             ? 'single'
             : null;
       const contribution = parseContribution(req.body?.contribution);
-      if (!title || title.length > 120 || description.length > 1000 || !fields || !mode || !contribution)
+      if (!title || title.length > 120 || description.length > 1000 || !fields || !sections || !mode || !contribution)
         return res.status(400).json(error('Informe título e campos válidos'));
+      if (!(await validContributionAccount(instance.id, contribution)))
+        return res.status(400).json(error('Selecione uma conta Pix válida para este formulário'));
       const form = await prismaRepository.chatForm.create({
         data: {
           instanceId: instance.id,
           title,
           description: description || null,
           fields,
+          sections,
           mode,
           publicToken: mode === 'permanent' ? randomBytes(24).toString('base64url') : null,
           contribution,
@@ -433,6 +521,7 @@ export class ChatFormRouter {
       const title = String(req.body?.title || '').trim();
       const description = String(req.body?.description || '').trim();
       const fields = parseFields(req.body?.fields);
+      const sections = parseChatFormSections(req.body?.sections);
       const mode =
         req.body?.mode === 'permanent'
           ? 'permanent'
@@ -440,14 +529,17 @@ export class ChatFormRouter {
             ? 'single'
             : null;
       const contribution = parseContribution(req.body?.contribution);
-      if (!title || title.length > 120 || description.length > 1000 || !fields || !mode || !contribution)
+      if (!title || title.length > 120 || description.length > 1000 || !fields || !sections || !mode || !contribution)
         return res.status(400).json(error('Informe título e campos válidos'));
+      if (!(await validContributionAccount(instance.id, contribution)))
+        return res.status(400).json(error('Selecione uma conta Pix válida para este formulário'));
       const updated = await prismaRepository.chatForm.update({
         where: { id: form.id },
         data: {
           title,
           description: description || null,
           fields,
+          sections,
           mode,
           publicToken: mode === 'permanent' ? form.publicToken || randomBytes(24).toString('base64url') : null,
           contribution,
@@ -483,8 +575,16 @@ export class ChatFormRouter {
       if (!form) return res.status(404).json(error('Formulário não encontrado'));
       const page = Number(req.query.page || 0);
       if (!Number.isInteger(page) || page < 0 || page > 100000) return res.status(400).json(error('Página inválida'));
+      let rawOptions: unknown;
+      try {
+        rawOptions = req.query.options ? JSON.parse(String(req.query.options)) : undefined;
+      } catch {
+        return res.status(400).json(error('Filtros inválidos'));
+      }
+      const options = parseChatFormPdfOptions(form.fields, form.sections, rawOptions);
+      if (!options) return res.status(400).json(error('Filtros inválidos'));
       const invites = await prismaRepository.chatFormInvite.findMany({
-        where: { formId: form.id, submission: { isNot: null } },
+        where: { formId: form.id, submission: { is: chatFormSubmissionWhere(options) } },
         include: { submission: true },
         orderBy: { createdAt: 'desc' },
         skip: page * 50,
@@ -512,6 +612,7 @@ export class ChatFormRouter {
             names.get(invite.remoteJid) ||
             (invite.remoteJid === 'manual' ? 'Link compartilhado' : invite.remoteJid.split('@')[0]),
           answers: invite.submission!.answers,
+          section: invite.submission!.section,
           fields: invite.submission!.fields,
           payment: invite.submission!.paymentId ? paymentById.get(invite.submission!.paymentId) || null : null,
           createdAt: invite.submission!.createdAt,
@@ -571,7 +672,15 @@ export class ChatFormRouter {
         where: { id: req.params.formId, instanceId: instance.id },
       });
       if (!form) return res.status(404).json(error('Formulário não encontrado'));
-      const pdf = await renderChatFormPdf(form);
+      let rawOptions: unknown;
+      try {
+        rawOptions = req.query.options ? JSON.parse(String(req.query.options)) : undefined;
+      } catch {
+        return res.status(400).json(error('Filtros do PDF inválidos'));
+      }
+      const options = parseChatFormPdfOptions(form.fields, form.sections, rawOptions);
+      if (!options) return res.status(400).json(error('Filtros do PDF inválidos'));
+      const pdf = await renderChatFormPdf(form, options);
       res.set('Content-Type', 'application/pdf');
       res.set('Content-Disposition', `attachment; filename="respostas-${form.id}.pdf"`);
       res.set('Cache-Control', 'no-store');
@@ -604,14 +713,13 @@ export class ChatFormRouter {
       if (!instance) return res.status(404).json(error('Instância não encontrada'));
       const form = await prismaRepository.chatForm.findFirst({
         where: { id: req.params.formId, instanceId: instance.id },
-        select: { id: true },
       });
       if (!form) return res.status(404).json(error('Formulário não encontrado'));
       return res.json(
         await prismaRepository.chatFormPdfSchedule.findMany({
           where: { formId: form.id },
           orderBy: { runAt: 'desc' },
-          take: 30,
+          take: 100,
         }),
       );
     });
@@ -624,20 +732,33 @@ export class ChatFormRouter {
       if (!instance) return res.status(404).json(error('Instância não encontrada'));
       const form = await prismaRepository.chatForm.findFirst({
         where: { id: req.params.formId, instanceId: instance.id },
-        select: { id: true },
       });
       if (!form) return res.status(404).json(error('Formulário não encontrado'));
-      const remoteJid = String(req.body?.remoteJid || '');
+      const remoteJids = Array.isArray(req.body?.remoteJids) ? req.body.remoteJids : [req.body?.remoteJid];
       const runAt = new Date(req.body?.runAt);
+      const recurrence = req.body?.recurrence || 'once';
       if (
-        !/^\d{8,15}@s\.whatsapp\.net$/.test(remoteJid) ||
+        !Array.isArray(remoteJids) ||
+        !remoteJids.length ||
+        remoteJids.length > 20 ||
+        remoteJids.some((jid) => typeof jid !== 'string' || !/^\d{8,15}@s\.whatsapp\.net$/.test(jid)) ||
+        new Set(remoteJids).size !== remoteJids.length ||
+        !['once', 'daily', 'weekly', 'monthly'].includes(recurrence) ||
         !Number.isFinite(runAt.getTime()) ||
         runAt.getTime() < Date.now() + 60_000 ||
         runAt.getTime() > Date.now() + 365 * 24 * 3600_000
       )
         return res.status(400).json(error('Informe contato, data e horário futuros válidos'));
-      const job = await prismaRepository.chatFormPdfSchedule.create({ data: { formId: form.id, remoteJid, runAt } });
-      return res.status(201).json(job);
+      const options = parseChatFormPdfOptions(form.fields, form.sections, req.body?.options);
+      if (!options) return res.status(400).json(error('Filtros do PDF inválidos'));
+      const jobs = await prismaRepository.$transaction(
+        remoteJids.map((remoteJid: string) =>
+          prismaRepository.chatFormPdfSchedule.create({
+            data: { formId: form.id, remoteJid, runAt, options, recurrence, anchorDay: runAt.getUTCDate() },
+          }),
+        ),
+      );
+      return res.status(201).json({ jobs });
     });
 
     this.router.delete('/:instanceName/:formId/schedules/:scheduleId', authGuard.apikey, async (req, res) => {

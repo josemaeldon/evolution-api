@@ -1,17 +1,24 @@
 import { prismaRepository, sendMessageController } from '@api/server.module';
 
 import { createChatFormPdf, type FormHeader, type PdfForm } from './chat-form-pdf.logic';
+import {
+  type ChatFormPdfOptions,
+  chatFormSubmissionWhere,
+  parseChatFormPdfOptions,
+} from './chat-form-pdf-options.logic';
+import { type ChatFormRecurrence, nextChatFormRunAt } from './chat-form-schedule.logic';
 
-export async function renderChatFormPdf(form: PdfForm): Promise<Buffer> {
+export async function renderChatFormPdf(form: PdfForm, options?: ChatFormPdfOptions): Promise<Buffer> {
+  const resolved = options || parseChatFormPdfOptions(form.fields, form.sections, undefined)!;
   const headerRecord = await prismaRepository.chatFormHeader.findUnique({ where: { instanceId: form.instanceId } });
   const header = (headerRecord?.config || {}) as Partial<FormHeader>;
   const invites = await prismaRepository.chatFormInvite.findMany({
-    where: { formId: form.id, submission: { isNot: null } },
+    where: { formId: form.id, submission: { is: chatFormSubmissionWhere(resolved) } },
     include: { submission: true },
     orderBy: { createdAt: 'asc' },
     take: 1000,
   });
-  return createChatFormPdf(form, header, invites);
+  return createChatFormPdf(form, header, invites, resolved);
 }
 
 let processing = false;
@@ -27,16 +34,19 @@ export async function processChatFormPdfSchedules(): Promise<void> {
       where: { status: 'queued', runAt: { lte: new Date() } },
       include: { form: { include: { Instance: { select: { name: true } } } } },
       orderBy: { runAt: 'asc' },
-      take: 10,
+      take: 20,
     });
     for (const job of jobs) {
+      const claimedAt = new Date();
       const claim = await prismaRepository.chatFormPdfSchedule.updateMany({
         where: { id: job.id, status: 'queued' },
-        data: { status: 'sending', claimAt: new Date() },
+        data: { status: 'sending', claimAt: claimedAt },
       });
       if (!claim.count) continue;
       try {
-        const pdf = await renderChatFormPdf(job.form);
+        const options = parseChatFormPdfOptions(job.form.fields, job.form.sections, job.options);
+        if (!options) throw new Error('Os campos ou filtros do PDF programado não estão mais disponíveis');
+        const pdf = await renderChatFormPdf(job.form, options);
         await sendMessageController.sendMedia(
           { instanceName: job.form.Instance.name },
           {
@@ -48,13 +58,21 @@ export async function processChatFormPdfSchedules(): Promise<void> {
             media: pdf.toString('base64'),
           },
         );
-        await prismaRepository.chatFormPdfSchedule.update({
-          where: { id: job.id },
-          data: { status: 'sent', sentAt: new Date() },
+        const nextRunAt = nextChatFormRunAt(
+          job.runAt,
+          job.recurrence as ChatFormRecurrence,
+          new Date(),
+          job.anchorDay || undefined,
+        );
+        await prismaRepository.chatFormPdfSchedule.updateMany({
+          where: { id: job.id, status: 'sending', claimAt: claimedAt },
+          data: nextRunAt
+            ? { status: 'queued', runAt: nextRunAt, sentAt: new Date(), claimAt: null, error: null }
+            : { status: 'sent', sentAt: new Date() },
         });
       } catch (cause) {
-        await prismaRepository.chatFormPdfSchedule.update({
-          where: { id: job.id },
+        await prismaRepository.chatFormPdfSchedule.updateMany({
+          where: { id: job.id, status: 'sending', claimAt: claimedAt },
           data: { status: 'failed', error: String(cause).slice(0, 250) },
         });
       }

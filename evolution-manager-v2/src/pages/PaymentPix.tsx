@@ -20,6 +20,7 @@ type Charge = {
   paidAt?: string;
   expiresAt?: string;
   receiptSent?: boolean;
+  isFormContribution?: boolean;
 };
 
 export default function PaymentPix() {
@@ -124,7 +125,7 @@ export default function PaymentPix() {
                   {isPaid ? (
                     <>
                       <p className="font-semibold">Pagamento confirmado!</p>
-                      <p className="mt-1">{charge.provider === "sicoob" ? (charge.receiptSent ? "O comprovante foi enviado na conversa." : "O comprovante será enviado na conversa.") : "Pagamento confirmado pelo provedor."}</p>
+                      <p className="mt-1">{charge.isFormContribution ? "Sua colaboração foi confirmada pelo provedor." : charge.provider === "sicoob" ? (charge.receiptSent ? "O comprovante foi enviado na conversa." : "O comprovante será enviado na conversa.") : "Pagamento confirmado pelo provedor."}</p>
                     </>
                   ) : isExpired ? (
                     <p className="font-semibold">Esta cobrança expirou. Solicite um novo link.</p>

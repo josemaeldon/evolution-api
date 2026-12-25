@@ -27,7 +27,45 @@ const fieldTypes: { value: FormFieldType; label: string }[] = [
 
 const newField = (): FormField => ({ id: crypto.randomUUID(), label: "", type: "text", required: true });
 type HeaderConfig = { organization: string; subtitle: string; detail: string; contact: string; leftLogo?: string; rightLogo?: string };
+type PaymentAccount = { id: string; accountName: string; provider: string; selected: boolean };
+type PdfFilters = { section?: string; answers: Record<string, string | boolean> };
+type PdfOptions = { fieldIds: string[]; filters: PdfFilters };
 const emptyHeader: HeaderConfig = { organization: "", subtitle: "", detail: "", contact: "" };
+
+function FormFilters({ form, section, answers, onSectionChange, onAnswerChange }: {
+  form: ChatForm;
+  section: string;
+  answers: Record<string, string>;
+  onSectionChange: (value: string) => void;
+  onAnswerChange: (id: string, value: string) => void;
+}) {
+  return <div className="space-y-3 rounded-xl border bg-muted/20 p-4">
+    <p className="text-sm font-medium">Filtrar respostas</p>
+    <div className="grid gap-3 sm:grid-cols-2">
+      {!!form.sections?.length && <label className="space-y-1 text-xs">Seção
+        <select className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={section} onChange={(event) => onSectionChange(event.target.value)}>
+          <option value="">Todas as seções</option>{form.sections.map((item) => <option key={item} value={item}>{item}</option>)}
+        </select>
+      </label>}
+      {form.fields.map((field) => <label key={field.id} className="space-y-1 text-xs">{field.label}
+        {field.type === "select" || field.type === "checkbox" ? <select className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={answers[field.id] || ""} onChange={(event) => onAnswerChange(field.id, event.target.value)}>
+          <option value="">Qualquer valor</option>
+          {field.type === "checkbox" ? <><option value="true">Sim</option><option value="false">Não</option></> : field.options?.map((option) => <option key={option} value={option}>{option}</option>)}
+        </select> : <Input placeholder="Valor exato" value={answers[field.id] || ""} onChange={(event) => onAnswerChange(field.id, event.target.value)} />}
+      </label>)}
+    </div>
+  </div>;
+}
+
+function PdfFieldPicker({ form, selectedIds, onChange }: { form: ChatForm; selectedIds: string[]; onChange: (ids: string[]) => void }) {
+  return <fieldset className="space-y-2 rounded-xl border p-4">
+    <legend className="px-1 text-sm font-medium">Dados exibidos no PDF</legend>
+    <p className="text-xs text-muted-foreground">O PDF mostra somente os dados, sem os rótulos dos campos.</p>
+    <div className="grid gap-2 sm:grid-cols-2">{form.fields.map((field) => <label key={field.id} className="flex items-center gap-2 text-sm">
+      <input type="checkbox" checked={selectedIds.includes(field.id)} onChange={(event) => onChange(event.target.checked ? [...selectedIds, field.id] : selectedIds.filter((id) => id !== field.id))} />{field.label}
+    </label>)}</div>
+  </fieldset>;
+}
 
 export default function ChatForms() {
   const { instance } = useInstance();
@@ -40,9 +78,11 @@ export default function ChatForms() {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [mode, setMode] = useState<"single" | "permanent">("single");
+  const [sectionsText, setSectionsText] = useState("");
   const [contributionEnabled, setContributionEnabled] = useState(false);
   const [contributionAmounts, setContributionAmounts] = useState("");
   const [contributionCustom, setContributionCustom] = useState(false);
+  const [contributionAccount, setContributionAccount] = useState("");
   const [headerOpen, setHeaderOpen] = useState(false);
   const [header, setHeader] = useState<HeaderConfig>(emptyHeader);
   const [sharingUrl, setSharingUrl] = useState("");
@@ -50,6 +90,11 @@ export default function ChatForms() {
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [scheduleNumber, setScheduleNumber] = useState("");
   const [scheduleAt, setScheduleAt] = useState("");
+  const [scheduleRecurrence, setScheduleRecurrence] = useState<"once" | "daily" | "weekly" | "monthly">("once");
+  const [exportOpen, setExportOpen] = useState(false);
+  const [filterSection, setFilterSection] = useState("");
+  const [filterAnswers, setFilterAnswers] = useState<Record<string, string>>({});
+  const [pdfFieldIds, setPdfFieldIds] = useState<string[] | null>(null);
   const [fields, setFields] = useState<FormField[]>(() => [newField()]);
   const [page, setPage] = useState(0);
   const [editingSubmissionId, setEditingSubmissionId] = useState<string | null>(null);
@@ -60,10 +105,21 @@ export default function ChatForms() {
     queryFn: async () => (await api.get(`/forms/${instance?.name}`)).data,
     enabled: !!instance?.name,
   });
+  const { data: paymentAccounts = [] } = useQuery<PaymentAccount[]>({
+    queryKey: ["chatFormPaymentAccounts", instance?.name],
+    queryFn: async () => (await api.get(`/forms/${instance?.name}/payment-accounts`)).data,
+    enabled: !!instance?.name,
+  });
   const selected = forms.find((form) => form.id === selectedId);
+  const filters: PdfFilters = {
+    ...(filterSection ? { section: filterSection } : {}),
+    answers: Object.fromEntries(Object.entries(filterAnswers).filter(([, value]) => value !== "").map(([id, value]) => [id, selected?.fields.find((field) => field.id === id)?.type === "checkbox" ? value === "true" : value])),
+  };
+  const pdfOptions: PdfOptions = { fieldIds: pdfFieldIds === null ? selected?.fields.map((field) => field.id) || [] : pdfFieldIds, filters };
+  const listOptions = JSON.stringify({ fieldIds: selected?.fields.map((field) => field.id) || [], filters });
   const visibleForms = forms.filter((form) => `${form.title} ${form.description || ""}`.toLocaleLowerCase("pt-BR").includes(search.toLocaleLowerCase("pt-BR")));
 
-  const { data: schedules = [], refetch: refreshSchedules } = useQuery<{ id: string; remoteJid: string; runAt: string; status: string }[]>({
+  const { data: schedules = [], refetch: refreshSchedules } = useQuery<{ id: string; remoteJid: string; runAt: string; status: string; recurrence: string; sentAt: string | null }[]>({
     queryKey: ["chatFormSchedules", instance?.name, selectedId],
     queryFn: async () => (await api.get(`/forms/${instance?.name}/${selectedId}/schedules`)).data,
     enabled: !!instance?.name && !!selectedId,
@@ -74,21 +130,23 @@ export default function ChatForms() {
     if (formId && forms.some((form) => form.id === formId)) setSelectedId(formId);
   }, [forms, searchParams]);
   const { data: submissionPage, isLoading: loadingSubmissions } = useQuery<{ items: FormSubmission[]; hasMore: boolean }>({
-    queryKey: ["chatFormSubmissions", instance?.name, selectedId, page],
-    queryFn: async () => (await api.get(`/forms/${instance?.name}/${selectedId}/submissions`, { params: { page } })).data,
+    queryKey: ["chatFormSubmissions", instance?.name, selectedId, page, listOptions],
+    queryFn: async () => (await api.get(`/forms/${instance?.name}/${selectedId}/submissions`, { params: { page, options: listOptions } })).data,
     enabled: !!instance?.name && !!selectedId,
   });
   const submissions = submissionPage?.items || [];
 
   const exportSubmissions = async () => {
     if (!instance || !selected) return;
+    if (!pdfOptions.fieldIds.length) { toast.error("Selecione pelo menos um campo para o PDF"); return; }
     try {
-      const response = await api.get(`/forms/${instance.name}/${selected.id}/pdf`, { responseType: "blob" });
+      const response = await api.get(`/forms/${instance.name}/${selected.id}/pdf`, { params: { options: JSON.stringify(pdfOptions) }, responseType: "blob" });
       const url = URL.createObjectURL(new Blob([response.data], { type: "application/pdf" }));
       const link = document.createElement("a");
       link.href = url;
       link.download = `respostas-${selected.title.replace(/[^a-z0-9-]/gi, "-")}.pdf`;
       link.click();
+      setExportOpen(false);
       setTimeout(() => URL.revokeObjectURL(url), 30000);
     } catch { toast.error("Não foi possível gerar o PDF"); }
   };
@@ -158,16 +216,19 @@ export default function ChatForms() {
 
   const schedulePdf = async () => {
     if (!instance || !selected) return;
-    const digits = scheduleNumber.replace(/\D/g, "");
-    if (!/^\d{8,15}$/.test(digits) || !scheduleAt) {
-      toast.error("Informe número com DDI, data e horário");
+    const numbers = scheduleNumber.split(/[\n,;]+/).map((value) => value.trim()).filter(Boolean);
+    const normalizedNumbers = numbers.map((value) => value.replace(/^\+/, ""));
+    if (!numbers.length || numbers.length > 20 || numbers.some((value) => !/^\+?\d{8,15}$/.test(value)) || new Set(normalizedNumbers).size !== numbers.length || !scheduleAt) {
+      toast.error("Informe até 20 números diferentes com DDI, separados por linha");
       return;
     }
     try {
-      await api.post(`/forms/${instance.name}/${selected.id}/schedules`, { remoteJid: `${digits}@s.whatsapp.net`, runAt: new Date(scheduleAt).toISOString() });
+      if (!pdfOptions.fieldIds.length) { toast.error("Selecione pelo menos um campo para o PDF"); return; }
+      await api.post(`/forms/${instance.name}/${selected.id}/schedules`, { remoteJids: normalizedNumbers.map((value) => `${value}@s.whatsapp.net`), runAt: new Date(scheduleAt).toISOString(), recurrence: scheduleRecurrence, options: pdfOptions });
       await refreshSchedules();
       setScheduleOpen(false);
       setScheduleNumber("");
+      setScheduleRecurrence("once");
       setScheduleAt("");
       toast.success("Envio do PDF programado");
     } catch (cause: any) { toast.error(cause?.response?.data?.error || "Não foi possível programar o envio"); }
@@ -178,9 +239,11 @@ export default function ChatForms() {
     setTitle("");
     setDescription("");
     setMode("single");
+    setSectionsText("");
     setContributionEnabled(false);
     setContributionAmounts("");
     setContributionCustom(false);
+    setContributionAccount("");
     setFields([newField()]);
     setCreating(true);
   };
@@ -190,9 +253,11 @@ export default function ChatForms() {
     setTitle(form.title);
     setDescription(form.description || "");
     setMode(form.mode || "single");
+    setSectionsText((form.sections || []).join("\n"));
     setContributionEnabled(Boolean(form.contribution?.enabled));
     setContributionAmounts((form.contribution?.amounts || []).map((cents) => (cents / 100).toFixed(2).replace(".", ",")).join("\n"));
     setContributionCustom(Boolean(form.contribution?.allowCustom));
+    setContributionAccount(form.contribution?.provider && form.contribution.accountId ? `${form.contribution.provider}:${form.contribution.accountId}` : "");
     setFields(form.fields.map((field) => ({ ...field, options: field.options ? [...field.options] : undefined })));
     setCreating(true);
   };
@@ -246,6 +311,10 @@ export default function ChatForms() {
       ...(field.type === "select" ? { options: (field.options || []).map((option) => option.trim()).filter(Boolean) } : { options: undefined }),
     }));
     if (!title.trim()) { toast.error("Informe o título do formulário"); return; }
+    const sections = sectionsText.split("\n").map((item) => item.trim()).filter(Boolean);
+    if (!sections.length || sections.length > 30 || sections.some((item) => item.length > 120) || new Set(sections).size !== sections.length) {
+      toast.error("Informe de 1 a 30 seções diferentes, uma por linha"); return;
+    }
     const invalidField = clean.findIndex((field) => !field.label || (field.type === "select" && (field.options?.length || 0) < 2));
     if (invalidField >= 0) {
       toast.error(clean[invalidField].label ? `Campo ${invalidField + 1}: informe pelo menos duas opções` : `Campo ${invalidField + 1}: informe a pergunta ou remova o campo`);
@@ -255,7 +324,9 @@ export default function ChatForms() {
     if (contributionEnabled && (amounts.some((amount) => !Number.isInteger(amount) || amount < 1 || amount > 99999999999) || (!amounts.length && !contributionCustom))) {
       toast.error("Configure valores Pix válidos ou habilite outro valor"); return;
     }
-    const payload = { title: title.trim(), description: description.trim(), fields: clean, mode, contribution: { enabled: contributionEnabled, amounts, allowCustom: contributionCustom } };
+    const account = paymentAccounts.find((item) => `${item.provider}:${item.id}` === contributionAccount);
+    if (contributionEnabled && !account) { toast.error("Selecione a conta Pix deste formulário"); return; }
+    const payload = { title: title.trim(), description: description.trim(), fields: clean, sections, mode, contribution: { enabled: contributionEnabled, amounts, allowCustom: contributionCustom, ...(account && contributionEnabled ? { provider: account.provider, accountId: account.id } : {}) } };
     setSaving(true);
     try {
       const response = editingFormId
@@ -265,6 +336,9 @@ export default function ChatForms() {
       setSelectedId(response.data.id);
       setSearchParams({ formId: response.data.id }, { replace: true });
       setPage(0);
+      setFilterSection("");
+      setFilterAnswers({});
+      setPdfFieldIds(null);
       setCreating(false);
       setTitle("");
       setDescription("");
@@ -305,6 +379,9 @@ export default function ChatForms() {
                 setSelectedId(form.id);
                 setSearchParams({ formId: form.id }, { replace: true });
                 setPage(0);
+                setFilterSection("");
+                setFilterAnswers({});
+                setPdfFieldIds(null);
               }}
               className={`flex w-full items-start gap-3 rounded-xl border p-4 text-left transition-colors hover:bg-accent ${selectedId === form.id ? "border-primary bg-primary/5" : "bg-card"}`}>
               <ClipboardList className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
@@ -334,7 +411,7 @@ export default function ChatForms() {
                 <div className="flex flex-wrap gap-2">
                   <Button type="button" variant="outline" size="sm" onClick={createLink}><Copy className="mr-1 h-4 w-4" /> Link e QR Code</Button>
                   <Button type="button" variant="outline" size="sm" onClick={() => setScheduleOpen(true)}>Programar PDF</Button>
-                  <Button type="button" variant="outline" size="sm" onClick={exportSubmissions}><Download className="mr-1 h-4 w-4" /> Exportar PDF</Button>
+                  <Button type="button" variant="outline" size="sm" onClick={() => setExportOpen(true)}><Download className="mr-1 h-4 w-4" /> Exportar PDF</Button>
                   <Button type="button" variant="outline" size="sm" onClick={() => startEdit(selected)}><Pencil className="mr-1 h-4 w-4" /> Editar</Button>
                   <Button type="button" variant="ghost" size="sm" onClick={() => deleteForm(selected)}><Trash2 className="mr-1 h-4 w-4" /> Excluir</Button>
                 </div>
@@ -343,12 +420,13 @@ export default function ChatForms() {
               {schedules.length > 0 && <div className="mt-5 rounded-lg border p-4">
                 <h3 className="text-sm font-medium">PDFs programados</h3>
                 <div className="mt-2 space-y-2">{schedules.map((job) => <div key={job.id} className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span>{job.remoteJid.split("@")[0]} · {new Date(job.runAt).toLocaleString("pt-BR")} · {job.status === "queued" ? "Aguardando" : job.status === "sent" ? "Envio solicitado" : job.status === "failed" ? "Falhou" : job.status === "uncertain" ? "Resultado incerto" : job.status === "cancelled" ? "Cancelado" : "Enviando"}</span>
+                  <span>{job.remoteJid.split("@")[0]} · {new Date(job.runAt).toLocaleString("pt-BR")} · {job.recurrence === "daily" ? "Diário" : job.recurrence === "weekly" ? "Semanal" : job.recurrence === "monthly" ? "Mensal" : "Único"} · {job.status === "queued" ? (job.sentAt ? "Próximo envio" : "Aguardando") : job.status === "sent" ? "Envio solicitado" : job.status === "failed" ? "Falhou" : job.status === "uncertain" ? "Resultado incerto" : job.status === "cancelled" ? "Cancelado" : "Enviando"}</span>
                   {job.status === "queued" && <Button size="sm" variant="ghost" onClick={async () => { await api.delete(`/forms/${instance?.name}/${selected.id}/schedules/${job.id}`); await refreshSchedules(); }}>Cancelar</Button>}
                 </div>)}</div>
               </div>}
               <div className="mt-5 border-t pt-5">
                 <h3 className="font-medium">Respostas por contato</h3>
+                <div className="mt-3"><FormFilters form={selected} section={filterSection} answers={filterAnswers} onSectionChange={(value) => { setFilterSection(value); setPage(0); }} onAnswerChange={(id, value) => { setFilterAnswers((current) => ({ ...current, [id]: value })); setPage(0); }} /></div>
                 {loadingSubmissions && <p className="mt-3 text-sm text-muted-foreground">Carregando respostas...</p>}
                 {!loadingSubmissions && !submissions.length && <p className="mt-3 text-sm text-muted-foreground">Ainda não há respostas.</p>}
                 <div className="mt-3 space-y-3">
@@ -359,6 +437,7 @@ export default function ChatForms() {
                         <time className="text-xs text-muted-foreground">{new Date(submission.createdAt).toLocaleString("pt-BR")}</time>
                       </div>
                       <p className="text-xs text-muted-foreground">{submission.remoteJid === "manual" ? "Resposta pelo link" : submission.remoteJid.split("@")[0]}</p>
+                      {submission.section && <p className="text-xs font-medium">Seção: {submission.section}</p>}
                       {submission.payment && <p className="mt-1 text-xs font-medium">Pix: {submission.payment.status === "paid" ? "Pago" : "Pendente"} · R$ {submission.payment.charge.amount?.replace(".", ",")}</p>}
                       <dl className="mt-3 grid gap-2 sm:grid-cols-2">
                         {submission.fields.map((field) => (
@@ -439,7 +518,10 @@ export default function ChatForms() {
               <label className="flex items-start gap-2 text-sm"><input type="radio" name="formMode" checked={mode === "single"} onChange={() => setMode("single")} /> <span><strong>Único por envio</strong><br /><span className="text-muted-foreground">Cada link aceita uma resposta. Gere um link novo para cada conversa ou compartilhamento.</span></span></label>
               <label className="flex items-start gap-2 text-sm"><input type="radio" name="formMode" checked={mode === "permanent"} onChange={() => setMode("permanent")} /> <span><strong>Permanente</strong><br /><span className="text-muted-foreground">O mesmo link pode receber várias respostas.</span></span></label>
             </fieldset>
-            <p className="text-xs text-muted-foreground">Para separar o PDF em seções como no exemplo, use uma pergunta “Escolha única” para a categoria. A primeira lista de escolha organiza as respostas no PDF.</p>
+            <label className="block space-y-1 text-sm font-medium">Seções (uma por linha)
+              <Textarea placeholder={"Seção 1\nSeção 2"} value={sectionsText} onChange={(event) => setSectionsText(event.target.value)} />
+              <span className="block text-xs font-normal text-muted-foreground">O contato escolhe a seção antes de visualizar os campos. Cada seção aparece no PDF.</span>
+            </label>
             {fields.map((field, index) => (
               <div key={field.id} className="space-y-3 rounded-xl border p-4">
                 <div className="flex items-center justify-between">
@@ -491,7 +573,14 @@ export default function ChatForms() {
               <legend className="px-1 text-sm font-medium">Colaboração via Pix</legend>
               <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={contributionEnabled} onChange={(event) => setContributionEnabled(event.target.checked)} /> Oferecer colaboração ao responder</label>
               {contributionEnabled && <>
-                <p className="text-xs text-muted-foreground">Usa o provedor e a conta selecionados em Cobranças da instância. O visitante paga na página Pix após enviar as respostas.</p>
+                <p className="text-xs text-muted-foreground">O contato escolhe se quer colaborar antes de enviar. Após o envio, o QR Code e o código Pix aparecem na confirmação.</p>
+                <label className="block space-y-1 text-sm">Conta para receber o Pix
+                  <select className="h-10 w-full rounded-md border bg-background px-3" value={contributionAccount} onChange={(event) => setContributionAccount(event.target.value)} required>
+                    <option value="">Selecione uma conta</option>
+                    {paymentAccounts.map((account) => <option key={`${account.provider}:${account.id}`} value={`${account.provider}:${account.id}`}>{account.provider === "sicoob" ? "Sicoob" : account.provider === "stripe" ? "Stripe" : "Mercado Pago"} · {account.accountName}</option>)}
+                  </select>
+                </label>
+                {!paymentAccounts.length && <p className="text-xs text-destructive">Configure uma conta em Cobranças antes de habilitar a colaboração.</p>}
                 <label className="block space-y-1 text-sm">Valores sugeridos em R$ (um por linha)
                   <Textarea placeholder={"10,00\n25,00\n50,00"} value={contributionAmounts} onChange={(event) => setContributionAmounts(event.target.value)} />
                 </label>
@@ -501,9 +590,6 @@ export default function ChatForms() {
             <div className="flex flex-wrap gap-2">
               <Button type="button" variant="outline" disabled={fields.length >= 20} onClick={() => setFields((current) => [...current, newField()])}>
                 <Plus className="mr-2 h-4 w-4" /> Adicionar campo
-              </Button>
-              <Button type="button" variant="outline" disabled={fields.length >= 20 || fields.some((field) => field.type === "select")} onClick={() => setFields((current) => [{ id: crypto.randomUUID(), label: "Categoria", type: "select", required: true, options: ["Categoria 1", "Categoria 2"] }, ...current.filter((field) => field.label.trim())])}>
-                Adicionar categorias
               </Button>
               <Button type="button" disabled={saving} onClick={save}>
                 {saving ? "Salvando..." : editingFormId ? "Salvar alterações" : "Salvar formulário"}
@@ -538,12 +624,30 @@ export default function ChatForms() {
         </DialogContent>
       </Dialog>
 
+      <Dialog open={exportOpen} onOpenChange={setExportOpen}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader><DialogTitle>Exportar respostas</DialogTitle><DialogDescription>Escolha os dados e filtros que entram no PDF.</DialogDescription></DialogHeader>
+          {selected && <div className="space-y-4">
+            <FormFilters form={selected} section={filterSection} answers={filterAnswers} onSectionChange={(value) => { setFilterSection(value); setPage(0); }} onAnswerChange={(id, value) => { setFilterAnswers((current) => ({ ...current, [id]: value })); setPage(0); }} />
+            <PdfFieldPicker form={selected} selectedIds={pdfOptions.fieldIds} onChange={setPdfFieldIds} />
+            <Button onClick={exportSubmissions}><Download className="mr-2 h-4 w-4" /> Baixar PDF</Button>
+          </div>}
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={scheduleOpen} onOpenChange={setScheduleOpen}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader><DialogTitle>Programar envio do PDF</DialogTitle><DialogDescription>O PDF será gerado na data escolhida com as respostas disponíveis naquele momento.</DialogDescription></DialogHeader>
           <div className="space-y-3">
-            <label className="block space-y-1 text-sm">WhatsApp do contato com DDI<Input type="tel" placeholder="5591999999999" value={scheduleNumber} onChange={(event) => setScheduleNumber(event.target.value)} /></label>
+            {selected && <><FormFilters form={selected} section={filterSection} answers={filterAnswers} onSectionChange={(value) => { setFilterSection(value); setPage(0); }} onAnswerChange={(id, value) => { setFilterAnswers((current) => ({ ...current, [id]: value })); setPage(0); }} /><PdfFieldPicker form={selected} selectedIds={pdfOptions.fieldIds} onChange={setPdfFieldIds} /></>}
+            <label className="block space-y-1 text-sm">WhatsApp dos contatos com DDI (um por linha, até 20)<Textarea placeholder={"5591999999999\n5591888888888"} value={scheduleNumber} onChange={(event) => setScheduleNumber(event.target.value)} /></label>
             <label className="block space-y-1 text-sm">Data e horário<Input type="datetime-local" value={scheduleAt} onChange={(event) => setScheduleAt(event.target.value)} /></label>
+            <label className="block space-y-1 text-sm">Repetição
+              <select className="h-10 w-full rounded-md border bg-background px-3" value={scheduleRecurrence} onChange={(event) => setScheduleRecurrence(event.target.value as typeof scheduleRecurrence)}>
+                <option value="once">Enviar uma vez</option><option value="daily">Todos os dias</option><option value="weekly">Toda semana</option><option value="monthly">Todo mês</option>
+              </select>
+            </label>
+            {scheduleRecurrence !== "once" && <p className="text-xs text-muted-foreground">A repetição usa o mesmo horário UTC da primeira data e ignora horários perdidos. Cancelar interrompe os próximos envios.</p>}
             <Button onClick={schedulePdf}>Programar envio</Button>
           </div>
         </DialogContent>

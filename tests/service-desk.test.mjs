@@ -239,7 +239,7 @@ test('private transfer requests and open/reopen activity follow the conversation
 });
 test('attendance gate is enforced for human sends, reactions, form invites and bank charges; both providers migrate', () => {
   const worker = read('src/api/services/desk.service.ts');
-  assert.match(worker,/hasOpenedChat\(principal, ticket\)/);
+  assert.match(worker,/jids\.some\(\(jid: string\) => !hasOpenedChat\(principal, tickets\.find/);
   assert.match(worker,/if \(!principal\) return next\(\)/);
   assert.match(read('src/api/routes/sendMessage.router.ts'),/'sendReaction'\), \.\.\.guards, enforceDeskAssignment/);
   assert.match(read('src/api/routes/pix.router.ts'),/'\/create-sicoob\/:instanceName',\s+auth,\s+enforceDeskAssignment/);

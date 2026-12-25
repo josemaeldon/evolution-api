@@ -13,9 +13,10 @@ export type ChatForm = {
   title: string;
   description: string | null;
   fields: FormField[];
+  sections: string[] | null;
   mode: "single" | "permanent";
   publicToken: string | null;
-  contribution: { enabled: boolean; amounts: number[]; allowCustom: boolean } | null;
+  contribution: { enabled: boolean; amounts: number[]; allowCustom: boolean; provider?: string; accountId?: string } | null;
   createdAt: string;
 };
 
@@ -24,6 +25,7 @@ export type FormSubmission = {
   remoteJid: string;
   contactName: string;
   answers: Record<string, string | boolean>;
+  section: string | null;
   fields: FormField[];
   createdAt: string;
   payment?: { id: string; status: string; charge: { amount?: string } } | null;

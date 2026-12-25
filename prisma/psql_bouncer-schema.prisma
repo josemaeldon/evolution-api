@@ -241,6 +241,7 @@ model ChatForm {
   title       String       @db.VarChar(120)
   description String?      @db.VarChar(1000)
   fields      Json         @db.JsonB
+  sections    Json?        @db.JsonB
   mode        String       @default("single") @db.VarChar(12)
   publicToken String?      @unique @db.VarChar(32)
   contribution Json?       @db.JsonB
@@ -271,9 +272,12 @@ model ChatFormSubmission {
   inviteId   String         @unique
   fields     Json           @db.JsonB
   answers    Json           @db.JsonB
+  section    String?        @db.VarChar(120)
   paymentId  String?        @db.VarChar(32)
   createdAt  DateTime       @default(now())
   invite     ChatFormInvite @relation(fields: [inviteId], references: [id], onDelete: Cascade)
+
+  @@index([section])
 }
 
 model ChatFormHeader {
@@ -288,6 +292,9 @@ model ChatFormPdfSchedule {
   formId    String
   remoteJid String   @db.VarChar(100)
   runAt     DateTime
+  options   Json?    @db.JsonB
+  recurrence String  @default("once") @db.VarChar(10)
+  anchorDay Int?
   status    String   @default("queued") @db.VarChar(20)
   claimAt   DateTime?
   sentAt    DateTime?

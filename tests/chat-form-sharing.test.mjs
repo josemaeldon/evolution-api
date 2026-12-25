@@ -59,12 +59,103 @@ test('form PDF scheduling, header, contribution and QR are persisted and exposed
       assert.match(migration, new RegExp(name));
     }
   }
-  assert.match(route, /renderChatFormPdf\(form\)/);
+  assert.match(route, /renderChatFormPdf\(form, options\)/);
   assert.match(route, /createSicoobCharge\(/);
   assert.match(worker, /status: 'uncertain'/);
   assert.match(page, /Configurar Cabeçalho/);
   assert.match(page, /<QRCode value=\{sharingUrl\}/);
   assert.match(page, /downloadQr/);
+});
+
+test('Pix contribution uses the account chosen for the form and displays the provider code', () => {
+  const route = read('src/api/routes/chat-form.router.ts');
+  const manager = read('evolution-manager-v2/src/pages/instance/ChatForms/index.tsx');
+  const publicPage = read('evolution-manager-v2/src/pages/PublicChatForm.tsx');
+  const sicoob = read('src/api/services/sicoob-pix.service.ts');
+  const external = read('src/api/services/external-pix.service.ts');
+  const paymentPage = read('evolution-manager-v2/src/pages/PaymentPix.tsx');
+  assert.match(route, /validContributionAccount\(instance\.id, contribution\)/);
+  assert.match(route, /where: \{ id: contribution\.accountId, instanceId, provider: contribution\.provider \}/);
+  assert.match(route, /:instanceName\/payment-accounts/);
+  assert.match(route, /contribution\.provider \|\| preference\?\.provider \|\| 'sicoob'/);
+  assert.match(route, /paymentCode = payment\.code/);
+  assert.match(route, /contribution: contribution\s*\? \{ enabled: contribution\.enabled, amounts: contribution\.amounts, allowCustom: contribution\.allowCustom \}/);
+  assert.match(route, /'Escolha se deseja colaborar via Pix'/);
+  assert.match(manager, /Selecione a conta Pix deste formulário/);
+  assert.match(manager, /accountId: account\.id/);
+  assert.match(publicPage, /contributionChoice === "yes"/);
+  assert.match(publicPage, /<QRCode value=\{paymentCode\}/);
+  assert.match(publicPage, /navigator\.clipboard\.writeText\(paymentCode\)/);
+  assert.match(sicoob, /accountId \? \{ id: accountId \} : \{ selected: true \}/);
+  assert.match(external, /accountId \? \{ id: accountId \} : \{ selected: true \}/);
+  assert.match(paymentPage, /charge\.isFormContribution \? "Sua colaboração foi confirmada pelo provedor\."/);
+});
+
+test('PDF title spans the page and omits response count and generation time', () => {
+  const source = read('src/api/services/chat-form-pdf.logic.ts');
+  assert.match(source, /\.text\(form\.title, 44, doc\.y, \{/);
+  assert.match(source, /width: 507,\s*align: 'center'/);
+  assert.doesNotMatch(source, /resposta\(s\)|Gerado em/);
+});
+
+test('sections and PDF selections reject invalid values and build scoped filters', async () => {
+  const source = read('src/api/services/chat-form-pdf-options.logic.ts');
+  const { parseChatFormSections, parseChatFormPdfOptions, chatFormSubmissionWhere } = await import(`data:text/javascript,${encodeURIComponent(stripTypeScriptTypes(source))}`);
+  const fields = [{ id: 'name', type: 'text' }, { id: 'approved', type: 'checkbox' }];
+  assert.deepEqual(parseChatFormSections([' Centro ', 'Interior']), ['Centro', 'Interior']);
+  assert.equal(parseChatFormSections(['Centro', 'Centro']), null);
+  assert.equal(parseChatFormSections([]), null);
+  assert.equal(parseChatFormPdfOptions(fields, ['Centro'], { fieldIds: ['other'] }), null);
+  assert.equal(parseChatFormPdfOptions(fields, ['Centro'], { filters: { section: 'Outra' } }), null);
+  assert.equal(parseChatFormPdfOptions(fields, ['Centro'], { filters: { answers: { approved: 'sim' } } }), null);
+  const options = parseChatFormPdfOptions(fields, ['Centro'], {
+    fieldIds: ['name'], filters: { section: 'Centro', answers: { name: 'Ana', approved: true } },
+  });
+  assert.deepEqual(options, { fieldIds: ['name'], filters: { section: 'Centro', answers: { name: 'Ana', approved: true } } });
+  assert.deepEqual(chatFormSubmissionWhere(options), {
+    section: 'Centro', AND: [{ answers: { path: ['name'], equals: 'Ana' } }, { answers: { path: ['approved'], equals: true } }],
+  });
+});
+
+test('recurring PDF dates skip missed runs and retain the monthly day', async () => {
+  const source = read('src/api/services/chat-form-schedule.logic.ts');
+  const { nextChatFormRunAt } = await import(`data:text/javascript,${encodeURIComponent(stripTypeScriptTypes(source))}`);
+  const first = new Date('2026-01-31T12:00:00Z');
+  assert.equal(nextChatFormRunAt(first, 'once', new Date('2026-02-01T00:00:00Z')), null);
+  assert.equal(nextChatFormRunAt(first, 'daily', new Date('2026-02-03T13:00:00Z')).toISOString(), '2026-02-04T12:00:00.000Z');
+  assert.equal(nextChatFormRunAt(first, 'weekly', new Date('2026-02-07T13:00:00Z')).toISOString(), '2026-02-14T12:00:00.000Z');
+  const february = nextChatFormRunAt(first, 'monthly', new Date('2026-02-01T00:00:00Z'), 31);
+  assert.equal(february.toISOString(), '2026-02-28T12:00:00.000Z');
+  assert.equal(nextChatFormRunAt(february, 'monthly', new Date('2026-02-28T13:00:00Z'), 31).toISOString(), '2026-03-31T12:00:00.000Z');
+});
+
+test('section choice, filtered PDFs and multi-contact recurring schedules are wired end to end', () => {
+  const route = read('src/api/routes/chat-form.router.ts');
+  const worker = read('src/api/services/chat-form-pdf.service.ts');
+  const manager = read('evolution-manager-v2/src/pages/instance/ChatForms/index.tsx');
+  const publicPage = read('evolution-manager-v2/src/pages/PublicChatForm.tsx');
+  const renderer = read('src/api/services/chat-form-pdf.logic.ts');
+  const guard = read('src/api/services/desk.service.ts');
+  for (const provider of ['postgresql', 'psql_bouncer']) {
+    const schema = read(`prisma/${provider}-schema.prisma`);
+    const migration = read(`prisma/${provider}-migrations/20261225180000_chat_form_sections_pdf_options/migration.sql`);
+    for (const name of ['sections', 'section', 'options', 'recurrence', 'anchorDay']) {
+      assert.match(schema, new RegExp(name));
+      assert.match(migration, new RegExp(name));
+    }
+  }
+  assert.match(publicPage, /sectionConfirmed/);
+  assert.match(publicPage, /section, submissionKey/);
+  assert.match(route, /'Selecione uma seção válida'/);
+  assert.match(route, /chatFormSubmissionWhere\(options\)/);
+  assert.match(route, /remoteJids\.map/);
+  assert.match(guard, /rawJids = Array\.isArray\(req\.body\?\.remoteJids\)/);
+  assert.match(manager, /<FormFilters form=\{selected\}/);
+  assert.match(manager, /<PdfFieldPicker form=\{selected\}/);
+  assert.match(manager, /recurrence: scheduleRecurrence/);
+  assert.match(worker, /nextChatFormRunAt\(/);
+  assert.match(renderer, /const selectedFields = fields\.filter/);
+  assert.doesNotMatch(renderer, /`\$\{field\.label\}:/);
 });
 
 test('PDF renderer produces a document with category sections and two logos', async () => {

@@ -63,20 +63,27 @@ export const enforceDeskAssignment: RequestHandler = async (req, res, next) => {
     getManagerPrincipal(req) ||
     (req.get('x-cloudbr-chat') === '1' && globalManagerKey(req) ? { role: 'superadmin' as const } : undefined);
   if (!principal) return next();
-  const jid = normalizeDeskJid(req.body?.number || req.body?.remoteJid || req.body?.key?.remoteJid);
-  if (!jid) return next();
+  const rawJids = Array.isArray(req.body?.remoteJids)
+    ? req.body.remoteJids
+    : [req.body?.number || req.body?.remoteJid || req.body?.key?.remoteJid];
+  const jids = rawJids
+    .map((value: unknown) => normalizeDeskJid(value))
+    .filter((jid: string | null): jid is string => !!jid);
+  if (!jids.length) return next();
   try {
-    const ticket = await prismaRepository.deskTicket.findFirst({
+    const tickets = await prismaRepository.deskTicket.findMany({
       where: {
-        remoteJid: jid,
+        remoteJid: { in: jids },
         instance: {
           name: req.params.instanceName,
           ...('companyId' in principal && principal.companyId ? { companyId: principal.companyId } : {}),
         },
       },
-      select: { assigneeId: true, status: true, chatOpenedBy: true, chatOpenedAt: true },
+      select: { remoteJid: true, assigneeId: true, status: true, chatOpenedBy: true, chatOpenedAt: true },
     });
-    if (!hasOpenedChat(principal, ticket)) {
+    if (
+      jids.some((jid: string) => !hasOpenedChat(principal, tickets.find((ticket) => ticket.remoteJid === jid) || null))
+    ) {
       return res.status(409).json({ error: 'Clique em Abrir conversa antes de iniciar o atendimento.' });
     }
     return next();

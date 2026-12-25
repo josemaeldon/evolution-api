@@ -31,6 +31,7 @@ export async function createExternalCharge(
   payerEmail: unknown,
   title = 'Cobrança Pix',
   sendToWhatsapp = true,
+  accountId?: string,
 ) {
   if (
     !/^\d{1,8}\.\d{2}$/.test(amount) ||
@@ -45,7 +46,7 @@ export async function createExternalCharge(
   if (host.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(host.hostname))
     throw new SicoobError('Configure SERVER_URL com HTTPS');
   const account = await prismaRepository.externalPixAccount.findFirst({
-    where: { instanceId: instance.id, provider, selected: true },
+    where: { instanceId: instance.id, provider, ...(accountId ? { id: accountId } : { selected: true }) },
   });
   if (!account) throw new SicoobError('Selecione uma conta para gerar Pix');
   const id = randomBytes(16).toString('base64url');
@@ -117,7 +118,7 @@ export async function createExternalCharge(
         buttons: pixPaymentAction(paymentUrl),
       },
     );
-  return { id, txid, paymentUrl, amount };
+  return { id, txid, paymentUrl, amount, code };
 }
 export async function reconcileExternal(payment: PixPaymentLink) {
   if (!payment.accountId || !payment.txid || payment.notifiedAt) return;

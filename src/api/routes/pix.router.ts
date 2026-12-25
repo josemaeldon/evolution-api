@@ -554,6 +554,7 @@ export class PixRouter {
         paidAt: payment.paidAt,
         endToEndId: payment.endToEndId,
         receiptSent: Boolean(payment.notifiedAt),
+        isFormContribution: payment.remoteJid === 'form@public',
       });
     });
 

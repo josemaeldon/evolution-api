@@ -167,9 +167,10 @@ export async function createSicoobCharge(
   baseUrl: string,
   title = 'Cobrança Pix',
   sendToWhatsapp = true,
+  accountId?: string,
 ) {
   const config = await prismaRepository.sicoobPixConfig.findFirst({
-    where: { instanceId: instance.id, selected: true },
+    where: { instanceId: instance.id, ...(accountId ? { id: accountId } : { selected: true }) },
   });
   if (!config) throw new SicoobError('Configure a integração Sicoob antes de criar cobranças');
   if (!/^\d{1,8}\.\d{2}$/.test(amount) || Number(amount) <= 0) throw new SicoobError('Informe um valor válido');
@@ -231,7 +232,7 @@ export async function createSicoobCharge(
         buttons: pixPaymentAction(paymentUrl),
       },
     );
-  return { id, txid, paymentUrl, amount };
+  return { id, txid, paymentUrl, amount, code };
 }
 
 function receiptPdf(payment: PixPaymentLink, pix: BankPix): Promise<Buffer> {
