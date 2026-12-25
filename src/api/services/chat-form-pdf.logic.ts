@@ -27,6 +27,16 @@ export function chatFormPdfWritingLinePositions(startY: number, bottom = 750, sp
   return positions;
 }
 
+export function chatFormPdfSectionTargetY(
+  startY: number,
+  sectionIndex: number,
+  sectionCount: number,
+  bottom = 750,
+): number {
+  if (sectionCount <= 0) return bottom;
+  return startY + ((sectionIndex + 1) * (bottom - startY)) / sectionCount;
+}
+
 function imageBuffer(value?: string): Buffer | null {
   const match = /^data:image\/(?:png|jpeg);base64,([A-Za-z0-9+/=]+)$/.exec(value || '');
   return match ? Buffer.from(match[1], 'base64') : null;
@@ -125,37 +135,18 @@ export function createChatFormPdf(
     };
     let activeSection: string | undefined;
     drawPageHeader();
+    const firstPageBodyStart = doc.y;
     doc.on('pageAdded', () => drawPageHeader(activeSection));
-    const fillManualWritingLines = (sectionGroups: string[]) => {
-      doc.font('Helvetica-BoldOblique').fontSize(9);
-      const headingHeight =
-        doc.heightOfString('Linhas para complemento manual', { width: 507 }) + doc.currentLineHeight() * 0.35;
-      const labelsHeight = sectionGroups.reduce((height, group) => {
-        doc.font('Helvetica-Bold').fontSize(8);
-        return height + doc.heightOfString(group, { width: 507 }) + doc.currentLineHeight() * 0.2;
-      }, 0);
-      const lineCount = chatFormPdfWritingLinePositions(doc.y + headingHeight + labelsHeight).length;
-      if (lineCount < sectionGroups.length) return;
-      doc
-        .font('Helvetica-BoldOblique')
-        .fontSize(9)
-        .fillColor('#475569')
-        .text('Linhas para complemento manual', 44, doc.y, { width: 507 });
-      doc.moveDown(0.35);
-      const baseLines = Math.floor(lineCount / sectionGroups.length);
-      let extraLines = lineCount % sectionGroups.length;
-      for (const group of sectionGroups) {
-        doc.font('Helvetica-Bold').fontSize(8).fillColor('#475569').text(group, 44, doc.y, { width: 507 });
-        doc.moveDown(0.2);
-        const groupLines = baseLines + (extraLines > 0 ? 1 : 0);
-        if (extraLines > 0) extraLines--;
-        for (let index = 0; index < groupLines; index++) {
-          drawRule(doc.y);
-          doc.y += 24;
-        }
+    const fillSectionSpace = (targetY: number) => {
+      // Keep the same amount of printable vertical space available to each section.
+      // Existing responses consume their section's share; spare space stays directly
+      // below that section as blank writing lines.
+      while (doc.y + 24 <= targetY && doc.y + 24 <= 750) {
+        drawRule(doc.y);
+        doc.y += 24;
       }
     };
-    for (const group of groups) {
+    for (const [sectionIndex, group] of groups.entries()) {
       activeSection = group;
       if (doc.y > 690) doc.addPage();
       else drawSectionHeading(group);
@@ -199,8 +190,9 @@ export function createChatFormPdf(
         doc.moveDown(0.5);
       }
       doc.moveDown(1.2);
+      const targetY = chatFormPdfSectionTargetY(firstPageBodyStart, sectionIndex, groups.length);
+      fillSectionSpace(targetY);
     }
-    fillManualWritingLines(groups);
     const count = doc.bufferedPageRange().count;
     for (let index = 0; index < count; index++) {
       doc.switchToPage(index);

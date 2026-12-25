@@ -192,17 +192,21 @@ test('section choice, filtered PDFs and multi-contact recurring schedules are wi
   assert.match(worker, /nextChatFormRunAt\(/);
   assert.match(renderer, /const selectedFields = fields\.filter/);
   assert.match(renderer, /doc\.on\('pageAdded', \(\) => drawPageHeader\(activeSection\)\)/);
-  assert.match(renderer, /fillManualWritingLines\(groups\)/);
-  assert.doesNotMatch(renderer, /fillManualWritingLines\(\[group\]\)/);
+  assert.match(renderer, /fillSectionSpace\(targetY\)/);
+  assert.match(renderer, /chatFormPdfSectionTargetY\(firstPageBodyStart, sectionIndex, groups\.length\)/);
+  assert.doesNotMatch(renderer, /fillManualWritingLines/);
   assert.doesNotMatch(renderer, /`\$\{field\.label\}:/);
 });
 
 test('PDF renderer produces a document with category sections and two logos', async () => {
   const source = read('src/api/services/chat-form-pdf.logic.ts');
   const javascript = stripTypeScriptTypes(source).replace("from 'pdfkit'", `from '${import.meta.resolve('pdfkit')}'`);
-  const { createChatFormPdf, chatFormPdfWritingLinePositions } = await import(`data:text/javascript,${encodeURIComponent(javascript)}`);
+  const { createChatFormPdf, chatFormPdfSectionTargetY, chatFormPdfWritingLinePositions } = await import(`data:text/javascript,${encodeURIComponent(javascript)}`);
   assert.deepEqual(chatFormPdfWritingLinePositions(100, 180, 24), [100, 124, 148]);
   assert.deepEqual(chatFormPdfWritingLinePositions(732, 750, 24), []);
+  assert.equal(chatFormPdfSectionTargetY(180, 0, 3), 370);
+  assert.equal(chatFormPdfSectionTargetY(180, 1, 3), 560);
+  assert.equal(chatFormPdfSectionTargetY(180, 2, 3), 750);
   const logo = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/Z9kAAAAASUVORK5CYII=';
   const pdf = await createChatFormPdf(
     { id: 'fixture', instanceId: 'instance', title: 'Formulário de teste', description: null, fields: [
