@@ -5,6 +5,7 @@
 Contrato bancário atual, deliberadamente mais recente que experiências antigas:
 - Sicoob, Stripe e Mercado Pago: seleção da conta/provedor existente, título definido pelo usuário, valor em centavos BRL, descrição opcional. Enviar **exatamente uma** mensagem interativa contendo **um único** botão nativo URL `Abrir e Pagar`.
 - Não enviar botão Copiar código Pix no WhatsApp, não adicionar texto fallback incondicional, não impor nome do banco e não duplicar mensagem. Manter código Pix original, QR Code e copiar código na página pública, sem reconstruir/truncar payload ou alterar CRC.
+- A página pública de pagamento exibe a logo da empresa vinculada à instância da cobrança após validar o link armazenado ou a assinatura do token legado; em instância sem logo, exibe CloudBR. O branding não altera código, QR, botão ou reconciliação.
 - Botões genéricos URL/reply/copy e histórico continuam suportados fora do contrato bancário. Não reutilizar mecanismo de Pix de forma que quebre botões comuns.
 - Antes de modificar composer, pagamento, native flow ou relay ler integralmente [cloudbr-pix-whatsapp](../docs/cloudbr-pix-whatsapp.md), inclusive experimentos históricos rotulados. Código: `cloudbr-interactive.logic.ts`, `sicoob-pix.service.ts`, `external-pix.service.ts`, `whatsapp.baileys.service.ts`, componentes do Manager.
 

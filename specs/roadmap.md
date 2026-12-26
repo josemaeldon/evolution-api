@@ -6,7 +6,7 @@ Snapshot inicial baseado no HEAD `1f2915d0c40e9ce9a22affc6100caba939868027` e no
 
 | Área | Estado inicial | Observação / contrato |
 | --- | --- | --- |
-| Multiempresa, admin/usuários, escopo de sessão/instância e logo por empresa após login | I | ARCH-02; login preserva marca padrão; schema e migrações dos dois providers |
+| Multiempresa, admin/usuários, escopo de sessão/instância e logo por empresa após login | I | ARCH-02/08; login preserva marca padrão; links públicos de formulário, portal e pagamento usam logo da empresa quando configurada; validação em ambiente publicado pendente; schema e migrações dos dois providers |
 | Departamentos/setores, fila, atribuição, transferência, distribuição, disponibilidade do agente | I | DESK-01–04; distribuição opt-in, reabertura explícita |
 | Prevenção de atendimento simultâneo, abertura e pedido de transferência | I | DESK-02; validar concorrência, não afirmar lock distribuído universal |
 | Status Disponível/Em atendimento/Encerrada, reabertura por mensagem | I | DESK-01–03 |

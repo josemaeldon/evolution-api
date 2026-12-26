@@ -3,6 +3,7 @@ import { sendMessageController } from '@api/server.module';
 import { enforceDeskAssignment } from '@api/services/desk.service';
 import { createExternalCharge, externalProviders, testExternal } from '@api/services/external-pix.service';
 import { getManagerPrincipal } from '@api/services/manager-saas.service';
+import { publicCompanyBrand } from '@api/services/public-company-brand.service';
 import {
   clearSicoobToken,
   createSicoobCharge,
@@ -552,6 +553,7 @@ export class PixRouter {
       res.set('Cache-Control', 'no-store');
       res.json({
         ...(payment.charge as object),
+        companyBrand: await publicCompanyBrand(this.repository, instance.id),
         provider: payment.provider,
         status: payment.status,
         paidAt: payment.paidAt,
@@ -589,6 +591,7 @@ export class PixRouter {
       }
       res.set('Cache-Control', 'no-store');
       res.json({
+        companyBrand: await publicCompanyBrand(this.repository, instance.id),
         key: charge.key,
         code: charge.code,
         amount: charge.amount,

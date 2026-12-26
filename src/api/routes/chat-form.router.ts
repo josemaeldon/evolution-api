@@ -12,6 +12,7 @@ import { chatFormPdfOptionsForRun } from '@api/services/chat-form-schedule.logic
 import { enforceDeskAssignment } from '@api/services/desk.service';
 import { createExternalCharge } from '@api/services/external-pix.service';
 import { getManagerPrincipal } from '@api/services/manager-saas.service';
+import { publicCompanyBrand } from '@api/services/public-company-brand.service';
 import { createSicoobCharge } from '@api/services/sicoob-pix.service';
 import { configService } from '@config/env.config';
 import { Prisma } from '@prisma/client';
@@ -254,6 +255,7 @@ export class ChatFormRouter {
           : null;
       res.set('Cache-Control', 'no-store');
       return res.json({
+        companyBrand: await publicCompanyBrand(prismaRepository, form.instanceId),
         title: form.title,
         description: form.description,
         confirmationMessage: form.confirmationMessage,

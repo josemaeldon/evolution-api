@@ -4,10 +4,10 @@ import { useEffect, useState } from "react";
 import QRCode from "react-qr-code";
 import { useParams } from "react-router-dom";
 
-import { useTheme } from "@/components/theme-provider";
-import { CLOUD_BR_CHAT_LOGO, CLOUD_BR_CHAT_LOGO_DARK } from "@/lib/branding";
+import { PublicCompanyLogo, type PublicCompanyBrand } from "@/components/public-company-logo";
 
 type Charge = {
+  companyBrand?: PublicCompanyBrand;
   key: string;
   code: string;
   amount: string;
@@ -24,7 +24,6 @@ type Charge = {
 };
 
 export default function PaymentPix() {
-  const { theme } = useTheme();
   const { token, instanceId, id } = useParams<{ token?: string; instanceId?: string; id?: string }>();
   const [charge, setCharge] = useState<Charge | null>(null);
   const [error, setError] = useState("");
@@ -98,7 +97,7 @@ export default function PaymentPix() {
     <main className="h-[100dvh] overflow-y-auto overscroll-y-contain bg-muted/30 px-3 py-5 text-foreground sm:px-6 sm:py-10">
       <div className="mx-auto w-full max-w-xl overflow-hidden rounded-2xl border bg-card shadow-sm sm:rounded-3xl">
         <div className="border-b px-5 py-5 sm:px-8">
-          <img src={theme === "dark" ? CLOUD_BR_CHAT_LOGO_DARK : CLOUD_BR_CHAT_LOGO} alt="CloudBR Chat" className="h-9 max-w-full object-contain object-left" />
+          {(charge || error) && <PublicCompanyLogo brand={charge?.companyBrand} />}
         </div>
 
         <div className="space-y-6 px-5 py-6 sm:px-8 sm:py-8">

@@ -1,5 +1,6 @@
 import { authGuard } from '@api/guards/auth.guard';
 import { prismaRepository } from '@api/server.module';
+import { publicCompanyBrand } from '@api/services/public-company-brand.service';
 import { Router } from 'express';
 import sharp from 'sharp';
 
@@ -206,6 +207,7 @@ export class PortalRouter {
       const portal = await prismaRepository.contentPortal.findFirst({
         where: { Instance: { name: req.params.portalId }, published: true },
         select: {
+          instanceId: true,
           title: true,
           description: true,
           appearance: true,
@@ -218,7 +220,9 @@ export class PortalRouter {
         },
       });
       res.set('Cache-Control', 'no-store');
-      return portal ? res.json(portal) : res.status(404).json(error('Portal indisponível'));
+      if (!portal) return res.status(404).json(error('Portal indisponível'));
+      const { instanceId, ...publicPortal } = portal;
+      return res.json({ ...publicPortal, companyBrand: await publicCompanyBrand(prismaRepository, instanceId) });
     });
     this.router.get('/:instanceName', authGuard.apikey, async (req, res) => {
       const instance = await prismaRepository.instance.findUnique({
@@ -226,11 +230,12 @@ export class PortalRouter {
         select: { id: true },
       });
       if (!instance) return res.status(404).json(error('Instância não encontrada'));
+      const portal = await prismaRepository.contentPortal.findUnique({
+        where: { instanceId: instance.id },
+        include: { branding: { select: { kind: true } }, cards: { orderBy, select: cardSelect } },
+      });
       return res.json(
-        await prismaRepository.contentPortal.findUnique({
-          where: { instanceId: instance.id },
-          include: { branding: { select: { kind: true } }, cards: { orderBy, select: cardSelect } },
-        }),
+        portal ? { ...portal, companyBrand: await publicCompanyBrand(prismaRepository, instance.id) } : null,
       );
     });
     this.router.put('/:instanceName', authGuard.apikey, async (req, res) => {

@@ -8,15 +8,13 @@ import { Button } from "@evoapi/design-system/button";
 import { Input } from "@/components/ui/input";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Textarea } from "@/components/ui/textarea";
-import { useTheme } from "@/components/theme-provider";
-import { CLOUD_BR_CHAT_LOGO, CLOUD_BR_CHAT_LOGO_DARK } from "@/lib/branding";
+import { PublicCompanyLogo, type PublicCompanyBrand } from "@/components/public-company-logo";
 import { FormField } from "@/types/chat-form";
 
-type PublicForm = { title: string; description: string | null; confirmationMessage: string; fields: FormField[]; sections: string[]; submitted: boolean; contribution?: { enabled: boolean; amounts: number[]; allowCustom: boolean }; requiresPayerEmail?: boolean };
+type PublicForm = { companyBrand?: PublicCompanyBrand; title: string; description: string | null; confirmationMessage: string; fields: FormField[]; sections: string[]; submitted: boolean; contribution?: { enabled: boolean; amounts: number[]; allowCustom: boolean }; requiresPayerEmail?: boolean };
 
 export default function PublicChatForm() {
   const { inviteId } = useParams<{ inviteId: string }>();
-  const { theme } = useTheme();
   const mainRef = useRef<HTMLElement>(null);
   const pixCodeRef = useRef<HTMLTextAreaElement>(null);
   const [form, setForm] = useState<PublicForm | null>(null);
@@ -125,7 +123,7 @@ export default function PublicChatForm() {
     <main ref={mainRef} className="h-[100dvh] overflow-y-auto bg-muted/30 px-3 py-3 text-foreground sm:px-6 sm:py-8">
       <div className="mx-auto w-full max-w-xl overflow-hidden rounded-2xl border bg-card shadow-sm sm:rounded-3xl">
         <div className="border-b px-5 py-5 sm:px-8">
-          <img src={theme === "dark" ? CLOUD_BR_CHAT_LOGO_DARK : CLOUD_BR_CHAT_LOGO} alt="CloudBR Chat" className="h-9 max-w-full object-contain object-left" />
+          {(form || error) && <PublicCompanyLogo brand={form?.companyBrand} />}
         </div>
         <div className="space-y-5 px-5 py-5 sm:px-8 sm:py-8">
           {!form && !error && <p>Carregando formulário...</p>}

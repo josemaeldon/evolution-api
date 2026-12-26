@@ -32,7 +32,7 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
 
       - name: Run service desk and chat contrast regressions
-        run: node --test tests/service-desk.test.mjs tests/chat-message-contrast.test.mjs tests/cloudbr-call.test.mjs tests/pix-url-only.test.mjs tests/profile-avatar.test.mjs tests/conversation-history.test.mjs tests/company-voip.test.mjs tests/chat-form-sharing.test.mjs tests/specs.test.mjs
+        run: node --test tests/service-desk.test.mjs tests/chat-message-contrast.test.mjs tests/cloudbr-call.test.mjs tests/pix-url-only.test.mjs tests/profile-avatar.test.mjs tests/conversation-history.test.mjs tests/company-voip.test.mjs tests/chat-form-sharing.test.mjs tests/public-company-brand.test.mjs tests/specs.test.mjs
 
       - name: Normalize image name
         id: image
