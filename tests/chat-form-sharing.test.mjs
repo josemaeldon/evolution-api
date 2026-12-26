@@ -264,6 +264,28 @@ test('PDF date filters use a calendar and company branding stays post-login', ()
   assert.doesNotMatch(login, /companyLogo|company\.logo/);
 });
 
+test('individual PDF schedules can be edited or removed only within the instance and safe lifecycle', () => {
+  const route = read('src/api/routes/chat-form.router.ts');
+  const worker = read('src/api/services/chat-form-pdf.service.ts');
+  const manager = read('evolution-manager-v2/src/pages/instance/ChatForms/index.tsx');
+  const edit = route.split("this.router.put('/:instanceName/:formId/schedules/:scheduleId'")[1].split("this.router.delete('/:instanceName/:formId/schedules/:scheduleId/remove'")[0];
+  const remove = route.split("this.router.delete('/:instanceName/:formId/schedules/:scheduleId/remove'")[1].split("this.router.delete('/:instanceName/:formId/schedules/history'")[0];
+  assert.match(edit, /authGuard\.apikey/);
+  assert.match(edit, /where: \{ id: req\.params\.formId, instanceId: instance\.id \}/);
+  assert.match(edit, /parseChatFormPdfOptions\(form\.fields, form\.sections, req\.body\?\.options\)/);
+  assert.match(edit, /anchorDay: runAt\.getUTCDate\(\)/);
+  assert.match(edit, /where: \{ id: req\.params\.scheduleId, formId: form\.id, status: 'queued' \}/);
+  assert.match(remove, /form: \{ instanceId: instance\.id \}/);
+  assert.match(remove, /status: \{ in: \['queued', 'sent', 'failed', 'uncertain', 'cancelled'\] \}/);
+  assert.doesNotMatch(remove, /'sending'/);
+  assert.match(worker, /where: \{ id: job\.id, status: 'queued', runAt: \{ lte: claimedAt \} \}/);
+  assert.match(worker, /const currentJob = await prismaRepository\.chatFormPdfSchedule\.findUniqueOrThrow/);
+  assert.match(manager, /editSchedule\(job\)/);
+  assert.match(manager, /removeSchedule\(job\)/);
+  assert.match(manager, /scheduleFieldIds/);
+  assert.match(manager, /scheduleAnswers/);
+});
+
 test('media upload limits are 100 MB in manager and API paths', () => {
   const limits = read('evolution-manager-v2/src/lib/upload-limits.ts');
   assert.match(limits, /100 \* 1024 \* 1024/);

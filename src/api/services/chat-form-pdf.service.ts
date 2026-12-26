@@ -32,46 +32,54 @@ export async function processChatFormPdfSchedules(): Promise<void> {
     });
     const jobs = await prismaRepository.chatFormPdfSchedule.findMany({
       where: { status: 'queued', runAt: { lte: new Date() } },
-      include: {
-        form: { include: { Instance: { select: { name: true, Setting: { select: { officeTimezone: true } } } } } },
-      },
+      select: { id: true },
       orderBy: { runAt: 'asc' },
       take: 20,
     });
     for (const job of jobs) {
       const claimedAt = new Date();
       const claim = await prismaRepository.chatFormPdfSchedule.updateMany({
-        where: { id: job.id, status: 'queued' },
+        where: { id: job.id, status: 'queued', runAt: { lte: claimedAt } },
         data: { status: 'sending', claimAt: claimedAt },
       });
       if (!claim.count) continue;
       try {
-        const parsedOptions = parseChatFormPdfOptions(job.form.fields, job.form.sections, job.options);
+        const currentJob = await prismaRepository.chatFormPdfSchedule.findUniqueOrThrow({
+          where: { id: job.id },
+          include: {
+            form: { include: { Instance: { select: { name: true, Setting: { select: { officeTimezone: true } } } } } },
+          },
+        });
+        const parsedOptions = parseChatFormPdfOptions(
+          currentJob.form.fields,
+          currentJob.form.sections,
+          currentJob.options,
+        );
         if (!parsedOptions) throw new Error('Os campos ou filtros do PDF programado não estão mais disponíveis');
         const options = chatFormPdfOptionsForRun(
-          job.form.fields as { id: string; label: string; type: string }[],
+          currentJob.form.fields as { id: string; label: string; type: string }[],
           parsedOptions,
-          job.recurrence as ChatFormRecurrence,
-          job.runAt,
-          job.form.Instance.Setting?.officeTimezone || 'America/Belem',
+          currentJob.recurrence as ChatFormRecurrence,
+          currentJob.runAt,
+          currentJob.form.Instance.Setting?.officeTimezone || 'America/Belem',
         );
-        const pdf = await renderChatFormPdf(job.form, options);
+        const pdf = await renderChatFormPdf(currentJob.form, options);
         await sendMessageController.sendMedia(
-          { instanceName: job.form.Instance.name },
+          { instanceName: currentJob.form.Instance.name },
           {
-            number: job.remoteJid.split('@')[0],
+            number: currentJob.remoteJid.split('@')[0],
             mediatype: 'document',
             mimetype: 'application/pdf',
-            fileName: `respostas-${job.form.id}.pdf`,
-            caption: `Respostas: ${job.form.title}`,
+            fileName: `respostas-${currentJob.form.id}.pdf`,
+            caption: `Respostas: ${currentJob.form.title}`,
             media: pdf.toString('base64'),
           },
         );
         const nextRunAt = nextChatFormRunAt(
-          job.runAt,
-          job.recurrence as ChatFormRecurrence,
+          currentJob.runAt,
+          currentJob.recurrence as ChatFormRecurrence,
           new Date(),
-          job.anchorDay || undefined,
+          currentJob.anchorDay || undefined,
         );
         await prismaRepository.chatFormPdfSchedule.updateMany({
           where: { id: job.id, status: 'sending', claimAt: claimedAt },

@@ -32,9 +32,11 @@ const defaultConfirmationMessage = "Respostas enviadas. Obrigado!";
 type PaymentAccount = { id: string; accountName: string; provider: string; selected: boolean };
 type PdfFilters = { section?: string; answers: Record<string, string | boolean> };
 type PdfOptions = { fieldIds: string[]; filters: PdfFilters };
+type PdfSchedule = { id: string; remoteJid: string; runAt: string; status: string; recurrence: "once" | "daily" | "weekly" | "monthly"; sentAt: string | null; options: PdfOptions | null };
 const emptyHeader: HeaderConfig = { organization: "", subtitle: "", detail: "", contact: "" };
 const dateFilterToInput = (value: string) => { const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value); return match ? `${match[3]}-${match[2]}-${match[1]}` : value; };
 const dateFilterFromInput = (value: string) => { const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value); return match ? `${match[3]}/${match[2]}/${match[1]}` : ""; };
+const dateTimeToInput = (value: string) => { const date = new Date(value); const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000); return local.toISOString().slice(0, 16); };
 
 function FormFilters({ form, section, answers, onSectionChange, onAnswerChange, lockedAnswerIds = [] }: {
   form: ChatForm;
@@ -95,9 +97,14 @@ export default function ChatForms() {
   const [sharingUrl, setSharingUrl] = useState("");
   const [search, setSearch] = useState("");
   const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [editingScheduleId, setEditingScheduleId] = useState<string | null>(null);
+  const [savingSchedule, setSavingSchedule] = useState(false);
   const [scheduleNumber, setScheduleNumber] = useState("");
   const [scheduleAt, setScheduleAt] = useState("");
   const [scheduleRecurrence, setScheduleRecurrence] = useState<"once" | "daily" | "weekly" | "monthly">("once");
+  const [scheduleSection, setScheduleSection] = useState("");
+  const [scheduleAnswers, setScheduleAnswers] = useState<Record<string, string>>({});
+  const [scheduleFieldIds, setScheduleFieldIds] = useState<string[] | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [filterSection, setFilterSection] = useState("");
   const [filterAnswers, setFilterAnswers] = useState<Record<string, string>>({});
@@ -126,15 +133,22 @@ export default function ChatForms() {
   const scheduledDateFields = selected?.fields.filter((field) => field.label.trim().toLocaleLowerCase("pt-BR") === "data") || [];
   const scheduleDateValue = scheduleAt.split("T", 1)[0].split("-").reverse().join("/");
   const scheduleFilterAnswers = {
-    ...filterAnswers,
+    ...scheduleAnswers,
     ...(scheduleRecurrence === "daily" && scheduleDateValue ? Object.fromEntries(scheduledDateFields.map((field) => [field.id, scheduleDateValue])) : {}),
   };
-  const scheduledPdfOptions: PdfOptions = {
-    ...pdfOptions,
+  const schedulePdfOptions: PdfOptions = {
+    fieldIds: scheduleFieldIds === null ? selected?.fields.map((field) => field.id) || [] : scheduleFieldIds,
     filters: {
-      ...filters,
+      ...(scheduleSection ? { section: scheduleSection } : {}),
+      answers: Object.fromEntries(Object.entries(scheduleAnswers).filter(([, value]) => value !== "").map(([id, value]) => [id, selected?.fields.find((field) => field.id === id)?.type === "checkbox" ? value === "true" : value])),
+    },
+  };
+  const scheduledPdfOptions: PdfOptions = {
+    ...schedulePdfOptions,
+    filters: {
+      ...schedulePdfOptions.filters,
       answers: {
-        ...filters.answers,
+        ...schedulePdfOptions.filters.answers,
         ...(scheduleRecurrence === "daily" && scheduleDateValue ? Object.fromEntries(scheduledDateFields.map((field) => [field.id, scheduleDateValue])) : {}),
       },
     },
@@ -142,7 +156,7 @@ export default function ChatForms() {
   const listOptions = JSON.stringify({ fieldIds: selected?.fields.map((field) => field.id) || [], filters });
   const visibleForms = forms.filter((form) => `${form.title} ${form.description || ""}`.toLocaleLowerCase("pt-BR").includes(search.toLocaleLowerCase("pt-BR")));
 
-  const { data: schedules = [], refetch: refreshSchedules } = useQuery<{ id: string; remoteJid: string; runAt: string; status: string; recurrence: string; sentAt: string | null }[]>({
+  const { data: schedules = [], refetch: refreshSchedules } = useQuery<PdfSchedule[]>({
     queryKey: ["chatFormSchedules", instance?.name, selectedId],
     queryFn: async () => (await api.get(`/forms/${instance?.name}/${selectedId}/schedules`)).data,
     enabled: !!instance?.name && !!selectedId,
@@ -238,7 +252,7 @@ export default function ChatForms() {
   };
 
   const schedulePdf = async () => {
-    if (!instance || !selected) return;
+    if (!instance || !selected || savingSchedule) return;
     const numbers = scheduleNumber.split(/[\n,;]+/).map((value) => value.trim()).filter(Boolean);
     const normalizedNumbers = numbers.map((value) => value.replace(/^\+/, ""));
     if (!numbers.length) {
@@ -249,6 +263,10 @@ export default function ChatForms() {
       toast.error("Informe no máximo 20 contatos");
       return;
     }
+    if (editingScheduleId && numbers.length !== 1) {
+      toast.error("Informe apenas um contato ao editar esta programação");
+      return;
+    }
     if (numbers.some((value) => !/^\+?\d{8,15}$/.test(value))) {
       toast.error("Confira os números: use DDI e DDD, somente números, um contato por linha");
       return;
@@ -257,20 +275,62 @@ export default function ChatForms() {
       toast.error("Remova os contatos repetidos");
       return;
     }
-    if (!scheduleAt) {
+    const runAt = new Date(scheduleAt);
+    if (!scheduleAt || !Number.isFinite(runAt.getTime())) {
       toast.error("Informe a data e o horário do envio");
       return;
     }
+    if (!schedulePdfOptions.fieldIds.length) { toast.error("Selecione pelo menos um campo para o PDF"); return; }
+    setSavingSchedule(true);
     try {
-      if (!pdfOptions.fieldIds.length) { toast.error("Selecione pelo menos um campo para o PDF"); return; }
-      await api.post(`/forms/${instance.name}/${selected.id}/schedules`, { remoteJids: normalizedNumbers.map((value) => `${value}@s.whatsapp.net`), runAt: new Date(scheduleAt).toISOString(), recurrence: scheduleRecurrence, options: scheduledPdfOptions });
+      const payload = { runAt: runAt.toISOString(), recurrence: scheduleRecurrence, options: scheduledPdfOptions };
+      if (editingScheduleId) {
+        await api.put(`/forms/${instance.name}/${selected.id}/schedules/${editingScheduleId}`, { ...payload, remoteJid: `${normalizedNumbers[0]}@s.whatsapp.net` });
+      } else {
+        await api.post(`/forms/${instance.name}/${selected.id}/schedules`, { ...payload, remoteJids: normalizedNumbers.map((value) => `${value}@s.whatsapp.net`) });
+      }
       await refreshSchedules();
       setScheduleOpen(false);
+      setEditingScheduleId(null);
       setScheduleNumber("");
       setScheduleRecurrence("once");
       setScheduleAt("");
-      toast.success("Envio do PDF programado");
-    } catch (cause: any) { toast.error(cause?.response?.data?.error || "Não foi possível programar o envio"); }
+      toast.success(editingScheduleId ? "Programação atualizada" : "Envio do PDF programado");
+    } catch (cause: any) { toast.error(cause?.response?.data?.error || "Não foi possível salvar a programação"); }
+    finally { setSavingSchedule(false); }
+  };
+
+  const startSchedule = () => {
+    setEditingScheduleId(null);
+    setScheduleNumber("");
+    setScheduleAt("");
+    setScheduleRecurrence("once");
+    setScheduleSection(filterSection);
+    setScheduleAnswers({ ...filterAnswers });
+    setScheduleFieldIds(pdfFieldIds);
+    setScheduleOpen(true);
+  };
+
+  const editSchedule = (job: PdfSchedule) => {
+    const savedAnswers = Object.fromEntries(Object.entries(job.options?.filters?.answers || {}).map(([id, value]) => [id, String(value)]));
+    if (job.recurrence === "daily") for (const field of scheduledDateFields) delete savedAnswers[field.id];
+    setEditingScheduleId(job.id);
+    setScheduleNumber(job.remoteJid.split("@")[0]);
+    setScheduleAt(dateTimeToInput(job.runAt));
+    setScheduleRecurrence(job.recurrence);
+    setScheduleSection(job.options?.filters?.section || "");
+    setScheduleAnswers(savedAnswers);
+    setScheduleFieldIds(job.options?.fieldIds || null);
+    setScheduleOpen(true);
+  };
+
+  const removeSchedule = async (job: PdfSchedule) => {
+    if (!instance || !selected || !window.confirm(job.status === "queued" ? "Excluir esta programação e impedir seus próximos envios?" : "Excluir esta programação do histórico?")) return;
+    try {
+      await api.delete(`/forms/${instance.name}/${selected.id}/schedules/${job.id}/remove`);
+      await refreshSchedules();
+      toast.success("Programação excluída");
+    } catch (cause: any) { toast.error(cause?.response?.data?.error || "Não foi possível excluir a programação"); }
   };
 
   const startCreate = () => {
@@ -454,7 +514,7 @@ export default function ChatForms() {
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <Button type="button" variant="outline" size="sm" onClick={createLink}><Copy className="mr-1 h-4 w-4" /> Link e QR Code</Button>
-                  <Button type="button" variant="outline" size="sm" onClick={() => setScheduleOpen(true)}>Programar PDF</Button>
+                  <Button type="button" variant="outline" size="sm" onClick={startSchedule}>Programar PDF</Button>
                   <Button type="button" variant="outline" size="sm" onClick={() => setExportOpen(true)}><Download className="mr-1 h-4 w-4" /> Exportar PDF</Button>
                   <Button type="button" variant="outline" size="sm" onClick={() => startEdit(selected)}><Pencil className="mr-1 h-4 w-4" /> Editar</Button>
                   <Button type="button" variant="ghost" size="sm" onClick={() => deleteForm(selected)}><Trash2 className="mr-1 h-4 w-4" /> Excluir</Button>
@@ -476,8 +536,12 @@ export default function ChatForms() {
                 </div>
                 {!schedules.length && <p className="rounded-lg border p-4 text-sm text-muted-foreground">Nenhum PDF programado.</p>}
                 {schedules.map((job) => <div key={job.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-xs">
-                  <span>{job.remoteJid.split("@")[0]} · {new Date(job.runAt).toLocaleString("pt-BR")} · {job.recurrence === "daily" ? "Diário" : job.recurrence === "weekly" ? "Semanal" : job.recurrence === "monthly" ? "Mensal" : "Único"} · {job.status === "queued" ? (job.sentAt ? "Próximo envio" : "Aguardando") : job.status === "sent" ? "Envio solicitado" : job.status === "failed" ? "Falhou" : job.status === "uncertain" ? "Resultado incerto" : job.status === "cancelled" ? "Cancelado" : "Enviando"}</span>
-                  {job.status === "queued" && <Button size="sm" variant="ghost" onClick={async () => { await api.delete(`/forms/${instance?.name}/${selected.id}/schedules/${job.id}`); await refreshSchedules(); }}>Cancelar</Button>}
+                  <span className="min-w-0 break-words">{job.remoteJid.split("@")[0]} · {new Date(job.runAt).toLocaleString("pt-BR")} · {job.recurrence === "daily" ? "Diário" : job.recurrence === "weekly" ? "Semanal" : job.recurrence === "monthly" ? "Mensal" : "Único"} · {job.status === "queued" ? (job.sentAt ? "Próximo envio" : "Aguardando") : job.status === "sent" ? "Envio solicitado" : job.status === "failed" ? "Falhou" : job.status === "uncertain" ? "Resultado incerto" : job.status === "cancelled" ? "Cancelado" : "Enviando"}</span>
+                  <div className="flex shrink-0 flex-wrap gap-1">
+                    {job.status === "queued" && <Button type="button" size="sm" variant="outline" onClick={() => editSchedule(job)}><Pencil className="mr-1 h-3.5 w-3.5" /> Editar</Button>}
+                    {job.status === "queued" && <Button type="button" size="sm" variant="ghost" onClick={async () => { try { await api.delete(`/forms/${instance?.name}/${selected.id}/schedules/${job.id}`); await refreshSchedules(); toast.success("Programação cancelada"); } catch (cause: any) { toast.error(cause?.response?.data?.error || "Não foi possível cancelar a programação"); } }}>Cancelar</Button>}
+                    {job.status !== "sending" && <Button type="button" size="sm" variant="ghost" onClick={() => removeSchedule(job)}><Trash2 className="mr-1 h-3.5 w-3.5" /> Excluir</Button>}
+                  </div>
                 </div>)}
               </div>}
               {detailTab === "responses" && (
@@ -697,12 +761,12 @@ export default function ChatForms() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={scheduleOpen} onOpenChange={setScheduleOpen}>
+      <Dialog open={scheduleOpen} onOpenChange={(open) => { if (!savingSchedule) { setScheduleOpen(open); if (!open) setEditingScheduleId(null); } }}>
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
-          <DialogHeader><DialogTitle>Programar envio do PDF</DialogTitle><DialogDescription>O PDF será gerado na data escolhida com as respostas disponíveis naquele momento.</DialogDescription></DialogHeader>
+          <DialogHeader><DialogTitle>{editingScheduleId ? "Editar programação do PDF" : "Programar envio do PDF"}</DialogTitle><DialogDescription>O PDF será gerado na data escolhida com as respostas disponíveis naquele momento.</DialogDescription></DialogHeader>
           <div className="space-y-3">
-            {selected && <><FormFilters form={selected} section={filterSection} answers={scheduleFilterAnswers} lockedAnswerIds={scheduleRecurrence === "daily" ? scheduledDateFields.map((field) => field.id) : []} onSectionChange={(value) => { setFilterSection(value); setPage(0); }} onAnswerChange={(id, value) => { setFilterAnswers((current) => ({ ...current, [id]: value })); setPage(0); }} /><PdfFieldPicker form={selected} selectedIds={pdfOptions.fieldIds} onChange={setPdfFieldIds} /></>}
-            <label className="block space-y-1 text-sm">WhatsApp dos contatos com DDI<Textarea placeholder={"5591999999999\n5591888888888"} value={scheduleNumber} onChange={(event) => setScheduleNumber(event.target.value)} /><span className="text-xs text-muted-foreground">Informe um único contato ou vários, um por linha (até 20).</span></label>
+            {selected && <><FormFilters form={selected} section={scheduleSection} answers={scheduleFilterAnswers} lockedAnswerIds={scheduleRecurrence === "daily" ? scheduledDateFields.map((field) => field.id) : []} onSectionChange={setScheduleSection} onAnswerChange={(id, value) => setScheduleAnswers((current) => ({ ...current, [id]: value }))} /><PdfFieldPicker form={selected} selectedIds={schedulePdfOptions.fieldIds} onChange={setScheduleFieldIds} /></>}
+            <label className="block space-y-1 text-sm">{editingScheduleId ? "WhatsApp do contato com DDI" : "WhatsApp dos contatos com DDI"}<Textarea placeholder={editingScheduleId ? "5591999999999" : "5591999999999\n5591888888888"} value={scheduleNumber} onChange={(event) => setScheduleNumber(event.target.value)} /><span className="text-xs text-muted-foreground">{editingScheduleId ? "Edite o contato desta programação." : "Informe um único contato ou vários, um por linha (até 20)."}</span></label>
             <label className="block space-y-1 text-sm">Data e horário<Input type="datetime-local" value={scheduleAt} onChange={(event) => setScheduleAt(event.target.value)} /></label>
             <label className="block space-y-1 text-sm">Repetição
               <select className="h-10 w-full rounded-md border bg-background px-3" value={scheduleRecurrence} onChange={(event) => setScheduleRecurrence(event.target.value as typeof scheduleRecurrence)}>
@@ -711,7 +775,7 @@ export default function ChatForms() {
             </label>
             {scheduleRecurrence === "daily" && scheduledDateFields.length > 0 && <p className="text-xs text-muted-foreground">O filtro Data acompanha cada execução e mostra apenas respostas com a data do envio.</p>}
             {scheduleRecurrence !== "once" && <p className="text-xs text-muted-foreground">A repetição usa o mesmo horário UTC da primeira data e ignora horários perdidos. Cancelar interrompe os próximos envios.</p>}
-            <Button onClick={schedulePdf}>Programar envio</Button>
+            <Button disabled={savingSchedule} onClick={schedulePdf}>{savingSchedule ? "Salvando..." : editingScheduleId ? "Salvar programação" : "Programar envio"}</Button>
           </div>
         </DialogContent>
       </Dialog>

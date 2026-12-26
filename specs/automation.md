@@ -21,6 +21,8 @@ Preservar períodos semanais, timezone configurado, feriados, férias e exceçõ
 
 Preservar disparos com seleção de destinatários/instância, agendamento via campo existente, claim condicional atômico e reprocessamento explícito de falha. Envio incerto fica para revisão, sem requeue cego. Consentimento e opt-outs, quando aplicáveis, devem ser respeitados; não marcar enviado sem confirmação do provedor. Testar concorrência, atraso, cancelamento e restart em staging com dados sintéticos. Não disparar campanha real como teste automatizado. Campanhas recorrentes/aniversário, segmentação avançada e relatórios completos não são assumidos implementados; ver [inventário](roadmap.md).
 
+- O editor de nova campanha oferece a mesma sintaxe textual do WhatsApp usada no chat: negrito, itálico, tachado, monoespaçado, código inline, citação, listas e emojis. Aplicar a formatação à seleção, preservar cursor/seleção ao inserir emojis ou variáveis e respeitar 4.000 caracteres também nas inserções por botão. A prévia deve renderizar a formatação e substituir variáveis por dados de exemplo; o payload da campanha continua texto puro com marcadores WhatsApp para envio como texto ou legenda. Não enviar campanha durante a prévia.
+
 ## AUTO-05 — contatos e CRM
 
 Preservar contatos, nomes personalizados, campos de ticket, relação PN/LID, etiquetas e pesquisas. Importação/exportação e deduplicação futuras devem prever dry-run, validação, consentimento, transação, auditoria e isolamento por empresa/instância, sem mesclar por nome. Não confundir campos do ticket com campos no contato.

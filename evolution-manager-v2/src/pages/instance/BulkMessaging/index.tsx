@@ -1,14 +1,17 @@
 import { Button } from "@evoapi/design-system/button";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ImagePlus, Pause, Play, Send, Trash2, X } from "lucide-react";
+import { Bold, Code2, ImagePlus, Italic, List, ListOrdered, Pause, Play, Quote, Send, SquareCode, Strikethrough, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
 
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { ChatEmojiPicker } from "@/components/chat-emoji-picker";
 import { useInstance } from "@/contexts/InstanceContext";
 import { saasApi } from "@/lib/queries/saas";
 import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from "@/lib/upload-limits";
+import { formatTextSelection, type TextFormat } from "@/pages/instance/Chat/whatsapp-formatting";
+import { WhatsAppFormattedText } from "@/pages/instance/Chat/whatsapp-formatted-text";
 
 type Label = { id: string; name: string; color: string };
 type Group = { id: string; subject: string; size: number };
@@ -18,6 +21,17 @@ type Organization = { labels: Label[] };
 const statusLabel: Record<string, string> = { queued: "Na fila", processing: "Em andamento", paused: "Pausada", completed: "Concluída" };
 const BIRTHDAY_LABEL_ID = "__birthdays_today__";
 const intervalOptions = [20, 30, 40, 50, 60];
+const MAX_MESSAGE_LENGTH = 4000;
+const messageFormats: { name: string; format: TextFormat; icon: typeof Bold }[] = [
+  { name: "Negrito", format: "bold", icon: Bold },
+  { name: "Itálico", format: "italic", icon: Italic },
+  { name: "Tachado", format: "strike", icon: Strikethrough },
+  { name: "Monoespaçado", format: "monospace", icon: Code2 },
+  { name: "Código inline", format: "inlineCode", icon: SquareCode },
+  { name: "Citação", format: "quote", icon: Quote },
+  { name: "Lista com marcadores", format: "bullet", icon: List },
+  { name: "Lista numerada", format: "numbered", icon: ListOrdered },
+];
 const messageVariables = [
   { token: "{{nome}}", label: "Nome completo", example: "Maria Silva" },
   { token: "{{primeiro_nome}}", label: "Primeiro nome", example: "Maria" },
@@ -43,6 +57,7 @@ export default function BulkMessaging() {
   const [scheduledAt, setScheduledAt] = useState("");
   const [creating, setCreating] = useState(false);
   const messageRef = useRef<HTMLTextAreaElement>(null);
+  const messageSelectionRef = useRef({ start: 0, end: 0 });
   const imageInputRef = useRef<HTMLInputElement>(null);
   const [selectedLabels, setSelectedLabels] = useState<string[]>([]);
   const [selectedGroups, setSelectedGroups] = useState<string[]>([]);
@@ -154,17 +169,31 @@ export default function BulkMessaging() {
       toast.error(error?.response?.data?.error || "Não foi possível excluir a campanha");
     }
   };
-  const insertVariable = (token: string) => {
+  const rememberMessageSelection = () => {
     const textarea = messageRef.current;
-    if (!textarea) return setMessage((current) => current + token);
-    const start = textarea.selectionStart;
-    const end = textarea.selectionEnd;
-    const nextMessage = `${message.slice(0, start)}${token}${message.slice(end)}`;
-    setMessage(nextMessage);
+    if (textarea) messageSelectionRef.current = { start: textarea.selectionStart, end: textarea.selectionEnd };
+  };
+  const updateMessage = (next: string, selectionStart: number, selectionEnd = selectionStart) => {
+    if (next.length > MAX_MESSAGE_LENGTH) {
+      toast.error(`A mensagem deve ter no máximo ${MAX_MESSAGE_LENGTH} caracteres.`);
+      return;
+    }
+    setMessage(next);
+    messageSelectionRef.current = { start: selectionStart, end: selectionEnd };
     requestAnimationFrame(() => {
-      textarea.focus();
-      textarea.setSelectionRange(start + token.length, start + token.length);
+      messageRef.current?.focus();
+      messageRef.current?.setSelectionRange(selectionStart, selectionEnd);
     });
+  };
+  const insertMessageText = (text: string) => {
+    const { start, end } = messageSelectionRef.current;
+    const next = `${message.slice(0, start)}${text}${message.slice(end)}`;
+    updateMessage(next, start + text.length);
+  };
+  const applyMessageFormat = (format: TextFormat) => {
+    const { start, end } = messageSelectionRef.current;
+    const { next, selectionStart, selectionEnd } = formatTextSelection(message, start, end, format);
+    updateMessage(next, selectionStart, selectionEnd);
   };
   const previewMessage = messageVariables.reduce((preview, variable) => preview.split(variable.token).join(variable.example), message);
 
@@ -275,7 +304,15 @@ export default function BulkMessaging() {
           <label htmlFor="bulkMessage" className="mb-1 block text-sm font-medium">
             Mensagem
           </label>
-          <Textarea ref={messageRef} id="bulkMessage" rows={5} maxLength={4000} value={message} onListEdit={setMessage} onChange={(event) => setMessage(event.target.value)} placeholder="Escreva a mensagem da campanha" />
+          <div className="mb-2 flex flex-wrap items-center gap-1" role="toolbar" aria-label="Formatação da mensagem da campanha">
+            {messageFormats.map(({ name, format, icon: Icon }) => (
+              <Button key={format} type="button" size="icon" variant="ghost" className="h-8 w-8" aria-label={name} title={name} onMouseDown={(event) => event.preventDefault()} onClick={() => applyMessageFormat(format)}>
+                <Icon className="h-4 w-4" />
+              </Button>
+            ))}
+            <ChatEmojiPicker label="Inserir emoji na campanha" onSelect={insertMessageText} />
+          </div>
+          <Textarea ref={messageRef} id="bulkMessage" rows={5} maxLength={MAX_MESSAGE_LENGTH} value={message} onListEdit={setMessage} onChange={(event) => { setMessage(event.target.value); rememberMessageSelection(); }} onSelect={rememberMessageSelection} onBlur={rememberMessageSelection} placeholder="Escreva a mensagem da campanha" />
           <input
             ref={imageInputRef}
             type="file"
@@ -332,7 +369,7 @@ export default function BulkMessaging() {
           {mode !== "groupChats" && <div className="mt-2 flex flex-wrap items-center gap-2">
             <span className="text-xs text-muted-foreground">Inserir variável:</span>
             {messageVariables.map((variable) => (
-              <Button key={variable.token} type="button" size="sm" variant="outline" onClick={() => insertVariable(variable.token)} title={`${variable.label}: ${variable.token}`}>
+              <Button key={variable.token} type="button" size="sm" variant="outline" onMouseDown={(event) => event.preventDefault()} onClick={() => insertMessageText(variable.token)} title={`${variable.label}: ${variable.token}`}>
                 {variable.label}
               </Button>
             ))}
@@ -341,10 +378,10 @@ export default function BulkMessaging() {
           {message && (
             <div className="mt-3 rounded-md bg-muted/60 p-3">
               <p className="mb-1 text-xs font-medium text-muted-foreground">{mode === "groupChats" ? "Prévia da mensagem para os grupos" : "Prévia com dados de exemplo"}</p>
-              <p className="whitespace-pre-wrap break-words text-sm">{mode === "groupChats" ? message : previewMessage}</p>
+              <WhatsAppFormattedText text={mode === "groupChats" ? message : previewMessage} className="text-sm" />
             </div>
           )}
-          <div className="mt-1 text-right text-xs text-muted-foreground">{message.length}/4000</div>
+          <div className="mt-1 text-right text-xs text-muted-foreground">{message.length}/{MAX_MESSAGE_LENGTH}</div>
         </div>
         <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" checked={confirmedConsent} onChange={(event) => setConfirmedConsent(event.target.checked)} className="mt-1" />
@@ -382,7 +419,7 @@ export default function BulkMessaging() {
                   {campaign.nextSendAt && campaign.status === "queued" && <p className="text-xs">Próximo envio: {new Date(campaign.nextSendAt).toLocaleString("pt-BR")}</p>}
                   {!!campaign.counts?.review && <p className="text-xs text-amber-600">{campaign.counts.review} envios interrompidos — verificar entrega manualmente</p>}
                   {campaign.mediaFileName && <p className="mt-1 text-xs text-muted-foreground">Inclui imagem: {campaign.mediaFileName}</p>}
-                  <p className="mt-1 whitespace-pre-wrap break-words text-sm text-muted-foreground">{campaign.message}</p>
+                  <WhatsAppFormattedText text={campaign.message} className="mt-1 text-sm text-muted-foreground" />
                   <time className="text-xs text-muted-foreground">{new Date(campaign.createdAt).toLocaleString("pt-BR")}</time>
                 </div>
                 {campaign.status === "completed" && !!campaign.counts?.failed && <Button size="sm" variant="outline" onClick={async()=>{if(!instance||!window.confirm("Verificou que as mensagens com falha não chegaram? Reprocessar pode duplicar mensagens em casos de confirmação incerta."))return;try{await saasApi.post(`/saas/instance/${instance.id}/campaigns/${campaign.id}/retry-failed`,{confirmed:true});invalidate();}catch(e:any){toast.error(e?.response?.data?.error || "Não foi possível reprocessar");}}}>Reprocessar falhas</Button>}

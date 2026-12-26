@@ -792,6 +792,75 @@ export class ChatFormRouter {
       return res.status(201).json({ jobs });
     });
 
+    this.router.put('/:instanceName/:formId/schedules/:scheduleId', authGuard.apikey, async (req, res) => {
+      const instance = await prismaRepository.instance.findUnique({
+        where: { name: req.params.instanceName },
+        select: { id: true },
+      });
+      if (!instance) return res.status(404).json(error('Instância não encontrada'));
+      const form = await prismaRepository.chatForm.findFirst({
+        where: { id: req.params.formId, instanceId: instance.id },
+      });
+      if (!form) return res.status(404).json(error('Formulário não encontrado'));
+      const remoteJid = req.body?.remoteJid;
+      const runAt = new Date(req.body?.runAt);
+      const recurrence = req.body?.recurrence;
+      if (
+        typeof remoteJid !== 'string' ||
+        !/^\d{8,15}@s\.whatsapp\.net$/.test(remoteJid) ||
+        !['once', 'daily', 'weekly', 'monthly'].includes(recurrence) ||
+        !Number.isFinite(runAt.getTime()) ||
+        runAt.getTime() < Date.now() + 60_000 ||
+        runAt.getTime() > Date.now() + 365 * 24 * 3600_000
+      )
+        return res.status(400).json(error('Informe contato, data e horário futuros válidos'));
+      const options = parseChatFormPdfOptions(form.fields, form.sections, req.body?.options);
+      if (!options) return res.status(400).json(error('Filtros do PDF inválidos'));
+      const setting = await prismaRepository.setting.findUnique({
+        where: { instanceId: instance.id },
+        select: { officeTimezone: true },
+      });
+      const scheduledOptions = chatFormPdfOptionsForRun(
+        form.fields as FormField[],
+        options,
+        recurrence,
+        runAt,
+        setting?.officeTimezone || 'America/Belem',
+      );
+      const updated = await prismaRepository.chatFormPdfSchedule.updateMany({
+        where: { id: req.params.scheduleId, formId: form.id, status: 'queued' },
+        data: {
+          remoteJid,
+          runAt,
+          recurrence,
+          anchorDay: runAt.getUTCDate(),
+          options: scheduledOptions,
+        },
+      });
+      return updated.count
+        ? res.status(204).send()
+        : res.status(409).json(error('Programação não encontrada ou já iniciada'));
+    });
+
+    this.router.delete('/:instanceName/:formId/schedules/:scheduleId/remove', authGuard.apikey, async (req, res) => {
+      const instance = await prismaRepository.instance.findUnique({
+        where: { name: req.params.instanceName },
+        select: { id: true },
+      });
+      if (!instance) return res.status(404).json(error('Instância não encontrada'));
+      const removed = await prismaRepository.chatFormPdfSchedule.deleteMany({
+        where: {
+          id: req.params.scheduleId,
+          formId: req.params.formId,
+          form: { instanceId: instance.id },
+          status: { in: ['queued', 'sent', 'failed', 'uncertain', 'cancelled'] },
+        },
+      });
+      return removed.count
+        ? res.status(204).send()
+        : res.status(409).json(error('Programação não encontrada ou em envio'));
+    });
+
     this.router.delete('/:instanceName/:formId/schedules/history', authGuard.apikey, async (req, res) => {
       const instance = await prismaRepository.instance.findUnique({
         where: { name: req.params.instanceName },

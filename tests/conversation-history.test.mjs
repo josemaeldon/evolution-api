@@ -146,6 +146,23 @@ test('private note formatting shares the chat formatter and supports all textual
   assert.doesNotMatch(ui,/useSendMessage|useSendMedia|sendPresence/);
 });
 
+test('bulk campaign composer exposes WhatsApp formatting, emoji insertion and a formatted preview', async () => {
+  const { formatTextSelection } = await import(moduleUrl(read('evolution-manager-v2/src/pages/instance/Chat/whatsapp-formatting.ts')));
+  assert.equal(formatTextSelection('Olá {{nome}} 😊', 4, 12, 'bold').next, 'Olá *{{nome}}* 😊');
+  const ui = read('evolution-manager-v2/src/pages/instance/BulkMessaging/index.tsx');
+  for (const format of ['bold', 'italic', 'strike', 'monospace', 'inlineCode', 'quote', 'bullet', 'numbered']) {
+    assert.match(ui, new RegExp(`format: "${format}"`));
+  }
+  assert.match(ui, /<ChatEmojiPicker label="Inserir emoji na campanha" onSelect=\{insertMessageText\}/);
+  assert.match(ui, /formatTextSelection\(message, start, end, format\)/);
+  assert.match(ui, /next\.length > MAX_MESSAGE_LENGTH/);
+  assert.match(ui, /<WhatsAppFormattedText text=\{mode === "groupChats" \? message : previewMessage\}/);
+  const campaignRoute = read('src/api/routes/manager-saas.router.ts');
+  assert.match(campaignRoute, /const personalizedMessage = recipient\.Campaign\.message\.replace\(/);
+  assert.match(campaignRoute, /caption: personalizedMessage/);
+  assert.match(campaignRoute, /text: personalizedMessage/);
+});
+
 test('numbered lists continue and a second Enter on an empty item returns to normal text', async () => {
   const { formatTextSelection, continueTextList } = await import(moduleUrl(read('evolution-manager-v2/src/pages/instance/Chat/whatsapp-formatting.ts')));
   const start = formatTextSelection('', 0, 0, 'numbered');

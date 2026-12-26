@@ -21,11 +21,11 @@ Snapshot inicial baseado no HEAD `1f2915d0c40e9ce9a22affc6100caba939868027` e no
 | Formulários reutilizáveis compartilhados na empresa e avisos privados ao remetente | I | ARCH-06; modo único/permanente, link amigável e QR PNG, Pix opcional com Sim pré-selecionado, conta por formulário e QR/copia e cola na confirmação, mensagem de confirmação configurável, seções antes dos campos, filtros, 20 respostas por página, seleção de dados e linhas de escrita distribuídas por igual logo abaixo de cada seção nos PDFs exportados e programados, recorrência diária atualiza filtro Data por execução no fuso da instância, cabeçalho e seção repetidos por página, agendamento único/recorrente para 1 a 20 contatos com mensagens de validação específicas implementados em fonte; builds locais passaram; nova migração, banco, WhatsApp e provedores reais não validados; aviso privado continua associado a convites individuais |
 | Histórico cronológico de pedidos privados e abertura/reabertura de atendimento | I | DESK-01/02/03/05; eventos internos combinados com mensagens; validação multiusuário/dispositivo pendente |
 | Editor de textos e continuidade de lista | I | CHAT-04 |
-| Mensagens rápidas, formulários e portal | I | Guias existentes; filtros Data dos PDFs usam calendário; PDFs programados têm aba e limpeza do histórico; uploads do Manager limitados a 100 MiB por arquivo |
+| Mensagens rápidas, formulários e portal | I | Guias existentes; filtros Data dos PDFs usam calendário; PDFs programados permitem editar/excluir individualmente, além de limpar o histórico; uploads do Manager limitados a 100 MiB por arquivo; validação em banco/WhatsApp pendente |
 | Fluxos: condições, captura, variáveis, handoff, simulação, execução e revisões | I | AUTO-01–02; histórico limitado; não confundir com agendamento |
 | Fluxos: mídia automática, API/webhook integrado, execução por data/hora | N | Definir contratos de efeitos/segurança/retry antes de implementar |
 | Expediente, feriados, férias, exceções | I | AUTO-03 |
-| Agendamento de campanha e reprocessamento controlado | I | AUTO-04 |
+| Agendamento de campanha, editor com formatação/emoji e reprocessamento controlado | I | AUTO-04; prévia local, envio externo não validado nesta alteração |
 | Recorrência, aniversário, segmentação avançada, consentimento auditável, relatórios por entrega/leitura | N/P | Opt-out/consentimento e rastreio atuais precisam de auditoria; evitar disparo indevido |
 | Kanban, campos personalizados no ticket, tarefas e histórico | P | Não equivale a CRM completo por contato |
 | Campos personalizados no contato, CSV/Excel, identificação e unificação de duplicados | N | AUTO-05; importação/dedup com dry-run e histórico |
